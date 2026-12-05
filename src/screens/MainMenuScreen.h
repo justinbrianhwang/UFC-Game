@@ -10,6 +10,8 @@ public:
 
 private:
     void activate(int index);
+    void drawProfileNotice();
+    static bool& profileNoticeDismissed();
     int selected_ = 0;
     float time_ = 0.0f;
     float featureTimer_ = 0.0f;

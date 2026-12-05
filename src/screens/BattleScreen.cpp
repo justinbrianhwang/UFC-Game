@@ -1,5 +1,6 @@
 #include "BattleScreen.h"
 #include "Game.h"
+#include "PlaytestLog.h"
 #include "UI.h"
 #include <algorithm>
 #include <cmath>
@@ -246,10 +247,12 @@ void BattleScreen::updatePause() {
     switch (activate) {
         case 0: paused_ = false; break;
         case 1:
+            if (!match_->isOver()) playtest::logFight(game_, *match_, "restarted");
             match_->restart();
             resetPresentation();
             break;
         case 2:
+            if (!match_->isOver()) playtest::logFight(game_, *match_, "abandoned");
             leaving_ = true;
             game_.screens().change(ScreenId::MainMenu);
             break;

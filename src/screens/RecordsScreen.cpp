@@ -83,6 +83,14 @@ void RecordsScreen::drawHistory(float x, float y, float w, float h) {
         ui::text("No fights yet. Pick FIGHT NOW or CHAMPIONSHIP on the main menu.", x + 30, y + 90, 24, ui::kGray);
         return;
     }
+    // how long fights last and how they end (playtest data at a glance)
+    {
+        float avg = p.averageFightSeconds();
+        char sum[96];
+        std::snprintf(sum, sizeof(sum), "AVG %d:%02d  |  DECISIONS %d / %d", (int)avg / 60, (int)avg % 60,
+                      p.decisionsInHistory(), (int)hist.size());
+        ui::text(sum, x + w - 30, y + 30, 20, ui::kGold, ui::Align::Right, true, 1.5f);
+    }
     float ry = y + 76;
     const float rowH = 44;
     int shown = 0;
@@ -97,8 +105,12 @@ void RecordsScreen::drawHistory(float x, float y, float w, float h) {
         std::string vs = valid ? R[e.fighter].shortName + "  vs  " + R[e.opponent].shortName : "?";
         ui::text(vs, x + 88, ry + 4, 26, ui::kWhite, ui::Align::Left, true);
         char m[48];
-        std::snprintf(m, sizeof(m), "%s  R%d", methodShort(e.method), e.round);
-        ui::text(m, x + w - 250, ry + 6, 22, ui::kGray, ui::Align::Left, true);
+        if (e.seconds > 0.5f)
+            std::snprintf(m, sizeof(m), "%s R%d %d:%02d", methodShort(e.method), e.round, (int)e.seconds / 60,
+                          (int)e.seconds % 60);
+        else
+            std::snprintf(m, sizeof(m), "%s  R%d", methodShort(e.method), e.round);
+        ui::text(m, x + w - 300, ry + 6, 22, ui::kGray, ui::Align::Left, true);
         if (e.titleFight) ui::text("TITLE", x + w - 140, ry + 6, 22, ui::kGold, ui::Align::Left, true);
         else if (e.championship) ui::text("CHAMP", x + w - 140, ry + 6, 22, ui::fade(ui::kGold, 0.6f), ui::Align::Left, true);
         ui::text(toString(e.difficulty), x + w - 30, ry + 6, 20, ui::kDim, ui::Align::Right, true);

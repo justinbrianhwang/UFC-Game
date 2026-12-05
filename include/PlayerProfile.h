@@ -5,6 +5,7 @@
 #include <array>
 #include <deque>
 #include <string>
+#include <vector>
 
 // Career numbers for one roster fighter (only fights the human plays against the computer).
 struct FighterCareer {
@@ -25,6 +26,7 @@ struct FightHistoryEntry {
     Difficulty difficulty = Difficulty::Normal;
     bool championship = false;
     bool titleFight = false;
+    float seconds = 0.0f;              // fight time actually fought (all rounds, excl. intros/breaks)
 };
 
 // Everything the result screen passes in after a fight against the computer.
@@ -36,7 +38,17 @@ struct FightReport {
     Difficulty difficulty = Difficulty::Normal;
     bool championship = false;
     bool titleFight = false;
+    float seconds = 0.0f;                     // fight time actually fought (see FightHistoryEntry)
     const FightStatistics* stats = nullptr;   // the human player's statistics (may be null)
+};
+
+// Outcome of the last load() call.
+enum class ProfileLoadStatus {
+    NotLoaded,           // load() not called yet
+    NoFile,              // neither the file nor its backup exists: a new profile (normal first start)
+    Loaded,              // main file read
+    RestoredFromBackup,  // main file missing/damaged, backup used
+    Corrupt,             // files exist but none could be read: started fresh, damaged files quarantined
 };
 
 // What recordFight() changed (for the result screen's "+120 XP / LEVEL UP" animation).
@@ -102,8 +114,17 @@ public:
     bool save(const std::string& path) const;
     // Loads `path`; if it is missing, unreadable or corrupt, falls back to `path.bak`.
     // Returns false (profile unchanged) only when neither can be read.
+    // When files exist but none can be read (status Corrupt), every damaged file is first moved to
+    // `<file>.corrupt-YYYYMMDD-HHMMSS` so a later save() can never overwrite the only copy;
+    // quarantinedFiles() lists the new names (UTF-8) for the user-facing notice.
     bool load(const std::string& path);
     bool loadedFromBackup() const { return loadedFromBackup_; }
+    ProfileLoadStatus loadStatus() const { return loadStatus_; }
+    const std::vector<std::string>& quarantinedFiles() const { return quarantined_; }
+
+    // Aggregates over the stored history (newest kHistorySize fights), for the records screen.
+    float averageFightSeconds() const;          // 0 when no history
+    int decisionsInHistory() const;             // fights in history that went the distance (Decision/Draw)
     // %APPDATA%/UFC_Championship/profile.txt on Windows,
     // $XDG_DATA_HOME (or ~/.local/share)/UFC_Championship/profile.txt elsewhere,
     // "profile.txt" if neither can be determined.
@@ -114,4 +135,6 @@ private:
     std::deque<FightHistoryEntry> history_;
     int versusMatches_ = 0;
     bool loadedFromBackup_ = false;
+    ProfileLoadStatus loadStatus_ = ProfileLoadStatus::NotLoaded;
+    std::vector<std::string> quarantined_;
 };

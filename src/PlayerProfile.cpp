@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -59,7 +60,8 @@ ProgressGain PlayerProfile::recordFight(const FightReport& report) {
                                                    static_cast<double>(std::numeric_limits<float>::max())));
     }
     history_.push_front({report.fighter, report.opponent, report.outcome, report.method, report.round,
-                         report.difficulty, report.championship, report.titleFight});
+                         report.difficulty, report.championship, report.titleFight,
+                         std::isfinite(report.seconds) ? std::max(0.0f, report.seconds) : 0.0f});
     if (history_.size() > kHistorySize) history_.pop_back();
     gain.levelAfter = level(report.fighter);
     return gain;
@@ -86,6 +88,16 @@ int PlayerProfile::totalLosses() const { return total(careers_, &FighterCareer::
 int PlayerProfile::totalDraws() const { return total(careers_, &FighterCareer::draws); }
 int PlayerProfile::totalFinishes() const { return total(careers_, &FighterCareer::finishes); }
 int PlayerProfile::totalTitles() const { return total(careers_, &FighterCareer::titles); }
+float PlayerProfile::averageFightSeconds() const {
+    double seconds = 0;
+    for (const auto& entry : history_) seconds += entry.seconds;
+    return history_.empty() ? 0.0f : static_cast<float>(seconds / history_.size());
+}
+int PlayerProfile::decisionsInHistory() const {
+    return static_cast<int>(std::count_if(history_.begin(), history_.end(), [](const FightHistoryEntry& entry) {
+        return entry.method == FinishMethod::Decision || entry.method == FinishMethod::Draw;
+    }));
+}
 
 int PlayerProfile::xpForLevel(int value) const {
     value = std::clamp(value, 1, kMaxLevel);
@@ -132,7 +144,7 @@ std::string PlayerProfile::serialize() const {
     for (const auto& h : history_)
         out << "history=" << h.fighter << ' ' << h.opponent << ' ' << h.outcome << ' '
             << static_cast<int>(h.method) << ' ' << h.round << ' ' << static_cast<int>(h.difficulty)
-            << ' ' << (h.championship ? 1 : 0) << ' ' << (h.titleFight ? 1 : 0) << '\n';
+            << ' ' << (h.championship ? 1 : 0) << ' ' << (h.titleFight ? 1 : 0) << ' ' << h.seconds << '\n';
     out << "championship=" << championship.serialize() << '\n';
     return out.str();
 }
@@ -142,7 +154,12 @@ bool PlayerProfile::deserialize(const std::string& text) {
     std::istringstream lines(text);
     lines.imbue(std::locale::classic());
     std::string line;
-    bool valid = true;
+    // Serialized records always end in a newline. Without a checksum, a cut at
+    // a complete record boundary is indistinguishable from an older short file.
+    bool valid = !text.empty() && text.back() == '\n';
+    bool versionSeen = false;
+    for (unsigned char c : text)
+        if ((c < 32 && c != '\n' && c != '\r' && c != '\t') || c >= 127) valid = false;
     while (std::getline(lines, line)) {
         line = trim(line);
         if (line.empty()) continue;
@@ -153,6 +170,7 @@ bool PlayerProfile::deserialize(const std::string& text) {
         bool ok = true;
         if (key.empty()) ok = false;
         else if (key == "version") {
+            versionSeen = true;
             int version = 0;
             ok = parse(value, version) && version == 1;
         } else if (key == "controls") {
@@ -180,7 +198,9 @@ bool PlayerProfile::deserialize(const std::string& text) {
         } else if (key == "history") {
             FightHistoryEntry h;
             int method = 0, difficulty = 0, ladder = 0, title = 0;
-            ok = parse(value, h.fighter, h.opponent, h.outcome, method, h.round, difficulty, ladder, title) &&
+            ok = (parse(value, h.fighter, h.opponent, h.outcome, method, h.round, difficulty, ladder, title, h.seconds) ||
+                  parse(value, h.fighter, h.opponent, h.outcome, method, h.round, difficulty, ladder, title)) &&
+                std::isfinite(h.seconds) && h.seconds >= 0 &&
                 validFighter(h.fighter) && validFighter(h.opponent) && h.outcome >= -1 && h.outcome <= 1 &&
                 method >= 0 && method <= static_cast<int>(FinishMethod::Draw) && h.round >= 1 && h.round <= 5 &&
                 difficulty >= 0 && difficulty <= 3 && (ladder == 0 || ladder == 1) && (title == 0 || title == 1);
@@ -198,7 +218,7 @@ bool PlayerProfile::deserialize(const std::string& text) {
         }
         if (!ok) valid = false;
     }
-    return valid;
+    return valid && versionSeen;
 }
 
 bool PlayerProfile::save(const std::string& path) const {
@@ -231,20 +251,54 @@ bool PlayerProfile::save(const std::string& path) const {
     } catch (...) { return false; }
 }
 bool PlayerProfile::load(const std::string& path) {
-    try {
-        for (int attempt = 0; attempt < 2; ++attempt) {
+    loadedFromBackup_ = false;
+    quarantined_.clear();
+    loadStatus_ = ProfileLoadStatus::NoFile;
+    std::vector<std::filesystem::path> damaged;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const auto file = std::filesystem::u8path(path + (attempt ? ".bak" : ""));
+        std::error_code error;
+        const bool exists = std::filesystem::exists(file, error);
+        if (!exists && !error) continue;
+        damaged.push_back(file);
+        try {
             PlayerProfile parsed;
-            std::ifstream in(std::filesystem::u8path(path + (attempt ? ".bak" : "")), std::ios::binary);
+            std::ifstream in(file, std::ios::binary);
             if (!in) continue;
             std::ostringstream contents;
             contents << in.rdbuf();
             if (in.bad() || contents.bad() || contents.str().empty() || !parsed.deserialize(contents.str())) continue;
             parsed.loadedFromBackup_ = attempt != 0;
+            parsed.loadStatus_ = attempt ? ProfileLoadStatus::RestoredFromBackup : ProfileLoadStatus::Loaded;
             *this = std::move(parsed);
             return true;
-        }
-        return false;
-    } catch (...) { return false; }
+        } catch (...) { /* An existing unreadable file is damaged too. */ }
+    }
+    if (damaged.empty()) return false;
+    *this = PlayerProfile{}; // Corruption resets settings as well as records.
+    loadStatus_ = ProfileLoadStatus::Corrupt;
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    std::ostringstream stamp;
+    stamp << std::put_time(&local, "%Y%m%d-%H%M%S");
+    for (const auto& file : damaged) {
+        try {
+            const std::string base = file.u8string() + ".corrupt-" + stamp.str();
+            auto destination = std::filesystem::u8path(base);
+            std::error_code error;
+            for (int suffix = 2; std::filesystem::exists(destination, error) && !error; ++suffix)
+                destination = std::filesystem::u8path(base + "-" + std::to_string(suffix));
+            if (error) continue;
+            std::filesystem::rename(file, destination, error);
+            if (!error) quarantined_.push_back(destination.u8string());
+        } catch (...) { /* Preserve Corrupt and continue with the other file. */ }
+    }
+    return false;
 }
 std::string PlayerProfile::defaultPath() {
 #ifdef _WIN32

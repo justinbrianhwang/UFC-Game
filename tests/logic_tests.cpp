@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <ctime>
+#include <iomanip>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -696,6 +698,160 @@ void scriptedRealPlay() {
     }
 }
 
+
+std::vector<AttackType> startsFor(const ScriptedMatch& s, int side = 0) {
+    std::vector<AttackType> result;
+    for (const auto& e : s.events)
+        if (e.type == MatchEvent::Type::AttackStarted && e.fighter == side) result.push_back(e.attack);
+    return result;
+}
+void recoveryBufferVerification() {
+    PadState punch; punch.punch = true;
+    for (int direction = 0; direction < 5; ++direction) for (int side = 0; side < 2; ++side) {
+        ScriptedMatch s;
+        auto frame = [&](const PadState& pad) { s.frame(side ? PadState{} : pad, side ? pad : PadState{}); };
+        frame(punch);
+        for (int i = 0; i < 30 && s.match.fighter(side).attackPhase() != AttackPhase::Recovery; ++i) frame({});
+        CHECK(s.match.fighter(side).attackPhase() == AttackPhase::Recovery);
+        PadState pad; pad.punch = direction != 4; pad.kick = direction == 4;
+        pad.right = (direction == 1 && side == 0) || (direction == 2 && side == 1);
+        pad.left = (direction == 1 && side == 1) || (direction == 2 && side == 0);
+        pad.down = direction == 3; pad.up = direction == 4;
+        // Repeated presses within this recovery replace one slot, never queue a list.
+        for (int i = 0; i < 6; ++i) { const bool press = i % 2 == 0; pad.punch = press && direction != 4; pad.kick = press && direction == 4; frame(pad); }
+        s.wait(60);
+        const auto starts = startsFor(s, side);
+        constexpr AttackType expected[]{AttackType::Cross, AttackType::Cross, AttackType::Hook, AttackType::BodyPunch, AttackType::HighKick};
+        CHECK(starts.size() == 2);
+        if (starts.size() == 2) { CHECK(starts[0] == AttackType::Jab); CHECK(starts[1] == expected[direction]); }
+    }
+    {
+        ScriptedMatch s; s.frame(punch);
+        for (int wait = 0; wait < 60 && s.match.fighter(0).attackPhase() != AttackPhase::Recovery; ++wait) s.frame();
+        CHECK(s.match.fighter(0).attackPhase() == AttackPhase::Recovery);
+        s.frame(punch);
+        // Technique is captured at press time: adding down afterward does not
+        // reinterpret the queued neutral Cross as a BodyPunch (even within 0.3 s).
+        PadState down; down.down = down.downPressed = true; s.frame(down); s.wait(40);
+        const auto starts = startsFor(s); CHECK(starts.size() == 2);
+        if (starts.size() == 2) CHECK(starts[1] == AttackType::Cross);
+    }
+    for (bool reverse : {false, true}) {
+        ScriptedMatch s; s.frame(punch);
+        for (int wait = 0; wait < 60 && s.match.fighter(0).attackPhase() != AttackPhase::Recovery; ++wait) s.frame();
+        CHECK(s.match.fighter(0).attackPhase() == AttackPhase::Recovery);
+        PadState body = punch; body.down = true;
+        PadState hook = punch; hook.left = true;
+        s.frame(reverse ? hook : body); s.frame(); s.frame(reverse ? body : hook); s.wait(50);
+        // Latest press wins, in both orders; this was already the Fighter policy.
+        const auto starts = startsFor(s); CHECK(starts.size() == 2);
+        if (starts.size() == 2) CHECK(starts[1] == (reverse ? AttackType::BodyPunch : AttackType::Hook));
+    }
+    {
+        ScriptedMatch s; s.frame(punch);
+        for (int attack = 0; attack < 2; ++attack) {
+            for (int wait = 0; wait < 60 && s.match.fighter(0).attackPhase() != AttackPhase::Recovery; ++wait) s.frame();
+            CHECK(s.match.fighter(0).attackPhase() == AttackPhase::Recovery);
+            for (int i = 0; i < 6; ++i) s.frame(i % 2 == 0 ? punch : PadState{});
+            for (int wait = 0; wait < 120 && startsFor(s).size() < static_cast<std::size_t>(attack + 2); ++wait) s.frame();
+            CHECK(startsFor(s).size() == static_cast<std::size_t>(attack + 2));
+        }
+        s.wait(60);
+        CHECK((startsFor(s) == std::vector<AttackType>{AttackType::Jab, AttackType::Cross, AttackType::Hook}));
+    }
+}
+
+PadState mirrorPad(PadState pad) { std::swap(pad.left, pad.right); return pad; }
+PadState fairnessScript(int frame, int variant) {
+    PadState pad;
+    const int cycle = frame % 180;
+    pad.right = cycle < 30; pad.left = cycle >= 140 && cycle < 160;
+    pad.guard = cycle >= 90 && cycle < 120;
+    if (cycle == 35 || cycle == 65) { pad.punch = true; pad.down = variant == 1; }
+    if (cycle == 125) { pad.kick = true; pad.up = variant == 0; }
+    pad.upPressed = cycle == 15;
+    if (frame % 600 == 220) pad.special = true;
+    return pad;
+}
+void exactMirrorVerification() {
+    // Identical simultaneous scripts, including stochastic heavy hits, and two
+    // unequal scripts exchanged between sides in a separate reflected match.
+    for (int roster = 0; roster < 8; ++roster) for (int variant = 0; variant < 2; ++variant) {
+        MatchConfig config; config.versus = true; config.seed = 551u + static_cast<unsigned>(roster);
+        Match a(FighterFactory::create(roster), FighterFactory::create(roster), config);
+        Match b(FighterFactory::create(roster), FighterFactory::create(roster), config);
+        while (a.rounds().phase() != RoundManager::Phase::Fighting) { a.update(1.0f / 60, {}, {}); b.update(1.0f / 60, {}, {}); }
+        for (auto* match : {&a, &b}) { match->fighter(0).setX(900); match->fighter(1).setX(1020); match->drainEvents(); }
+        SimpleControls ac[2], bc[2];
+        std::array<std::array<int, 21>, 2> ae{}, be{};
+        for (int frame = 0; frame < 60 * 30; ++frame) {
+            const PadState p = fairnessScript(frame, 0), q = fairnessScript(frame, variant);
+            a.update(1.0f / 60, ac[0].translate(p, 1, 1.0f / 60), ac[1].translate(mirrorPad(q), -1, 1.0f / 60));
+            b.update(1.0f / 60, bc[0].translate(q, 1, 1.0f / 60), bc[1].translate(mirrorPad(p), -1, 1.0f / 60));
+            auto collect = [](Match& m, SimpleControls* controls, std::array<std::array<int, 21>, 2>& counts) {
+                for (const auto& event : m.drainEvents()) {
+                    // Global bell/round events are not side-specific combat events.
+                    if (event.fighter < 0 || event.type >= MatchEvent::Type::RoundStart) continue;
+                    ++counts[event.fighter][static_cast<std::size_t>(event.type)];
+                    if (event.type == MatchEvent::Type::AttackStarted) controls[event.fighter].onAttackStarted(event.attack);
+                }
+            };
+            collect(a, ac, ae); collect(b, bc, be);
+            for (int side = 0; side < 2; ++side) {
+                const auto& x = a.fighter(side); const auto& y = b.fighter(1 - side);
+                CHECK(std::abs(x.getHealth() - y.getHealth()) < .001f);
+                CHECK(std::abs(x.getStamina() - y.getStamina()) < .001f);
+                CHECK(std::abs(x.getX() + y.getX() - 1920) < .001f);
+                CHECK(ae[side] == be[1 - side]);
+                if (variant == 0) {
+                    CHECK(std::abs(a.fighter(0).getHealth() - a.fighter(1).getHealth()) < .001f);
+                    CHECK(std::abs(a.fighter(0).getStamina() - a.fighter(1).getStamina()) < .001f);
+                    CHECK(std::abs(a.fighter(0).getX() + a.fighter(1).getX() - 1920) < .001f);
+                    CHECK(ae[0] == ae[1]);
+                }
+            }
+        }
+        CHECK(a.result().over == b.result().over); CHECK(a.result().method == b.result().method);
+    }
+    // Lethal simultaneous contact must not award the first processed corner a KO.
+    ScriptedMatch s;
+    for (int side = 0; side < 2; ++side) s.match.fighter(side).takeDamage(99, Target::Body, 0);
+    PadState punch; punch.punch = true; s.frame(punch, punch); s.wait(20);
+    CHECK(s.match.result().method == FinishMethod::Draw); CHECK(s.match.result().winner == -1);
+    CHECK(s.match.stats(0).landedStrikes() == 1 && s.match.stats(1).landedStrikes() == 1);
+}
+
+void durationVerification() {
+    MatchConfig config; config.versus = true; config.seed = 2;
+    Match match(FighterFactory::create(0), FighterFactory::create(0), config);
+    CHECK(match.fightSeconds() == 0);
+    match.update(1, {}, {}); CHECK(match.fightSeconds() == 0);
+    while (match.rounds().phase() != RoundManager::Phase::Fighting) match.update(1.0f / 120, {}, {});
+    const float start = match.fightSeconds();
+    match.update(1, {}, {}); CHECK(std::abs(match.fightSeconds() - start - 1) < .001f);
+    while (match.rounds().phase() == RoundManager::Phase::Fighting) match.update(1.0f / 120, {}, {});
+    const float end = match.fightSeconds();
+    match.update(1, {}, {}); CHECK(match.fightSeconds() == end);
+    while (!match.isOver()) match.update(1.0f / 60, {}, {});
+    CHECK(std::abs(match.result().totalSeconds - 180) < .06f);
+    CHECK(match.result().totalSeconds == match.fightSeconds());
+    match.update(5, {}, {}); CHECK(match.result().totalSeconds == match.fightSeconds());
+    match.restart(); CHECK(match.fightSeconds() == 0); CHECK(match.result().totalSeconds == 0);
+    while (match.rounds().phase() != RoundManager::Phase::Fighting) match.update(1.0f / 60, {}, {});
+    match.update(3, {}, {}); match.fighter(1).takeDamage(100, Target::Head, 0); match.update(1.0f / 60, {}, {});
+    CHECK(match.result().totalSeconds > 3 && match.result().totalSeconds < 3.04f);
+    PlayerProfile p; CHECK(p.averageFightSeconds() == 0); CHECK(p.decisionsInHistory() == 0);
+    FightReport r; r.seconds = 30; r.method = FinishMethod::KO; p.recordFight(r);
+    r.seconds = 180; r.method = FinishMethod::Decision; p.recordFight(r);
+    r.method = FinishMethod::Draw; p.recordFight(r);
+    CHECK(p.averageFightSeconds() == 130); CHECK(p.decisionsInHistory() == 2);
+    CHECK(p.history().front().seconds == 180);
+    PlayerProfile restored; CHECK(restored.deserialize(p.serialize())); CHECK(restored.serialize() == p.serialize());
+    CHECK(restored.deserialize("version=1\nhistory=0 1 1 1 1 1 0 0\n")); CHECK(restored.history().front().seconds == 0);
+    for (int i = 0; i < PlayerProfile::kHistorySize; ++i) { r.seconds = 12; r.method = FinishMethod::TKO; p.recordFight(r); }
+    CHECK(p.averageFightSeconds() == 12); CHECK(p.decisionsInHistory() == 0);
+}
+
 int rosterRating(int index) {
     const auto& s = FighterFactory::roster()[static_cast<std::size_t>(index)].stats;
     return s.power + s.speed + s.stamina + s.defense + s.grappling;
@@ -832,7 +988,7 @@ void profileExperienceAndRecords() {
     profile.recordTitle(-1); profile.recordTitle(8); CHECK(profile.serialize() == original);
 
     for (int xp : {0, 149, 150, 300, 449, 450, 6749, 6750, std::numeric_limits<int>::max()}) {
-        CHECK(profile.deserialize("career.0=0 0 0 0 0 0 " + std::to_string(xp) + " 0 0 0 0\n"));
+        CHECK(profile.deserialize("version=1\ncareer.0=0 0 0 0 0 0 " + std::to_string(xp) + " 0 0 0 0\n"));
         int expectedLevel = 1;
         for (int i = 2; i <= 10; ++i) if (xp >= 75 * i * (i - 1)) expectedLevel = i;
         CHECK(profile.level(0) == expectedLevel);
@@ -934,9 +1090,10 @@ void profilePersistence() {
         std::filesystem::remove(std::filesystem::u8path(path));
         CHECK(restored.load(path)); CHECK(restored.loadedFromBackup()); CHECK(restored.serialize() == serialized);
         { std::ofstream out(std::filesystem::u8path(path + ".bak")); out << "versus=4\nbad line"; }
-        CHECK(!restored.load(path)); CHECK(restored.serialize() == serialized); CHECK(restored.loadedFromBackup());
+        CHECK(!restored.load(path)); CHECK(restored.loadStatus() == ProfileLoadStatus::Corrupt);
+        CHECK(restored.serialize() == PlayerProfile{}.serialize()); CHECK(!restored.loadedFromBackup());
         std::filesystem::remove(std::filesystem::u8path(path + ".bak"));
-        CHECK(!restored.load(path)); CHECK(restored.serialize() == serialized);
+        CHECK(!restored.load(path)); CHECK(restored.loadStatus() == ProfileLoadStatus::NoFile);
         CHECK(profile.save(path));
         // Refuse replacement when the old file cannot be backed up.
         CHECK(std::filesystem::create_directory(std::filesystem::u8path(path + ".bak")));
@@ -961,6 +1118,93 @@ void profilePersistence() {
     CHECK(profile.controls == ControlScheme::Pro && profile.musicMuted);
     CHECK(profile.totalFights() == 0 && profile.totalTitles() == 0 && profile.versusMatches() == 0);
     CHECK(profile.history().empty()); CHECK(!profile.championship.active()); CHECK(profile.level(0) == 1);
+}
+
+
+void corruptSaveVerification() {
+    PlayerProfile profile;
+    CHECK(profile.loadStatus() == ProfileLoadStatus::NotLoaded);
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("ufc_corrupt_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const bool created = std::filesystem::create_directory(directory);
+    CHECK(created);
+    if (!created) return;
+    struct Cleanup { std::filesystem::path path; ~Cleanup() { std::error_code error; std::filesystem::remove_all(path, error); } } cleanup{directory};
+    const auto path = (directory / std::filesystem::u8path(u8"\uAE30\uB85D.txt")).u8string();
+    CHECK(!profile.load(path)); CHECK(profile.loadStatus() == ProfileLoadStatus::NoFile);
+    CHECK(profile.quarantinedFiles().empty());
+    CHECK(profile.save(path)); CHECK(profile.load(path)); CHECK(profile.loadStatus() == ProfileLoadStatus::Loaded);
+    CHECK(profile.save(path));
+    auto write = [](const std::string& file, const std::string& bytes) { std::ofstream out(std::filesystem::u8path(file), std::ios::binary); out << bytes; };
+    auto read = [](const std::string& file) { std::ifstream in(std::filesystem::u8path(file), std::ios::binary); std::ostringstream out; out << in.rdbuf(); return out.str(); };
+    const std::string good = profile.serialize();
+    write(path, "bad"); CHECK(profile.load(path)); CHECK(profile.loadStatus() == ProfileLoadStatus::RestoredFromBackup);
+    CHECK(profile.loadedFromBackup()); CHECK(profile.quarantinedFiles().empty());
+    const std::string noise("\0\xFF\x01", 3);
+    write(path, noise); write(path + ".bak", "version=1\ncareer.0=1 0");
+    profile.controls = ControlScheme::Pro; profile.musicMuted = true; profile.recordVersusMatch();
+    CHECK(!profile.load(path)); CHECK(profile.loadStatus() == ProfileLoadStatus::Corrupt);
+    CHECK(!profile.loadedFromBackup()); CHECK(profile.serialize() == PlayerProfile{}.serialize());
+    const auto quarantined = profile.quarantinedFiles(); CHECK(quarantined.size() == 2);
+    CHECK(!std::filesystem::exists(std::filesystem::u8path(path)));
+    CHECK(!std::filesystem::exists(std::filesystem::u8path(path + ".bak")));
+    if (quarantined.size() == 2) {
+        CHECK(read(quarantined[0]) == noise); CHECK(read(quarantined[1]) == "version=1\ncareer.0=1 0");
+        CHECK(quarantined[0].find(path + ".corrupt-") == 0);
+        CHECK(quarantined[1].find(path + ".bak.corrupt-") == 0);
+        CHECK(profile.save(path)); CHECK(profile.save(path));
+        CHECK(read(quarantined[0]) == noise); CHECK(read(quarantined[1]) == "version=1\ncareer.0=1 0");
+        // Repeated quarantines in the same second must choose distinct names.
+        write(path, noise); write(path + ".bak", noise); CHECK(!profile.load(path));
+        CHECK(profile.quarantinedFiles().size() == 2);
+        for (const auto& file : profile.quarantinedFiles())
+            CHECK(std::find(quarantined.begin(), quarantined.end(), file) == quarantined.end());
+        CHECK(read(quarantined[0]) == noise);
+    }
+    // Directories cannot be read as profile files, but still count as existing damage.
+    CHECK(std::filesystem::create_directory(std::filesystem::u8path(path)));
+    CHECK(!profile.load(path)); CHECK(profile.loadStatus() == ProfileLoadStatus::Corrupt);
+    CHECK(profile.quarantinedFiles().size() == 1);
+    CHECK(profile.save(path)); CHECK(profile.load(path)); CHECK(profile.loadStatus() == ProfileLoadStatus::Loaded);
+    CHECK(profile.quarantinedFiles().empty());
+    // Reserve timestamp names around now, making the collision branch deterministic
+    // even if load crosses a second boundary on a busy test runner.
+    const auto collisionPath = (directory / "collision.txt").u8string();
+    std::vector<std::string> reserved;
+    const std::time_t now = std::time(nullptr);
+    for (int seconds = -2; seconds <= 10; ++seconds) {
+        const std::time_t when = now + seconds;
+        std::tm local{};
+#ifdef _WIN32
+        localtime_s(&local, &when);
+#else
+        localtime_r(&when, &local);
+#endif
+        std::ostringstream stamp; stamp << std::put_time(&local, "%Y%m%d-%H%M%S");
+        const auto base = collisionPath + ".corrupt-" + stamp.str();
+        for (const auto& suffix : {std::string{}, std::string("-2")}) {
+            reserved.push_back(base + suffix); write(reserved.back(), "preserved");
+        }
+    }
+    write(collisionPath, noise); CHECK(!profile.load(collisionPath));
+    CHECK(profile.quarantinedFiles().size() == 1);
+    if (!profile.quarantinedFiles().empty()) {
+        const auto& file = profile.quarantinedFiles().front();
+        CHECK(file.substr(file.size() - 2) == "-3"); CHECK(read(file) == noise);
+    }
+    for (const auto& file : reserved) CHECK(read(file) == "preserved");
+    // An existing directory named '.' cannot be renamed into its own child.
+    // A failed move must still return Corrupt with no claimed quarantine path.
+    CHECK(!profile.load((directory / ".").u8string()));
+    CHECK(profile.loadStatus() == ProfileLoadStatus::Corrupt);
+    CHECK(profile.quarantinedFiles().empty()); CHECK(std::filesystem::exists(directory));
+    for (const auto& bad : {std::string{}, std::string("x=y\n"), std::string("version=1"),
+            good.substr(0, good.size() / 2), good + noise, good + "history=0 1 1 1 1 1 0 0 -1\n"})
+        CHECK(!profile.deserialize(bad));
+    CHECK(profile.deserialize(good));
+    // All cuts inside a serialized line are rejected, even if a partial number parses.
+    for (std::size_t length = 1; length < good.size(); ++length)
+        if (good[length - 1] != '\n') CHECK(!profile.deserialize(good.substr(0, length)));
 }
 
 void run(const char* name, void (*test)()) {
@@ -994,8 +1238,12 @@ int main() {
     run("simple neutral punch chains and resets", simpleControlChains);
     run("scripted SIMPLE chains through real match events", scriptedChains);
     run("scripted human dodge, guard, counter, body parts and facing", scriptedRealPlay);
+    run("recovery buffer: directions, late direction, latest press", recoveryBufferVerification);
+    run("exact reflection, exchanged scripts and double KO", exactMirrorVerification);
+    run("fight duration and history aggregates", durationVerification);
     run("championship generation, progress and persistence", championshipLadders);
     run("profile experience, mastery and records", profileExperienceAndRecords);
+    run("load statuses, corrupt quarantine and fresh save", corruptSaveVerification);
     run("profile history, parsing and UTF-8 file persistence", profilePersistence);
     std::cout << "Checks: " << checks << ", failures: " << failures << '\n';
     return failures == 0 ? 0 : 1;

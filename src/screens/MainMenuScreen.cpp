@@ -3,6 +3,7 @@
 #include "Game.h"
 #include "UI.h"
 #include <cmath>
+#include <filesystem>
 
 namespace {
 struct Item { const char* label; const char* sub; };
@@ -66,9 +67,50 @@ void MainMenuScreen::activate(int index) {
     }
 }
 
+// Tells the player what happened when the profile file could not be read normally. Stays until the
+// player does something on the menu (first session start only).
+void MainMenuScreen::drawProfileNotice() {
+    const PlayerProfile& p = game_.profile();
+    const ProfileLoadStatus st = p.loadStatus();
+    if (profileNoticeDismissed() || (st != ProfileLoadStatus::RestoredFromBackup && st != ProfileLoadStatus::Corrupt))
+        return;
+    const bool corrupt = st == ProfileLoadStatus::Corrupt;
+    const float w = 860, x = kVirtualWidth - 120 - w, y = corrupt ? 790 : 880, h = corrupt ? 200 : 64;
+    DrawRectangle((int)x, (int)y, (int)w, (int)h, ui::fade(BLACK, 0.92f));
+    DrawRectangle((int)x, (int)y, 8, (int)h, corrupt ? ui::kRed : ui::kGold);
+    if (!corrupt) {
+        ui::text("YOUR PROFILE WAS RESTORED FROM ITS BACKUP COPY", x + 30, y + 18, 26, ui::kGold, ui::Align::Left, true, 1.5f);
+        return;
+    }
+    ui::text("YOUR PROFILE COULD NOT BE READ", x + 30, y + 16, 30, ui::kRed, ui::Align::Left, true, 1.5f);
+    ui::text("Save file and backup are damaged - a new profile was started.", x + 30, y + 60, 22, ui::kWhite);
+    std::string kept = p.quarantinedFiles().empty() ? "The damaged files could not be moved."
+                                                    : "Damaged copy kept as: " +
+                                                          std::filesystem::u8path(p.quarantinedFiles().front()).filename().u8string();
+    ui::text(kept, x + 30, y + 92, 22, ui::kGray);
+#ifdef _WIN32
+    const char* folder = "Folder: %APPDATA%\\UFC_Championship";
+#else
+    const char* folder = "Folder: ~/.local/share/UFC_Championship";
+#endif
+    ui::text(folder, x + 30, y + 122, 20, ui::kGray);   // generic: the font has no glyphs for non-Latin user names
+    ui::text("PRESS ANY MENU KEY TO CONTINUE", x + 30, y + 160, 20, ui::kGold, ui::Align::Left, true, 2.0f);
+}
+
+bool& MainMenuScreen::profileNoticeDismissed() {
+    static bool dismissed = false;   // once per game session
+    return dismissed;
+}
+
 void MainMenuScreen::update(float dt) {
     time_ += dt;
     InputManager& in = game_.input();
+    if (!profileNoticeDismissed() && time_ > 0.5f && (in.navUp() || in.navDown() || in.confirm() || in.clicked()) &&
+        (game_.profile().loadStatus() == ProfileLoadStatus::RestoredFromBackup ||
+         game_.profile().loadStatus() == ProfileLoadStatus::Corrupt)) {
+        profileNoticeDismissed() = true;
+        if (game_.profile().loadStatus() == ProfileLoadStatus::Corrupt) return;   // swallow the key
+    }
     if (in.navDown()) {
         selected_ = (selected_ + 1) % kCount;
         game_.audio().play("ui_move", 0.6f);
@@ -125,7 +167,8 @@ void MainMenuScreen::draw() {
     ui::textShadow("OCTAGON", tx + 170, ty - 8, 104, ui::kWhite, ui::Align::Left, true);
     ui::textShadow("CHAMPIONSHIP", tx, ty + 98, 74, ui::kWhite, ui::Align::Left, true);
     DrawRectangle((int)tx, (int)(ty + 186), 560, 4, ui::kRed);
-    ui::text("2D REAL-TIME MMA FIGHTING", tx, ty + 200, 24, ui::kGray, ui::Align::Left, false, 6.0f);
+    ui::text(std::string("2D REAL-TIME MMA FIGHTING  |  V") + kGameVersion, tx, ty + 200, 24, ui::kGray,
+             ui::Align::Left, false, 6.0f);
 
     // ---- menu (compact rows; the selected row shows its description)
     float my = 352;
@@ -160,15 +203,7 @@ void MainMenuScreen::draw() {
     hint("ENTER", "SELECT");
     hint("F11", "FULLSCREEN");
     hint("F2", "MUTE");
-    // one-time notice when the profile had to be restored from its backup copy
-    static bool restoredNoticeDone = false;
-    if (game_.profile().loadedFromBackup() && !restoredNoticeDone) {
-        if (time_ > 6.0f) restoredNoticeDone = true;
-        const char* msg = "YOUR PROFILE WAS RESTORED FROM ITS BACKUP COPY";
-        float w = ui::measure(msg, 24, true, 2.0f).x + 60;
-        ui::slantRect(kVirtualWidth - 120 - w, 900, w, 50, 14, ui::kGold);
-        ui::text(msg, kVirtualWidth - 120 - w / 2, 912, 24, ui::kBlack, ui::Align::Center, true, 2.0f);
-    }
+    drawProfileNotice();
     ui::text("SUNJUN HWANG  |  WWW.SJHWANG.COM", kVirtualWidth - 120, kVirtualHeight - 46, 24,
              ui::kDim, ui::Align::Right);
 }

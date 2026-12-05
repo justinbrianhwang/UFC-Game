@@ -2,6 +2,7 @@
 #include "FighterFactory.h"
 #include "Game.h"
 #include "Match.h"
+#include "PlaytestLog.h"
 #include "UI.h"
 #include <algorithm>
 #include <cmath>
@@ -39,6 +40,7 @@ void ResultScreen::recordFight() {
     Match* m = s.match.get();
     if (recorded_ || !m || !m->isOver() || s.training()) return;
     recorded_ = true;
+    playtest::logFight(game_, *m, "finished");
     PlayerProfile& pr = game_.profile();
     const MatchResult& r = m->result();
     if (s.versus()) {
@@ -53,6 +55,7 @@ void ResultScreen::recordFight() {
     rep.method = r.method;
     rep.round = r.endRound;
     rep.difficulty = m->difficulty();
+    rep.seconds = r.totalSeconds;
     rep.stats = &m->stats(0);
     ChampionshipLadder& lad = pr.championship;
     const bool champBout = s.championship() && lad.active() && !lad.isChampion();

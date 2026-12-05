@@ -86,7 +86,13 @@ void Fighter::move(float dir, float dt, bool fastStep) {
         multiplier += .7f * (dt > 0 ? std::min(1.0f, stamina_ / (12 * dt)) : 1);
         if (dir != 0) { spendStamina(12 * dt); regenDelay_ = std::max(regenDelay_, .2f); }
     }
-    x_ = std::clamp(x_ + dir * moveSpeed() * multiplier * dt, kArenaLeft, kArenaRight);
+    // World-space float precision differs across the arena (notably at x=1024).
+    // A symmetric 1/4096-pixel grid prevents repeated mirrored steps drifting
+    // apart. The maximum rounding is <0.00013 px; movement speeds are unchanged.
+    const double centre = (kArenaLeft + kArenaRight) * .5;
+    const double offset = static_cast<double>(x_) - centre +
+        static_cast<double>(dir) * moveSpeed() * multiplier * dt;
+    x_ = std::clamp(static_cast<float>(centre + std::round(offset * 4096) / 4096), kArenaLeft, kArenaRight);
     if (!isGuarding()) setState(dir == 0 ? FighterState::Idle : FighterState::Walking);
 }
 void Fighter::guard(bool on) {

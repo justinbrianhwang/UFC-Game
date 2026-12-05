@@ -12,6 +12,8 @@
 #include <memory>
 #include <string>
 
+constexpr const char* kGameVersion = "2.0.2";
+
 // Command-line options (see main.cpp).
 struct GameOptions {
     bool capture = false;        // --capture <dir>: scripted tour that saves screenshots, then exits
@@ -59,6 +61,7 @@ public:
     SceneArt& art() { return *art_; }
     GameSession& session() { return session_; }
     PlayerProfile& profile() { return profile_; }
+    const std::string& profilePath() const { return profilePath_; }
     void saveProfile();                  // writes the profile file (skipped in capture mode)
     void applySettings();                // pushes profile settings (music mute) to the managers
     float time() const { return time_; }

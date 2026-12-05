@@ -33,6 +33,7 @@ struct MatchResult {
     FinishMethod method = FinishMethod::None;
     int endRound = 1;
     float endTime = 0.0f;     // seconds elapsed in the final round
+    float totalSeconds = 0.0f; // time actually fought over all rounds (Fighting phase only)
     std::array<int, 2> score{0, 0};
 };
 
@@ -77,6 +78,8 @@ public:
     Difficulty difficulty() const { return difficulty_; }
     // Seconds since the fight ended (lets the battle screen linger on the KO before results).
     float timeSinceEnd() const { return endTimer_; }
+    // Seconds fought so far in this match (Fighting phase only; frozen once the fight is over).
+    float fightSeconds() const { return fightSeconds_; }
 
 private:
     void applyCommand(int i, const FighterCommand& cmd, float dt);
@@ -99,6 +102,7 @@ private:
     bool training_;
     MatchResult result_;
     float endTimer_ = 0.0f;
+    float fightSeconds_ = 0.0f;
     std::array<int, 2> roundKnockdowns_{0, 0};   // knockdowns suffered this round (TKO rule)
     std::vector<MatchEvent> events_;
     std::mt19937 rng_;

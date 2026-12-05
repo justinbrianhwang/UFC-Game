@@ -38,7 +38,7 @@ void Match::restart() {
         fighters_[i]->setStaminaRegenBonus(config_.staminaRegenBonus[i]);
         stats_[i].reset(); combos_[i].reset();
     }
-    rounds_.reset(); result_ = {}; endTimer_ = 0; roundKnockdowns_ = {0, 0}; events_.clear();
+    rounds_.reset(); result_ = {}; endTimer_ = fightSeconds_ = 0; roundKnockdowns_ = {0, 0}; events_.clear();
     if (!isVersus()) {
         ai_ = AIController(fighters_[1]->profile().style, difficulty_, rng_());
         ai_.setStationary(training_);
@@ -102,7 +102,6 @@ void Match::handleHit(int attacker, const HitReport& report) {
     push(event);
     if (hit.outcome == HitOutcome::Hit || hit.outcome == HitOutcome::CounterHit) {
         stats_[attacker].recordLanded(report.attack.target, hit.hpDamage);
-        combos_[defender].breakChain();
         const int chain = combos_[attacker].registerLandedHit();
         stats_[attacker].recordCombo(chain);
         if (chain >= 2) {
@@ -121,6 +120,7 @@ void Match::endFight(int winner, FinishMethod method) {
     if (result_.over || training_) return;
     result_.over = true; result_.winner = winner; result_.method = method;
     result_.endRound = rounds_.round(); result_.endTime = RoundManager::kRoundSeconds - rounds_.timeLeft();
+    result_.totalSeconds = fightSeconds_;
     result_.score = rounds_.totalScore(); endTimer_ = 0;
     rounds_.finish();
     if (winner >= 0) {
@@ -169,25 +169,59 @@ void Match::update(float dt, const FighterCommand& playerCommand, const FighterC
         if (isOver()) endTimer_ += step;
         for (auto& combo : combos_) combo.update(step);
         if (fighting) {
+            fightSeconds_ += training_ ? step : std::min(step, rounds_.timeLeft());
             FighterCommand cmd = playerCommand;
             if (!first) { cmd.slip = cmd.duck = cmd.hasAttack = cmd.special = false; }
+            // Both controllers observe the same state before either command is applied.
+            FighterCommand other = isVersus() ? p2Command : ai_.update(*fighters_[1], *fighters_[0], step);
+            if (isVersus() && !first) { other.slip = other.duck = other.hasAttack = other.special = false; }
             applyCommand(0, cmd, step);
-            if (isVersus()) {
-                FighterCommand other = p2Command;
-                if (!first) { other.slip = other.duck = other.hasAttack = other.special = false; }
-                applyCommand(1, other, step);
-            } else {
-                applyCommand(1, ai_.update(*fighters_[1], *fighters_[0], step), step);
-            }
+            applyCommand(1, other, step);
         }
         first = false;
         for (auto& f : fighters_) f->update(step);
         processStartedAttacks(0); processStartedAttacks(1);
         HitReport hits[2];
         if (fighting) {
-            hits[0] = combat_.resolve(*fighters_[0], *fighters_[1], combos_[0], rand01());
+            // One shared contact roll preserves each move's probability and makes
+            // reflected identical exchanges exact, including knockdowns/submissions.
+            const float roll = rand01();
+            if (fighters_[0]->isAttackActive() && !fighters_[0]->attackHasHit() &&
+                fighters_[1]->isAttackActive() && !fighters_[1]->attackHasHit()) {
+                // Snapshot outgoing attacks, not incoming damage: each real defender
+                // is hit once, using both attackers' pre-contact stamina and special.
+                // This also permits simultaneous KO/KD trades. No roster stats change.
+                struct Contact : Fighter {
+                    explicit Contact(const Fighter& f) : Fighter(f.profile()) {}
+                    SpecialMove specialAttack() const override { return {}; }
+                } firstContact(*fighters_[0]), secondContact(*fighters_[1]);
+                Fighter* contacts[]{&firstContact, &secondContact};
+                for (int i = 0; i < 2; ++i) {
+                    Fighter& out = *contacts[i];
+                    const Fighter& original = *fighters_[i];
+                    out.x_ = original.x_; out.facing_ = original.facing_;
+                    out.stamina_ = original.stamina_;
+                    out.currentAttack_ = original.currentAttack_; out.phase_ = original.phase_;
+                    out.attackHasHit_ = original.attackHasHit_;
+                    out.specialActive_ = original.specialActive_; out.currentSpecial_ = original.currentSpecial_;
+                    out.recoveryPenalty_ = original.recoveryPenalty_;
+                }
+                hits[0] = combat_.resolve(*contacts[0], *fighters_[1], combos_[0], roll);
+                hits[1] = combat_.resolve(*contacts[1], *fighters_[0], combos_[1], roll);
+                for (int i = 0; i < 2; ++i) if (fighters_[i]->isAttackActive()) {
+                    fighters_[i]->attackHasHit_ = contacts[i]->attackHasHit_;
+                    fighters_[i]->recoveryPenalty_ = contacts[i]->recoveryPenalty_;
+                }
+            } else {
+                hits[0] = combat_.resolve(*fighters_[0], *fighters_[1], combos_[0], roll);
+                hits[1] = combat_.resolve(*fighters_[1], *fighters_[0], combos_[1], roll);
+            }
+            // Break incoming chains before crediting either outgoing hit.
+            for (int i = 0; i < 2; ++i)
+                if (hits[i].happened && (hits[i].result.outcome == HitOutcome::Hit ||
+                                        hits[i].result.outcome == HitOutcome::CounterHit))
+                    combos_[1 - i].breakChain();
             handleHit(0, hits[0]);
-            hits[1] = combat_.resolve(*fighters_[1], *fighters_[0], combos_[1], rand01());
             handleHit(1, hits[1]);
         }
         CombatSystem::separate(*fighters_[0], *fighters_[1]);
@@ -202,10 +236,13 @@ void Match::update(float dt, const FighterCommand& playerCommand, const FighterC
             if (fighters_[0]->isKnockedOut() || fighters_[1]->isKnockedOut()) {
                 if (fighters_[0]->isKnockedOut() && fighters_[1]->isKnockedOut()) endFight(-1, FinishMethod::Draw);
                 else endFight(fighters_[0]->isKnockedOut() ? 1 : 0, FinishMethod::KO);
-            } else if (hits[0].result.submission || hits[1].result.submission) endFight(hits[0].result.submission ? 0 : 1, FinishMethod::Submission);
+            } else if (hits[0].result.submission && hits[1].result.submission) endFight(-1, FinishMethod::Draw);
+            else if (hits[0].result.submission || hits[1].result.submission) endFight(hits[0].result.submission ? 0 : 1, FinishMethod::Submission);
             else {
-                for (int i = 0; i < 2 && !isOver(); ++i)
-                    if (roundKnockdowns_[i] >= 3 || fighters_[i]->knockdownsSuffered() >= 4) endFight(1 - i, FinishMethod::TKO);
+                const bool stopped0 = roundKnockdowns_[0] >= 3 || fighters_[0]->knockdownsSuffered() >= 4;
+                const bool stopped1 = roundKnockdowns_[1] >= 3 || fighters_[1]->knockdownsSuffered() >= 4;
+                if (stopped0 && stopped1) endFight(-1, FinishMethod::Draw);
+                else if (stopped0 || stopped1) endFight(stopped0 ? 1 : 0, FinishMethod::TKO);
             }
         }
         if (isOver()) continue;

@@ -7,8 +7,8 @@ teach them. Watch, take notes, and only help when someone is completely stuck fo
 ## Setup (2 minutes)
 
 - Latest release build (Windows zip or Ubuntu `./run.sh`), a keyboard, and one gamepad if available.
-- Delete or rename the profile so every tester starts fresh:
-  `%APPDATA%\UFC_Championship\profile.txt` (Windows) or `~/.local/share/UFC_Championship/profile.txt` (Ubuntu).
+- Delete the profile files so every tester starts fresh: `profile.txt`, `profile.txt.bak` and
+  `playtest_log.csv` in `%APPDATA%\UFC_Championship\` (Windows) or `~/.local/share/UFC_Championship/` (Ubuntu).
 - Default settings: **Controls = SIMPLE**, music on.
 - Say only: *"It's a 2D MMA fighting game. Play it however you like. Please think out loud."*
 
@@ -40,6 +40,23 @@ teach them. Watch, take notes, and only help when someone is completely stuck fo
 5. Was the computer too easy, fair, or too hard at the difficulty you chose?
 6. (Versus) Was sharing one keyboard comfortable?
 7. One thing you would change first?
+
+## Automatic fight log
+
+Since v2.0.2 every fight (finished, restarted from the pause menu, or abandoned to the main menu) adds
+one line to `playtest_log.csv` in the same folder as the profile. Nothing is uploaded. After the
+session, copy the file and rename it after the tester (e.g. `playtest_A.csv`); then delete it before
+the next tester starts, together with the profile files.
+
+| Column | Meaning |
+|---|---|
+| `outcome` | `finished`, `restarted` or `abandoned` — restarts and abandons are the clearest signs of frustration |
+| `mode`, `controls`, `difficulty`, `rounds` | what was played |
+| `winner`, `method`, `end_round`, `fight_seconds` | how and when the fight ended (seconds actually fought) |
+| `p1_thrown` / `p1_landed` / `p1_damage` / `p1_knockdowns` | the human's output (P2 columns: opponent or player 2) |
+
+Questions the log answers: how long do human fights last? How many go to a decision? Do players
+throw far fewer strikes than the AI (compare with `docs/BALANCE.md`)? Which difficulty makes people quit?
 
 ## Collecting results
 
