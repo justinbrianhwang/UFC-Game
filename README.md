@@ -99,7 +99,10 @@ The code is split into a **game-logic core** (`ufc_core`, no raylib dependency, 
 
 ## Play
 
-Download or clone the repository and **double-click `UFC_Championship.exe`** in the root folder (Windows 10/11, no installation needed). The game reads the `assets/` folder next to the executable.
+1. Download `UFC_Championship_v1.0.0_Windows_x64.zip` from the [latest release](../../releases/latest).
+2. Extract it and **double-click `UFC_Championship.exe`** (Windows 10/11, 64-bit, no installation needed).
+
+The executable is not code-signed, so Windows SmartScreen may show *"Windows protected your PC"* — click **More info → Run anyway**. If the browser blocks the download, choose **Keep**, or right-click the zip → **Properties → Unblock** before extracting. You can also build it yourself (below).
 
 ## Build
 
