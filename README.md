@@ -12,12 +12,12 @@ Eight fighters with their own styles and signature moves · real-time striking w
 ![raylib](https://img.shields.io/badge/raylib-5.5-black)
 ![CMake](https://img.shields.io/badge/CMake-3.20%2B-064F8C?logo=cmake&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?logo=windows&logoColor=white)
-![Ubuntu](https://img.shields.io/badge/Ubuntu-24.04%2B-E95420?logo=ubuntu&logoColor=white)
+![Ubuntu](https://img.shields.io/badge/Ubuntu-22.04%2B-E95420?logo=ubuntu&logoColor=white)
 ![License](https://img.shields.io/badge/license-Apache--2.0-D20A0A)
 
 <a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.1.0"><img src="https://img.shields.io/badge/Download-v1.1.0-D20A0A?style=for-the-badge&logo=github&logoColor=white" alt="Download v1.1.0"></a>
 
-**Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.1.0)** — `.zip` for Windows, `.tar.gz` for Ubuntu.
+**Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.1.0)** — `.zip` for Windows, `.tar.gz` (with a one-step `run.sh`) for Ubuntu.
 
 <img src="assets/figure/screenshots/battle.png" width="100%" alt="In-fight screenshot">
 
@@ -109,13 +109,13 @@ Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/relea
 | Platform | File | Run |
 |---|---|---|
 | **Windows 10/11** (64-bit) | `UFC_Championship_v1.1.0_Windows_x64.zip` | extract, double-click `UFC_Championship.exe` |
-| **Ubuntu 24.04+** (x86-64) | `UFC_Championship_v1.1.0_Linux_x86_64.tar.gz` | `tar -xzf UFC_Championship_v1.1.0_Linux_x86_64.tar.gz && cd UFC_Championship && ./UFC_Championship` |
+| **Ubuntu 22.04+** | `UFC_Championship_v1.1.0_Ubuntu.tar.gz` | `tar -xzf UFC_Championship_v1.1.0_Ubuntu.tar.gz && cd UFC_Championship && ./run.sh` |
 
-Keep the `assets/` folder next to the executable.
+On Windows, keep the `assets/` folder next to the executable.
 
 **Windows:** the executable is not code-signed, so Windows SmartScreen may show *"Windows protected your PC"* — click **More info → Run anyway**. If the browser blocks the download, choose **Keep**, or right-click the zip → **Properties → Unblock** before extracting.
 
-**Ubuntu:** needs an X11 or Wayland desktop with OpenGL 3.3 (works on WSLg too). Built against glibc 2.38, so it needs Ubuntu 24.04 or newer (or build from source below on older releases). On a minimal install: `sudo apt install libgl1 libasound2t64 libx11-6`.
+**Ubuntu:** the package contains the source code and `run.sh`. The **first run** checks the build tools (and offers the `apt-get` command if something is missing), builds the game (a few minutes, no download needed — raylib is included) and starts it. **Later runs start immediately.** Use `./run.sh --rebuild` to rebuild. A desktop session (X11 or Wayland, also WSLg) with OpenGL 3.3 is required.
 
 ## Build
 
@@ -129,7 +129,7 @@ cmake --build build --config Release
 build/Release/UFC_Championship.exe
 ```
 
-**Ubuntu / Debian** — GCC 11+ and CMake ≥ 3.20:
+**Ubuntu / Debian** — GCC 11+ and CMake ≥ 3.20. The easiest way is `./run.sh` (builds if needed, then runs). Manually:
 
 ```bash
 sudo apt install build-essential cmake git libx11-dev libxrandr-dev libxinerama-dev                  libxcursor-dev libxi-dev libgl1-mesa-dev libasound2-dev libwayland-dev libxkbcommon-dev
