@@ -26,3 +26,4 @@ __pycache__/
 
 # Built executable (distributed via GitHub Releases, not committed)
 /UFC_Championship.exe
+/UFC_Championship

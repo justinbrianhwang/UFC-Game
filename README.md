@@ -11,12 +11,13 @@ Eight fighters with their own styles and signature moves · real-time striking w
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white)
 ![raylib](https://img.shields.io/badge/raylib-5.5-black)
 ![CMake](https://img.shields.io/badge/CMake-3.20%2B-064F8C?logo=cmake&logoColor=white)
-![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?logo=windows&logoColor=white)
+![Ubuntu](https://img.shields.io/badge/Ubuntu-24.04%2B-E95420?logo=ubuntu&logoColor=white)
 ![License](https://img.shields.io/badge/license-Apache--2.0-D20A0A)
 
-<a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/Download-v1.0.0%20for%20Windows-D20A0A?style=for-the-badge&logo=windows&logoColor=white" alt="Download v1.0.0 for Windows"></a>
+<a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.1.0"><img src="https://img.shields.io/badge/Download-v1.1.0-D20A0A?style=for-the-badge&logo=github&logoColor=white" alt="Download v1.1.0"></a>
 
-**Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.0.0)**, extract the zip and double-click `UFC_Championship.exe`.
+**Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.1.0)** — `.zip` for Windows, `.tar.gz` for Ubuntu.
 
 <img src="assets/figure/screenshots/battle.png" width="100%" alt="In-fight screenshot">
 
@@ -103,16 +104,24 @@ The code is split into a **game-logic core** (`ufc_core`, no raylib dependency, 
 
 ## Play
 
-Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.0.0)** is the recommended way to play — no build tools needed.
+Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.1.0)** is the recommended way to play — no build tools needed.
 
-1. Download `UFC_Championship_v1.0.0_Windows_x64.zip` from the **[v1.0.0 release](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.0.0)**.
-2. Extract it and **double-click `UFC_Championship.exe`** (Windows 10/11, 64-bit, no installation needed).
+| Platform | File | Run |
+|---|---|---|
+| **Windows 10/11** (64-bit) | `UFC_Championship_v1.1.0_Windows_x64.zip` | extract, double-click `UFC_Championship.exe` |
+| **Ubuntu 24.04+** (x86-64) | `UFC_Championship_v1.1.0_Linux_x86_64.tar.gz` | `tar -xzf UFC_Championship_v1.1.0_Linux_x86_64.tar.gz && cd UFC_Championship && ./UFC_Championship` |
 
-The executable is not code-signed, so Windows SmartScreen may show *"Windows protected your PC"* — click **More info → Run anyway**. If the browser blocks the download, choose **Keep**, or right-click the zip → **Properties → Unblock** before extracting. You can also build it yourself (below).
+Keep the `assets/` folder next to the executable.
+
+**Windows:** the executable is not code-signed, so Windows SmartScreen may show *"Windows protected your PC"* — click **More info → Run anyway**. If the browser blocks the download, choose **Keep**, or right-click the zip → **Properties → Unblock** before extracting.
+
+**Ubuntu:** needs an X11 or Wayland desktop with OpenGL 3.3 (works on WSLg too). Built against glibc 2.38, so it needs Ubuntu 24.04 or newer (or build from source below on older releases). On a minimal install: `sudo apt install libgl1 libasound2t64 libx11-6`.
 
 ## Build
 
-Requirements: Windows 10/11, Visual Studio 2022 (Desktop C++ workload), CMake ≥ 3.20. raylib 5.5 is downloaded automatically on the first configure.
+raylib 5.5 is downloaded automatically on the first configure.
+
+**Windows** — Visual Studio 2022 (Desktop C++ workload), CMake ≥ 3.20:
 
 ```bash
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
@@ -120,10 +129,20 @@ cmake --build build --config Release
 build/Release/UFC_Championship.exe
 ```
 
+**Ubuntu / Debian** — GCC 11+ and CMake ≥ 3.20:
+
+```bash
+sudo apt install build-essential cmake git libx11-dev libxrandr-dev libxinerama-dev                  libxcursor-dev libxi-dev libgl1-mesa-dev libasound2-dev libwayland-dev libxkbcommon-dev
+cmake -S . -B build-linux -DCMAKE_BUILD_TYPE=Release
+cmake --build build-linux -j$(nproc)
+./build-linux/UFC_Championship
+```
+
 Run the logic tests:
 
 ```bash
-build/Release/logic_tests.exe
+build/Release/logic_tests.exe      # Windows
+./build-linux/logic_tests           # Linux
 ```
 
 The executable is linked against the static MSVC runtime, so it runs on other Windows PCs without extra installs. A Release build also copies itself to the repository root as `UFC_Championship.exe`.
@@ -153,6 +172,7 @@ docs/                    UML and notes
 - **Fighter sprites and arena background** are painted 2D art, post-processed with `tools/slice_sprites.py` (chroma key, slicing, baseline alignment).
 - **Music** (`menu_music`, `battle_music`, `victory_music`) made with Suno (Pro plan, commercial use). Prompts are in [docs/MUSIC.md](docs/MUSIC.md).
 - **Sound effects** are synthesised from scratch by `tools/gen_sounds.py`.
+- **Fonts**: [Barlow](https://github.com/jpt/barlow) (SIL Open Font License, `assets/fonts/OFL.txt`) is bundled for Linux; on Windows the system Segoe UI is used.
 - **Fighter photos** are *not* included in this repository. Put `<id>.png` files (e.g. `topuria.png`) into `assets/portraits/` to show photos on the menus; otherwise portraits are rendered from the sprites.
 
 ## Disclaimer

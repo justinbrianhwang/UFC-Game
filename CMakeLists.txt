@@ -5,6 +5,10 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Static MSVC runtime so the .exe runs on other Windows PCs without the VC++ redistributable.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)   # single-config generators (Linux)
+endif()
+
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     add_compile_options(/utf-8 /W3)
@@ -68,16 +72,20 @@ if(MSVC)
     set_target_properties(UFC_Championship PROPERTIES
         LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")
 endif()
+if(UNIX AND NOT APPLE)
+    # Portable Linux binary: bundle the C++ runtime; X11/GL/ALSA come from the system.
+    target_link_options(UFC_Championship PRIVATE -static-libstdc++ -static-libgcc)
+endif()
 
 # Copy assets next to the executable after each build.
 add_custom_command(TARGET UFC_Championship POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:UFC_Championship>/assets)
 # Release builds are also copied to the project root, next to assets/, so the game can be
-# started by double-clicking UFC_Championship.exe in the repository folder.
+# started by double-clicking UFC_Championship(.exe) in the repository folder.
 add_custom_command(TARGET UFC_Championship POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E $<IF:$<CONFIG:Release>,copy_if_different,true>
-            $<TARGET_FILE:UFC_Championship> ${CMAKE_SOURCE_DIR}/UFC_Championship.exe)
+            $<TARGET_FILE:UFC_Championship> ${CMAKE_SOURCE_DIR}/$<TARGET_FILE_NAME:UFC_Championship>)
 endif()
 
 # ---------------------------------------------------------------- headless logic tests

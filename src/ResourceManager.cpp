@@ -19,12 +19,20 @@ std::string ResourceManager::assetPath(const std::string& relPath) {
 
 ResourceManager::ResourceManager() {
     // Custom fonts in assets/fonts win; otherwise use Windows system fonts; else raylib default.
+    // Order: user override -> Windows system font -> bundled OFL font (Linux / anything else)
+    // -> common Linux system fonts.
     static const char* titleCandidates[] = {
         "assets/fonts/title.ttf", "C:/Windows/Fonts/seguibli.ttf", "C:/Windows/Fonts/seguibl.ttf",
+        "assets/fonts/BarlowCondensed-BlackItalic.ttf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-BI.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
         "C:/Windows/Fonts/impact.ttf", "C:/Windows/Fonts/ariblk.ttf", nullptr};
     static const char* uiCandidates[] = {
-        "assets/fonts/ui.ttf", "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf",
-        nullptr};
+        "assets/fonts/ui.ttf", "C:/Windows/Fonts/segoeuib.ttf",
+        "assets/fonts/Barlow-Bold.ttf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "C:/Windows/Fonts/arialbd.ttf", nullptr};
     title_ = loadFont(titleCandidates, 128, ownTitle_);
     ui_ = loadFont(uiCandidates, 64, ownUi_);
 }
