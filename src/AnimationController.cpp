@@ -274,13 +274,48 @@ void AnimationController::update(const Fighter& f, float dt, bool matchOver) {
         bool forward = (dx * f.getFacing()) >= 0.0f;
         sprite_ = forward ? "walk_forward" : "walk_backward";
     }
+    // ---- multi-frame animation: pick the frame inside the current state.
+    // Frames are <key>_<n>.png next to the key pose; missing frames fall back to the key pose.
+    {
+        float st = f.stateTime();
+        switch (f.getState()) {
+            case FighterState::Attacking: {
+                // <base>_0 = wind-up, <base>_1 = half extension, <base> = full extension
+                float t = f.attackPhaseProgress();
+                switch (f.attackPhase()) {
+                    case AttackPhase::Startup: sprite_ += t < 0.45f ? "_0" : "_1"; break;
+                    case AttackPhase::Recovery: sprite_ += t < 0.5f ? "_1" : "_0"; break;
+                    default: break;
+                }
+                break;
+            }
+            case FighterState::Walking: {
+                int idx = static_cast<int>(walkPhase_ / 1.5708f) % 4;
+                if (sprite_ == "walk_backward") idx = 3 - idx;        // play the cycle in reverse
+                sprite_ = idx == 0 ? "walk_forward" : "walk_forward_" + std::to_string(idx);
+                break;
+            }
+            case FighterState::Victory:
+                if (static_cast<int>(st / 0.5f) % 2 == 1) sprite_ = "victory_1";
+                break;
+            case FighterState::HitStun:
+                if (st > 0.12f) sprite_ = "hit_1";                                    // stumble
+                break;
+            case FighterState::Knockdown:
+            case FighterState::Knockout:
+                if (st < 0.16f) sprite_ = "knockdown_0";                              // buckling
+                else if (st < 0.38f) sprite_ = "knockdown_1";                         // falling
+                break;
+            default: break;
+        }
+    }
     // getting up from a knockdown shows the standing sprite again
     if (!matchOver && f.getState() == FighterState::Knockdown && f.stateTime() > 2.1f) sprite_ = "idle";
     if (sprite_ != before) {
         prevSprite_ = before;
         spriteBlend_ = 0.0f;
     }
-    spriteBlend_ = std::min(1.0f, spriteBlend_ + dt / 0.07f);
+    spriteBlend_ = std::min(1.0f, spriteBlend_ + dt / 0.05f);
 
     float k = 16.0f;
     FighterState s = f.getState();

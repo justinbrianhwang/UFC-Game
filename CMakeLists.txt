@@ -57,6 +57,9 @@ file(GLOB APP_SOURCES CONFIGURE_DEPENDS
     src/UI.cpp
     src/screens/*.cpp
 )
+if(WIN32)
+    list(APPEND APP_SOURCES resources/app.rc)   # exe icon for Explorer / taskbar
+endif()
 add_executable(UFC_Championship ${APP_SOURCES})
 target_include_directories(UFC_Championship PRIVATE include src/screens)
 target_link_libraries(UFC_Championship PRIVATE ufc_core raylib)
@@ -70,6 +73,11 @@ endif()
 add_custom_command(TARGET UFC_Championship POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:UFC_Championship>/assets)
+# Release builds are also copied to the project root, next to assets/, so the game can be
+# started by double-clicking UFC_Championship.exe in the repository folder.
+add_custom_command(TARGET UFC_Championship POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E $<IF:$<CONFIG:Release>,copy_if_different,true>
+            $<TARGET_FILE:UFC_Championship> ${CMAKE_SOURCE_DIR}/UFC_Championship.exe)
 endif()
 
 # ---------------------------------------------------------------- headless logic tests

@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/figure/logo.png" width="140" alt="Logo">
+
 # UFC: Octagon Championship
 
 **A 2D real-time MMA fighting game written in modern C++17 with raylib**
@@ -95,6 +97,10 @@ The code is split into a **game-logic core** (`ufc_core`, no raylib dependency, 
 | **State machine** | `FighterState` (Idle, Walking, Attacking, Guarding, Dodging, HitStun, Knockdown, Knockout, Victory) + attack phases |
 | **RAII** | `Game`, `ResourceManager`, `AudioManager`, `FighterRenderer`, `SceneArt` acquire GPU/audio resources in constructors and release them in destructors |
 
+## Play
+
+Download or clone the repository and **double-click `UFC_Championship.exe`** in the root folder (Windows 10/11, no installation needed). The game reads the `assets/` folder next to the executable.
+
 ## Build
 
 Requirements: Windows 10/11, Visual Studio 2022 (Desktop C++ workload), CMake ≥ 3.20. raylib 5.5 is downloaded automatically on the first configure.
@@ -111,7 +117,7 @@ Run the logic tests:
 build/Release/logic_tests.exe
 ```
 
-The executable is linked against the static MSVC runtime and copies `assets/` next to itself, so the `build/Release` folder can be zipped and run on another Windows PC.
+The executable is linked against the static MSVC runtime, so it runs on other Windows PCs without extra installs. A Release build also copies itself to the repository root as `UFC_Championship.exe`.
 
 Optional command-line flags: `--demo` (AI plays the player side), `--capture <dir>` (scripted tour that saves screenshots), `--no-photos` (ignore `assets/portraits`).
 
@@ -124,7 +130,8 @@ src/                     class implementations
 src/fighters/            one .h/.cpp per fighter
 src/screens/             MainMenu, FighterSelect, Loading, Battle, Result, HowToPlay
 tests/logic_tests.cpp    headless unit tests for the core
-assets/fighters/<id>/    painted sprites per pose (idle, jab, cross, hook, kick, guard, hit, ...)
+assets/fighters/<id>/    painted sprites: key poses (idle, jab, cross, hook, kick, guard, hit, ...)
+                         plus in-between frames <pose>_<n>.png (wind-up, half extension, walk cycle, fall)
 assets/backgrounds/      arena background
 assets/sounds/           music and sound effects
 assets/figure/           README figures and screenshots
@@ -134,7 +141,7 @@ docs/                    UML and notes
 
 ## Assets & credits
 
-- **Fighter sprites and arena background** were generated with [FigureLabs](https://figurelabs.ai) and post-processed with `tools/slice_sprites.py` (chroma key, slicing, baseline alignment).
+- **Fighter sprites and arena background** are painted 2D art, post-processed with `tools/slice_sprites.py` (chroma key, slicing, baseline alignment).
 - **Music** (`menu_music`, `battle_music`, `victory_music`) made with Suno (Pro plan, commercial use). Prompts are in [docs/MUSIC.md](docs/MUSIC.md).
 - **Sound effects** are synthesised from scratch by `tools/gen_sounds.py`.
 - **Fighter photos** are *not* included in this repository. Put `<id>.png` files (e.g. `topuria.png`) into `assets/portraits/` to show photos on the menus; otherwise portraits are rendered from the sprites.

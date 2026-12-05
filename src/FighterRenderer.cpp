@@ -2,6 +2,7 @@
 #include "ResourceManager.h"
 #include "UI.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace {
@@ -384,7 +385,10 @@ constexpr float kSpriteRef = 440.0f;
 constexpr float kSpriteWorldHeight = 350.0f;   // on-screen height of the standing pose
 
 // Fallback chain for poses that have no dedicated sprite.
-const char* fallbackFor(const std::string& s) {
+std::string fallbackFor(const std::string& s) {
+    // animation frame "<key>_<n>" -> its key pose "<key>"
+    if (s.size() > 2 && s[s.size() - 2] == '_' && std::isdigit(static_cast<unsigned char>(s.back())))
+        return s.substr(0, s.size() - 2);
     if (s == "walk_backward") return "walk_forward";
     if (s == "body_punch") return "hook";
     if (s == "grapple") return "dodge";

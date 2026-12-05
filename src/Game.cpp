@@ -22,6 +22,16 @@ Game::Game(GameOptions options) : options_(std::move(options)) {
         SetWindowPosition((mw - w) / 2, (mh - h) / 2);
     }
     SetWindowMinSize(960, 540);
+    // Window / taskbar icon (the .exe icon itself comes from resources/app.rc)
+    {
+        std::string iconPath = std::string(GetApplicationDirectory()) + "assets/ui/icon.png";
+        if (FileExists(iconPath.c_str())) {
+            Image icon = LoadImage(iconPath.c_str());
+            ImageFormat(&icon, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+            SetWindowIcon(icon);
+            UnloadImage(icon);
+        }
+    }
     SetExitKey(KEY_NULL);           // ESC is used for pause, not for quitting
     SetTargetFPS(60);
 

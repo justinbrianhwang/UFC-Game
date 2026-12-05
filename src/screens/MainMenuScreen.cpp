@@ -137,6 +137,6 @@ void MainMenuScreen::draw() {
     hint("ENTER", "SELECT");
     hint("F11", "FULLSCREEN");
     hint("F2", "MUTE");
-    ui::text("OOP FINAL PROJECT  |  C++17 + RAYLIB", kVirtualWidth - 120, kVirtualHeight - 46, 24,
+    ui::text("SUNJUN HWANG  |  WWW.SJHWANG.COM", kVirtualWidth - 120, kVirtualHeight - 46, 24,
              ui::kDim, ui::Align::Right);
 }
