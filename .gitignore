@@ -1,0 +1,25 @@
+# Build output
+build/
+build-*/
+out/
+.vs/
+*.user
+
+# Release bundle is produced locally for the course submission ZIP
+release/
+
+# Course-internal documents (not published)
+*.pdf
+docs/ai_log/
+
+# Real fighter photos: third-party copyrighted images, kept local only.
+# Put <id>.png (topuria, mcgregor, poirier, volkanovski, holloway, gaethje, oliveira, makhachev)
+# into assets/portraits/ to use them; the game draws a generated portrait otherwise.
+assets/portraits/*
+!assets/portraits/.gitkeep
+
+# Raw AI sprite sheets (intermediate; sliced results live in assets/fighters)
+art/
+
+# Python cache
+__pycache__/

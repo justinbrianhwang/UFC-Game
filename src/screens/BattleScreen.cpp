@@ -1,0 +1,557 @@
+#include "BattleScreen.h"
+#include "Game.h"
+#include "UI.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <random>
+
+namespace {
+std::mt19937& rng() {
+    static std::mt19937 r(12345);
+    return r;
+}
+float frand(float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng()); }
+
+std::string clockText(int secs) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%d:%02d", secs / 60, secs % 60);
+    return buf;
+}
+
+bool isKick(AttackType t) {
+    return t == AttackType::LowKick || t == AttackType::MiddleKick || t == AttackType::HighKick ||
+           t == AttackType::Clinch;
+}
+
+Color damageColor(float d) {   // body part damage 0..100 -> green / yellow / red
+    if (d < 35) return ui::lerpColor(Color{70, 200, 90, 255}, Color{240, 200, 40, 255}, d / 35.0f);
+    return ui::lerpColor(Color{240, 200, 40, 255}, Color{230, 30, 30, 255}, std::min(1.0f, (d - 35) / 45.0f));
+}
+}  // namespace
+
+void BattleScreen::onEnter() {
+    match_ = game_.session().match.get();
+    resetPresentation();
+    game_.audio().playMusic("battle_music", 0.28f);   // optional track (assets/sounds/battle_music.*)
+    game_.audio().playAmbience("crowd", 0.4f);
+}
+
+void BattleScreen::resetPresentation() {
+    for (auto& a : anim_) a.reset();
+    demoAI_.reset();
+    popups_.clear();
+    particles_.clear();
+    rings_.clear();
+    comboText_ = {};
+    comboTimer_ = {0, 0};
+    banner_ = {};
+    notice_.clear();
+    noticeTimer_ = 0.0f;
+    time_ = shake_ = slowmoTimer_ = hitstop_ = 0.0f;
+    shakeOffset_ = {0, 0};
+    timeScale_ = camZoom_ = 1.0f;
+    camX_ = kVirtualWidth * 0.5f;
+    paused_ = leaving_ = false;
+    pauseSel_ = 0;
+    cam_.offset = {kVirtualWidth * 0.5f, 600};
+    cam_.target = {kVirtualWidth * 0.5f, 600};
+    cam_.zoom = 1.0f;
+    if (match_) {
+        hpGhost_ = {match_->fighter(0).getHealth(), match_->fighter(1).getHealth()};
+        camX_ = (match_->fighter(0).getX() + match_->fighter(1).getX()) * 0.5f;
+        if (game_.options().demo)
+            demoAI_ = std::make_unique<AIController>(match_->fighter(0).profile().style, Difficulty::Hard, 99u);
+    }
+}
+
+void BattleScreen::onExit() {
+    game_.audio().stopMusic();
+    game_.audio().stopAmbience();
+}
+
+void BattleScreen::banner(const std::string& text, const std::string& sub, float life, Color c,
+                          float size) {
+    banner_ = Banner{text, sub, 0.0f, life, c, size};
+}
+
+void BattleScreen::notify(const std::string& text, Color c) {
+    notice_ = text;
+    noticeColor_ = c;
+    noticeTimer_ = 1.6f;
+}
+
+void BattleScreen::spawnSparks(Vector2 at, int dir, Color c, int count, float power) {
+    for (int i = 0; i < count; ++i) {
+        float ang = frand(-1.1f, 1.1f);
+        float sp = frand(260.0f, 760.0f) * power;
+        Vector2 v{std::cos(ang) * sp * dir, std::sin(ang) * sp - frand(60, 200)};
+        float life = frand(0.18f, 0.42f);
+        particles_.push_back({at, v, life, life, c, frand(2.5f, 5.5f) * power});
+    }
+    rings_.push_back({at, 0.0f, 0.22f, c, 70.0f * power});
+}
+
+void BattleScreen::handleEvent(const MatchEvent& e) {
+    AudioManager& au = game_.audio();
+    Vector2 at{e.x, e.y};
+    int dir = e.fighter == 0 ? match_->fighter(0).getFacing() : match_->fighter(1).getFacing();
+    using T = MatchEvent::Type;
+    switch (e.type) {
+        case T::AttackStarted:
+            au.play("whoosh", isKick(e.attack) ? 0.45f : 0.25f, frand(0.9f, 1.15f));
+            break;
+        case T::CounterHit:
+            // Match emits CounterHit *instead of* Hit, so add the counter flair and then
+            // fall through to the normal impact (sound, sparks, damage number).
+            popups_.push_back({"COUNTER HIT", {at.x, at.y - 80}, 0, 0.9f, ui::kRed, 48});
+            notify("COUNTER HIT", ui::kRed);
+            shake_ = std::max(shake_, 12.0f);
+            [[fallthrough]];
+        case T::Hit: {
+            bool heavy = e.heavy || e.magnitude >= 14.0f;
+            au.play(isKick(e.attack) ? "kick" : (heavy ? "punch_heavy" : "punch"), heavy ? 1.0f : 0.8f,
+                    frand(0.92f, 1.08f));
+            spawnSparks(at, dir, Color{255, 230, 160, 255}, heavy ? 22 : 12, heavy ? 1.3f : 0.9f);
+            if (heavy) {
+                shake_ = std::max(shake_, 9.0f + e.magnitude * 0.5f);
+                hitstop_ = 0.06f;
+            } else {
+                shake_ = std::max(shake_, 3.0f);
+            }
+            popups_.push_back({std::to_string(static_cast<int>(std::round(e.magnitude))),
+                               {at.x, at.y - 30}, 0, 0.6f, ui::kWhite, heavy ? 40.0f : 30.0f});
+            break;
+        }
+        case T::Blocked:
+            au.play("block", 0.8f, frand(0.95f, 1.05f));
+            spawnSparks(at, dir, Color{150, 200, 255, 255}, 7, 0.6f);
+            popups_.push_back({"BLOCKED", {at.x, at.y - 40}, 0, 0.55f, Color{170, 200, 255, 255}, 28});
+            break;
+        case T::Missed:
+            popups_.push_back({"MISS", {at.x, at.y - 40}, 0, 0.5f, ui::kGray, 26});
+            break;
+        case T::Dodged:
+            popups_.push_back({"DODGE", {at.x, at.y - 40}, 0, 0.55f, Color{170, 230, 255, 255}, 30});
+            break;
+        case T::PerfectDodge:
+            popups_.push_back({"PERFECT DODGE", {at.x, at.y - 70}, 0, 0.9f, ui::kGold, 44});
+            notify("PERFECT DODGE", ui::kGold);
+            slowmoTimer_ = 0.35f;
+            break;
+        case T::Combo:
+            comboText_[e.fighter] = e.text;
+            comboTimer_[e.fighter] = 1.4f;
+            if (e.text.find("HIT") == std::string::npos) notify(e.text, ui::kGold);
+            break;
+        case T::Special:
+            au.play("special", 0.9f);
+            notify(e.text, e.fighter == 0 ? ui::kRed : ui::kBlue);
+            popups_.push_back({e.text, {at.x, at.y - 150}, 0, 1.1f, ui::kGold, 40});
+            break;
+        case T::Knockdown:
+            au.play("punch_heavy", 1.0f, 0.8f);
+            au.play("crowd_cheer", 0.9f);
+            banner("KNOCKDOWN!", match_->fighter(e.fighter).getName() + " scores the knockdown", 1.6f, ui::kRed, 140);
+            shake_ = 24.0f;
+            slowmoTimer_ = 0.6f;
+            break;
+        case T::KO:
+        case T::TKO:
+        case T::Submission: {
+            au.play("knockout", 1.0f);
+            au.play("crowd_cheer", 1.0f);
+            au.play("bell", 0.9f);
+            const char* t = e.type == T::KO ? "K.O." : e.type == T::TKO ? "T.K.O." : "SUBMISSION";
+            banner(t, match_->fighter(e.fighter).profile().name + " WINS", 3.5f, ui::kRed, 220);
+            shake_ = 30.0f;
+            slowmoTimer_ = 1.4f;
+            break;
+        }
+        case T::RoundStart: banner(e.text.empty() ? "ROUND" : e.text, "", 1.4f, ui::kWhite, 170); break;
+        case T::Fight:
+            banner("FIGHT!", "", 0.9f, ui::kRed, 200);
+            au.play("crowd_cheer", 0.5f);
+            break;
+        case T::Bell: au.play("bell", 0.9f); break;
+        case T::RoundEnd: banner(e.text.empty() ? "TIME!" : e.text, "", 1.6f, ui::kWhite, 160); break;
+        case T::Decision:
+            banner(e.text.empty() ? "DECISION" : e.text, "", 3.0f, ui::kGold, 150);
+            au.play("crowd_cheer", 0.9f);
+            break;
+    }
+}
+
+void BattleScreen::updatePause() {
+    InputManager& in = game_.input();
+    const int n = 3;
+    if (in.pressed(KEY_DOWN) || in.pressed(KEY_S)) pauseSel_ = (pauseSel_ + 1) % n;
+    if (in.pressed(KEY_UP) || in.pressed(KEY_W)) pauseSel_ = (pauseSel_ + n - 1) % n;
+    if (in.pressed(KEY_ESCAPE)) {
+        paused_ = false;
+        return;
+    }
+    int activate = -1;
+    if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) activate = pauseSel_;
+    for (int i = 0; i < n; ++i) {
+        Rectangle r{kVirtualWidth * 0.5f - 300, 430 + i * 120.0f, 600, 96};
+        if (in.hover(r)) {
+            if (in.mouseMoved()) pauseSel_ = i;
+            if (in.clicked()) activate = i;
+        }
+    }
+    if (activate < 0) return;
+    game_.audio().play("ui_select", 0.8f);
+    switch (activate) {
+        case 0: paused_ = false; break;
+        case 1:
+            match_->restart();
+            resetPresentation();
+            break;
+        case 2:
+            leaving_ = true;
+            game_.screens().change(ScreenId::MainMenu);
+            break;
+        default: break;
+    }
+}
+
+void BattleScreen::updateCamera(float dt) {
+    float x0 = match_->fighter(0).getX(), x1 = match_->fighter(1).getX();
+    float mid = (x0 + x1) * 0.5f;
+    float dist = std::abs(x1 - x0);
+    // frame both fighters: close range -> tight broadcast shot, far apart -> wide shot
+    float targetZoom = std::clamp(1450.0f / (dist + 620.0f), 1.0f, 1.38f);
+    if (match_->isOver()) targetZoom = std::min(1.45f, targetZoom + 0.1f);
+    float k = 1.0f - std::exp(-4.0f * dt);
+    camZoom_ += (targetZoom - camZoom_) * k;
+    camX_ += (mid - camX_) * k;
+    float half = kVirtualWidth * 0.5f / camZoom_;
+    float cx = std::clamp(camX_, half - 10.0f, kVirtualWidth - half + 10.0f);
+    cam_.zoom = camZoom_;
+    // keep the floor line at ~y=950 on screen whatever the zoom
+    cam_.target = {cx, kFloorY - 350.0f / camZoom_};
+}
+
+void BattleScreen::update(float dt) {
+    if (!match_ || leaving_) return;
+    time_ += dt;
+    InputManager& in = game_.input();
+
+    if (paused_) {
+        updatePause();
+        return;
+    }
+    if (in.pressed(KEY_ESCAPE)) {
+        paused_ = true;
+        pauseSel_ = 0;
+        game_.audio().play("ui_move", 0.6f);
+        return;
+    }
+
+    // slow motion (KO / perfect dodge) and hit-stop for weight
+    if (slowmoTimer_ > 0) {
+        slowmoTimer_ -= dt;
+        timeScale_ = 0.35f;
+    } else {
+        timeScale_ = std::min(1.0f, timeScale_ + dt * 3.0f);
+    }
+    float sim = dt * timeScale_;
+    if (hitstop_ > 0) {
+        hitstop_ -= dt;
+        sim *= 0.1f;
+    }
+
+    FighterCommand cmd = demoAI_ ? demoAI_->update(match_->fighter(0), match_->fighter(1), sim)
+                                 : in.fighterCommand();
+    match_->update(sim, cmd);
+    for (const MatchEvent& e : match_->drainEvents()) handleEvent(e);
+    for (int i = 0; i < 2; ++i) {
+        anim_[i].update(match_->fighter(i), sim, match_->isOver());
+        float hp = match_->fighter(i).getHealth();
+        if (hp > hpGhost_[i]) hpGhost_[i] = hp;
+        else hpGhost_[i] = std::max(hp, hpGhost_[i] - 22.0f * dt);
+        comboTimer_[i] = std::max(0.0f, comboTimer_[i] - dt);
+    }
+
+    // effects
+    for (auto& p : particles_) {
+        p.life -= dt;
+        p.p.x += p.v.x * dt;
+        p.p.y += p.v.y * dt;
+        p.v.y += 1400.0f * dt;
+    }
+    particles_.erase(std::remove_if(particles_.begin(), particles_.end(),
+                                    [](const Particle& p) { return p.life <= 0; }),
+                     particles_.end());
+    for (auto& r : rings_) r.t += dt;
+    rings_.erase(std::remove_if(rings_.begin(), rings_.end(), [](const Ring& r) { return r.t >= r.life; }),
+                 rings_.end());
+    for (auto& p : popups_) p.t += dt;
+    popups_.erase(std::remove_if(popups_.begin(), popups_.end(),
+                                 [](const Popup& p) { return p.t >= p.life; }),
+                  popups_.end());
+    banner_.t += dt;
+    noticeTimer_ = std::max(0.0f, noticeTimer_ - dt);
+
+    shake_ = std::max(0.0f, shake_ - dt * 60.0f);
+    shakeOffset_ = {frand(-1, 1) * shake_, frand(-1, 1) * shake_ * 0.6f};
+    updateCamera(dt);
+
+    if (match_->isOver() && !match_->isTraining() && match_->timeSinceEnd() > 4.2f) {
+        leaving_ = true;
+        game_.screens().change(ScreenId::Result);
+    }
+}
+
+// ------------------------------------------------------------------------------------ drawing
+
+void BattleScreen::drawWorld() {
+    Camera2D cam = cam_;
+    cam.target.x -= shakeOffset_.x / cam.zoom;
+    cam.target.y -= shakeOffset_.y / cam.zoom;
+    BeginMode2D(cam);
+    game_.art().drawArena(time_, {0, 0});
+
+    // draw the defender first so the attacker's limbs overlap the opponent
+    int first = 0, second = 1;
+    if (match_->fighter(0).getState() == FighterState::Attacking &&
+        match_->fighter(1).getState() != FighterState::Attacking) {
+        first = 1;
+        second = 0;
+    }
+    for (int i : {first, second}) {
+        const Fighter& f = match_->fighter(i);
+        game_.renderer().drawShadow(f.getX(), kFloorY + 4, 1.0f);
+    }
+    for (int i : {first, second}) {
+        const Fighter& f = match_->fighter(i);
+        game_.renderer().draw(f, anim_[i], f.getX(), kFloorY);
+        // corner marker above the head
+        if (!f.isDown()) {
+            float hx = f.getX(), hy = kFloorY - kFighterHeight - 46;
+            Color c = i == 0 ? ui::kRed : ui::kBlue;
+            DrawTriangle({hx - 12, hy}, {hx, hy + 14}, {hx + 12, hy}, c);
+            ui::text(i == 0 ? "P1" : "CPU", hx, hy - 30, 24, c, ui::Align::Center, true);
+        }
+    }
+
+    // particles & impact rings (additive)
+    BeginBlendMode(BLEND_ADDITIVE);
+    for (const Ring& r : rings_) {
+        float k = r.t / r.life;
+        DrawRing(r.p, r.radius * k * 0.8f, r.radius * k, 0, 360, 32, ui::fade(r.color, 1.0f - k));
+    }
+    for (const Particle& p : particles_) {
+        float a = p.life / p.max;
+        Vector2 tail{p.p.x - p.v.x * 0.02f, p.p.y - p.v.y * 0.02f};
+        DrawLineEx(tail, p.p, p.size, ui::fade(p.color, a));
+    }
+    EndBlendMode();
+
+    // floating combat text
+    for (const Popup& p : popups_) {
+        float k = p.t / p.life;
+        float rise = 50.0f * k;
+        float pop = k < 0.15f ? 0.6f + k / 0.15f * 0.4f : 1.0f;
+        ui::textShadow(p.text, p.pos.x, p.pos.y - rise, p.size * pop, ui::fade(p.color, 1.0f - k * k),
+                       ui::Align::Center);
+    }
+    EndMode2D();
+    game_.art().drawArenaForeground(time_, shakeOffset_);
+}
+
+void BattleScreen::drawBodyMeter(int i, float x, float y) {
+    const Fighter& f = match_->fighter(i);
+    // tiny body silhouette: head / torso / legs coloured by accumulated damage
+    DrawCircle((int)x + 14, (int)y + 10, 9, damageColor(f.getHeadDamage()));
+    DrawRectangleRounded({x + 4, y + 22, 20, 26}, 0.35f, 4, damageColor(f.getBodyDamage()));
+    DrawRectangleRounded({x + 5, y + 50, 8, 26}, 0.4f, 4, damageColor(f.getLegDamage()));
+    DrawRectangleRounded({x + 15, y + 50, 8, 26}, 0.4f, 4, damageColor(f.getLegDamage()));
+}
+
+void BattleScreen::drawFighterPanel(int i) {
+    const Fighter& f = match_->fighter(i);
+    bool left = i == 0;
+    float W = kVirtualWidth;
+    Color corner = left ? ui::kRed : ui::kBlue;
+    float barW = 640;
+    float px = left ? 40.0f : W - 40.0f - 120;
+
+    // portrait thumbnail
+    DrawRectangle((int)px - 4, 26, 128, 128, corner);
+    if (const Texture2D* t = game_.renderer().portrait(f.profile())) {
+        float s = (float)t->width;
+        Rectangle src{0, 0, left ? s : -s, s};
+        DrawTexturePro(*t, src, {px, 30, 120, 120}, {0, 0}, 0, WHITE);
+    }
+
+    // name plate
+    float nx = left ? 176.0f : W - 176.0f;
+    ui::Align al = left ? ui::Align::Left : ui::Align::Right;
+    ui::textShadow(f.profile().name, nx, 22, 40, ui::kWhite, al);
+    ui::text(f.profile().styleName, left ? nx + ui::measure(f.profile().name, 40, true).x + 16
+                                         : nx - ui::measure(f.profile().name, 40, true).x - 16,
+             38, 20, ui::kGray, al);
+
+    // HP gauge
+    float gx = left ? 176.0f : W - 176.0f - barW;
+    float hp = f.getHealth() / 100.0f;
+    Color hpCol = hp > 0.5f ? Color{250, 210, 40, 255}
+                            : ui::lerpColor(Color{230, 40, 30, 255}, Color{250, 210, 40, 255}, hp * 2);
+    ui::gauge({gx, 74, barW, 32}, hp, hpGhost_[i] / 100.0f, hpCol, !left, left ? 14.0f : -14.0f);
+
+    // stamina gauge
+    float sw = 470;
+    float sx = left ? 176.0f : W - 176.0f - sw;
+    float st = f.getStamina() / 100.0f;
+    Color stCol = st < 0.2f ? (std::fmod(time_, 0.5f) < 0.25f ? ui::kRed : Color{120, 30, 30, 255})
+                            : Color{60, 190, 230, 255};
+    ui::gauge({sx, 118, sw, 14}, st, st, stCol, !left, left ? 6.0f : -6.0f);
+    ui::text("ST", left ? sx + sw + 14 : sx - 14, 112, 22, ui::kGray, al, true);
+
+    // special meter
+    float cd = f.specialCooldownLeft(), total = std::max(0.01f, f.specialCooldownTotal());
+    float ready = 1.0f - std::clamp(cd / total, 0.0f, 1.0f);
+    float mx = left ? 176.0f : W - 176.0f - 300;
+    DrawRectangle((int)mx, 146, 300, 8, Color{40, 40, 46, 255});
+    DrawRectangle(left ? (int)mx : (int)(mx + 300 * (1 - ready)), 146, (int)(300 * ready), 8,
+                  ready >= 1 ? ui::kGold : ui::fade(ui::kGold, 0.45f));
+    std::string sp = ready >= 1 ? f.profile().specialName + "  [O] READY" : f.profile().specialName;
+    ui::text(sp, left ? mx : mx + 300, 160, 20, ready >= 1 ? ui::kGold : ui::kDim, al, true);
+
+    // body damage meter
+    drawBodyMeter(i, left ? 40.0f + 40 : W - 40.0f - 80, 170);
+
+    // combo counter on the fighter's side
+    if (comboTimer_[i] > 0 && !comboText_[i].empty()) {
+        float a = std::min(1.0f, comboTimer_[i] / 0.3f);
+        float cx = left ? 60.0f : W - 60.0f;
+        ui::textShadow(comboText_[i], cx, 300, 54, ui::fade(ui::kGold, a), al);
+    }
+}
+
+void BattleScreen::drawClock() {
+    float cx = kVirtualWidth * 0.5f;
+    const RoundManager& rm = match_->rounds();
+    ui::slantRect(cx - 120, 20, 240, 132, 0, ui::fade(ui::kBlack, 0.92f));
+    DrawRectangle((int)(cx - 120), 20, 240, 34, ui::kRed);
+    if (match_->isTraining()) {
+        ui::text("TRAINING", cx, 24, 26, ui::kWhite, ui::Align::Center, true, 3.0f);
+        ui::text("--:--", cx, 62, 76, ui::kWhite, ui::Align::Center, true);
+        return;
+    }
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "ROUND %d OF %d", rm.round(), RoundManager::kMaxRounds);
+    ui::text(buf, cx, 24, 26, ui::kWhite, ui::Align::Center, true, 2.0f);
+    int secs = rm.displaySeconds();
+    bool urgent = rm.phase() == RoundManager::Phase::Fighting && rm.timeLeft() <= 10.0f;
+    Color c = urgent && std::fmod(time_, 0.6f) < 0.3f ? ui::kRed : ui::kWhite;
+    ui::text(clockText(secs), cx, 58, 80, c, ui::Align::Center, true);
+}
+
+void BattleScreen::drawBottomBar() {
+    float W = kVirtualWidth, H = kVirtualHeight;
+    DrawRectangleGradientV(0, (int)H - 86, (int)W, 86, ui::fade(BLACK, 0.0f), ui::fade(BLACK, 0.9f));
+    struct K { const char* k; const char* a; };
+    const K keys[] = {{"A/D", "MOVE"}, {"J", "JAB"},  {"K", "CROSS"},  {"L", "HOOK"},   {"U", "UPPER"},
+                      {"H", "BODY"},   {"N", "LOW"},  {"B", "MID"},    {"M", "HIGH"},   {"SPACE", "GUARD"},
+                      {"W", "SLIP"},   {"S", "DUCK"}, {"O", "SPECIAL"},{"T", "TKDN"},   {"ESC", "PAUSE"}};
+    float x = 40;
+    for (const K& k : keys) {
+        ui::keyCap(x, H - 52, k.k, 34);
+        x += std::max(34.0f, ui::measure(k.k, 20, true).x + 18) + 8;
+        ui::text(k.a, x, H - 46, 20, ui::kGray, ui::Align::Left, true);
+        x += ui::measure(k.a, 20, true).x + 22;
+    }
+    // notification feed (bottom centre, above the key strip)
+    if (noticeTimer_ > 0 && !notice_.empty()) {
+        float a = std::min(1.0f, noticeTimer_ / 0.3f);
+        float w = ui::measure(notice_, 40, true).x + 80;
+        ui::slantRect(W / 2 - w / 2, H - 150, w, 56, 16, ui::fade(ui::kBlack, 0.85f * a));
+        DrawRectangle((int)(W / 2 - w / 2) + 8, (int)H - 150, 6, 56, ui::fade(noticeColor_, a));
+        ui::text(notice_, W / 2 + 8, H - 144, 40, ui::fade(noticeColor_, a), ui::Align::Center, true);
+    }
+}
+
+void BattleScreen::drawBanner() {
+    if (banner_.t >= banner_.life || banner_.text.empty()) return;
+    float k = banner_.t / banner_.life;
+    float in = std::min(1.0f, banner_.t / 0.18f);
+    float out = k > 0.8f ? 1.0f - (k - 0.8f) / 0.2f : 1.0f;
+    float a = in * out;
+    float scale = 1.6f - 0.6f * (1.0f - std::pow(1.0f - in, 3.0f));
+    float cy = kVirtualHeight * 0.40f;
+    // band behind the text
+    DrawRectangle(0, (int)(cy - 20), kVirtualWidth, (int)(banner_.size * 1.05f + 40), ui::fade(BLACK, 0.45f * a));
+    DrawRectangle(0, (int)(cy - 20), kVirtualWidth, 4, ui::fade(banner_.color, a));
+    DrawRectangle(0, (int)(cy + banner_.size * 1.05f + 16), kVirtualWidth, 4, ui::fade(banner_.color, a));
+    ui::textShadow(banner_.text, kVirtualWidth * 0.5f, cy, banner_.size * scale * 0.85f,
+                   ui::fade(banner_.color, a), ui::Align::Center);
+    if (!banner_.sub.empty())
+        ui::text(banner_.sub, kVirtualWidth * 0.5f, cy + banner_.size * 0.95f + 34, 34,
+                 ui::fade(ui::kWhite, a), ui::Align::Center, true, 3.0f);
+}
+
+void BattleScreen::drawRoundBreak() {
+    const RoundManager& rm = match_->rounds();
+    if (rm.phase() != RoundManager::Phase::Break || match_->isOver()) return;
+    if (rm.phaseTime() < 1.2f) return;   // let the "TIME!" banner play first
+    float W = kVirtualWidth;
+    float a = std::min(1.0f, (rm.phaseTime() - 1.2f) / 0.3f);
+    float w = 980, h = 420, x = (W - w) / 2, y = 300;
+    ui::slantRect(x, y, w, h, 0, ui::fade(ui::kPanel, 0.95f * a));
+    DrawRectangle((int)x, (int)y, (int)w, 6, ui::fade(ui::kRed, a));
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "END OF ROUND %d", rm.round());
+    ui::textShadow(buf, W / 2, y + 26, 56, ui::fade(ui::kWhite, a), ui::Align::Center);
+    struct Row { const char* label; std::string a, b; };
+    const FightStatistics& s0 = match_->stats(0);
+    const FightStatistics& s1 = match_->stats(1);
+    char d0[16], d1[16];
+    std::snprintf(d0, sizeof(d0), "%.0f", s0.roundDamage());
+    std::snprintf(d1, sizeof(d1), "%.0f", s1.roundDamage());
+    Row rows[] = {
+        {"STRIKES LANDED", std::to_string(s0.roundLanded()), std::to_string(s1.roundLanded())},
+        {"DAMAGE", d0, d1},
+        {"KNOCKDOWNS", std::to_string(s0.roundKnockdowns()), std::to_string(s1.roundKnockdowns())},
+    };
+    ui::text(match_->fighter(0).getName(), x + 60, y + 110, 34, ui::fade(ui::kRed, a), ui::Align::Left, true);
+    ui::text(match_->fighter(1).getName(), x + w - 60, y + 110, 34, ui::fade(ui::kBlue, a), ui::Align::Right, true);
+    for (int i = 0; i < 3; ++i) {
+        float ry = y + 170 + i * 60.0f;
+        ui::text(rows[i].label, W / 2, ry, 24, ui::fade(ui::kGray, a), ui::Align::Center, true, 3.0f);
+        ui::text(rows[i].a, x + 60, ry - 6, 40, ui::fade(ui::kWhite, a), ui::Align::Left, true);
+        ui::text(rows[i].b, x + w - 60, ry - 6, 40, ui::fade(ui::kWhite, a), ui::Align::Right, true);
+    }
+    int next = static_cast<int>(std::ceil(rm.breakTimeLeft()));
+    std::snprintf(buf, sizeof(buf), "ROUND %d STARTS IN %d", rm.round() + 1, std::max(0, next));
+    ui::text(buf, W / 2, y + h - 56, 28, ui::fade(ui::kGold, a), ui::Align::Center, true, 3.0f);
+}
+
+void BattleScreen::drawPause() {
+    float W = kVirtualWidth, H = kVirtualHeight;
+    DrawRectangle(0, 0, (int)W, (int)H, ui::fade(BLACK, 0.72f));
+    ui::textShadow("PAUSED", W / 2, 260, 110, ui::kWhite, ui::Align::Center);
+    const char* items[] = {"RESUME", "RESTART FIGHT", "MAIN MENU"};
+    for (int i = 0; i < 3; ++i) {
+        Rectangle r{W * 0.5f - 300, 430 + i * 120.0f, 600, 96};
+        ui::menuButton(game_, r, items[i], pauseSel_ == i);
+    }
+}
+
+void BattleScreen::draw() {
+    if (!match_) return;
+    drawWorld();
+    drawFighterPanel(0);
+    drawFighterPanel(1);
+    drawClock();
+    drawBottomBar();
+    drawRoundBreak();
+    drawBanner();
+    if (match_->isTraining()) {
+        ui::text("TRAINING MODE  |  the opponent never goes down  |  ESC for menu", kVirtualWidth * 0.5f,
+                 166, 22, ui::kGold, ui::Align::Center, true, 2.0f);
+    }
+    if (paused_) drawPause();
+}

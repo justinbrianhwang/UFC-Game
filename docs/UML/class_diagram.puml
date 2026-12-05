@@ -1,0 +1,225 @@
+@startuml UFC_Class_Diagram
+' UFC: Octagon Championship - class diagram (matches include/*.h)
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam linetype ortho
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #222222
+  HeaderBackgroundColor #D20A0A
+  HeaderFontColor #FFFFFF
+}
+hide empty members
+
+package "Presentation (raylib)" {
+  class Game {
+    - canvas_ : RenderTexture2D
+    - session_ : GameSession
+    - options_ : GameOptions
+    + Game(options : GameOptions)
+    + ~Game()
+    + run() : void
+    + requestExit() : void
+    + resources() : ResourceManager&
+    + audio() : AudioManager&
+    + input() : InputManager&
+    + screens() : ScreenManager&
+    + renderer() : FighterRenderer&
+  }
+  class GameSession {
+    + playerIndex : int
+    + cpuIndex : int
+    + difficulty : Difficulty
+    + training : bool
+    + match : unique_ptr<Match>
+  }
+  class ScreenManager {
+    - current_ : unique_ptr<Screen>
+    - fade_ : float
+    + change(id : ScreenId) : void
+    + update(dt : float) : void
+    + draw() : void
+  }
+  abstract class Screen {
+    # game_ : Game&
+    + onEnter() : void
+    + onExit() : void
+    + {abstract} update(dt : float) : void
+    + {abstract} draw() : void
+  }
+  class MainMenuScreen
+  class FighterSelectScreen
+  class LoadingScreen
+  class BattleScreen {
+    - match_ : Match*
+    - anim_ : AnimationController[2]
+    - handleEvent(e : MatchEvent) : void
+  }
+  class ResultScreen
+  class HowToPlayScreen
+  class InputManager {
+    + update() : void
+    + fighterCommand() : FighterCommand
+    + mouse() : Vector2
+  }
+  class ResourceManager {
+    - textures_ : map<string, Texture2D>
+    + texture(path : string) : const Texture2D*
+    + ~ResourceManager()
+  }
+  class AudioManager {
+    - sounds_ : map<string, Sound>
+    - music_ : map<string, Music>
+    + play(name : string) : void
+    + playMusic(name : string) : void
+  }
+  class AnimationController {
+    - current_ : Pose
+    - sprite_ : string
+    + update(f : const Fighter&, dt : float) : void
+    + spriteName() : string
+  }
+  class FighterRenderer {
+    + draw(f : const Fighter&, a : const AnimationController&, x : float, y : float) : void
+    + portrait(p : FighterProfile) : const Texture2D*
+  }
+  class SceneArt {
+    + drawArena(time : float, shake : Vector2) : void
+  }
+}
+
+package "Game-logic core (ufc_core)" {
+  class Match {
+    - fighters_ : unique_ptr<Fighter>[2]
+    - stats_ : FightStatistics[2]
+    - combos_ : ComboSystem[2]
+    - combat_ : CombatSystem
+    - rounds_ : RoundManager
+    - ai_ : AIController
+    - result_ : MatchResult
+    + update(dt : float, cmd : FighterCommand) : void
+    + restart() : void
+    + drainEvents() : vector<MatchEvent>
+    + isOver() : bool
+  }
+  abstract class Fighter {
+    - health_ : float
+    - stamina_ : float
+    - headDamage_ : float
+    - bodyDamage_ : float
+    - legDamage_ : float
+    # profile_ : FighterProfile
+    # x_ : float
+    # facing_ : int
+    # state_ : FighterState
+    # phase_ : AttackPhase
+    + Fighter(profile : FighterProfile)
+    + ~Fighter()
+    + {abstract} specialAttack() : SpecialMove
+    + move(dir : float, dt : float, fast : bool) : void
+    + attack(type : AttackType) : bool
+    + guard(on : bool) : void
+    + dodge(kind : DodgeKind) : bool
+    + useSpecial() : bool
+    + takeDamage(hp : float, target : Target, stun : float) : void
+    + recoverStamina(amount : float) : void
+    + getHealth() : float
+    + getStamina() : float
+    + isKnockedOut() : bool
+  }
+  class Topuria
+  class McGregor
+  class Poirier
+  class Volkanovski
+  class Holloway
+  class Gaethje
+  class Oliveira
+  class Makhachev
+  class FighterFactory {
+    + {static} roster() : vector<FighterProfile>
+    + {static} create(index : int) : unique_ptr<Fighter>
+  }
+  class CombatSystem {
+    - damage_ : DamageSystem
+    + resolve(a : Fighter&, d : Fighter&, c : ComboSystem&, rng : float) : HitReport
+    + {static} separate(a : Fighter&, b : Fighter&) : void
+  }
+  class DamageSystem {
+    + compute(...) : DamageResult
+  }
+  class ComboSystem {
+    - buffer_ : deque<Entry>
+    + registerInput(key : ComboKey) : ComboBonus
+    + registerLandedHit() : int
+  }
+  class RoundManager {
+    - round_ : int
+    - timeLeft_ : float
+    + update(dt : float) : Event
+    + scoreRound(a, b) : void
+  }
+  class FightStatistics {
+    - total_ : int
+    - landed_ : int
+    + recordAttempt() : void
+    + recordLanded(t : Target, dmg : float) : void
+    + accuracy() : double
+  }
+  class AIController {
+    - strategy_ : unique_ptr<AIStrategy>
+    - params_ : DifficultyParams
+    + update(self, opp, dt) : FighterCommand
+  }
+  abstract class AIStrategy {
+    + {abstract} chooseAttack(ctx : AIContext) : AttackType
+    + {abstract} preferredRange() : float
+  }
+  class AttackData {
+    + damage : float
+    + staminaCost : float
+    + range : float
+    + startupTime : float
+    + activeTime : float
+    + recoveryTime : float
+    + hitStun : float
+    + target : Target
+  }
+}
+
+Game *-- "1" ScreenManager
+Game *-- "1" ResourceManager
+Game *-- "1" AudioManager
+Game *-- "1" InputManager
+Game *-- "1" FighterRenderer
+Game *-- "1" SceneArt
+Game *-- "1" GameSession
+GameSession o-- "0..1" Match
+ScreenManager *-- "1" Screen : current
+Screen <|-- MainMenuScreen
+Screen <|-- FighterSelectScreen
+Screen <|-- LoadingScreen
+Screen <|-- BattleScreen
+Screen <|-- ResultScreen
+Screen <|-- HowToPlayScreen
+BattleScreen --> "1" Match : drives
+BattleScreen *-- "2" AnimationController
+LoadingScreen ..> FighterFactory : create
+Match *-- "2" Fighter
+Match *-- "2" FightStatistics
+Match *-- "2" ComboSystem
+Match *-- "1" CombatSystem
+Match *-- "1" RoundManager
+Match *-- "1" AIController
+CombatSystem *-- "1" DamageSystem
+AIController *-- "1" AIStrategy
+Fighter <|-- Topuria
+Fighter <|-- McGregor
+Fighter <|-- Poirier
+Fighter <|-- Volkanovski
+Fighter <|-- Holloway
+Fighter <|-- Gaethje
+Fighter <|-- Oliveira
+Fighter <|-- Makhachev
+FighterFactory ..> Fighter : creates
+Fighter --> "1" AttackData : currentAttack
+@enduml

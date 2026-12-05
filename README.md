@@ -1,0 +1,148 @@
+<div align="center">
+
+# UFC: Octagon Championship
+
+**A 2D real-time MMA fighting game written in modern C++17 with raylib**
+
+Eight fighters with their own styles and signature moves · real-time striking with stamina, guard, dodges and counters · combinations · body-part damage · style-based AI with four difficulty levels · three-round fights with judges' scorecards
+
+![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white)
+![raylib](https://img.shields.io/badge/raylib-5.5-black)
+![CMake](https://img.shields.io/badge/CMake-3.20%2B-064F8C?logo=cmake&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white)
+![License](https://img.shields.io/badge/license-Apache--2.0-D20A0A)
+
+<img src="assets/figure/screenshots/battle.png" width="100%" alt="In-fight screenshot">
+
+</div>
+
+---
+
+## Highlights
+
+| | |
+|---|---|
+| **Fight system** | Jab, cross, hook, uppercut, body punch, low / middle / high kick, takedown, clinch knee and a unique special per fighter. Every technique has startup → active → recovery phases with hitbox / hurtbox collision and hits only once. |
+| **Defense** | Guard (25 % damage), slip and duck (avoid head strikes), last-moment **PERFECT DODGE**, **COUNTER HIT** ×1.3 when you catch a wind-up. |
+| **Stamina & damage** | HP and stamina 0–100. Stamina bands scale your damage and speed; at 0 you cannot strike. Head / body / leg damage is tracked separately — head shots cause knockdowns, body shots drain stamina, leg kicks slow footwork. |
+| **Combinations** | Input buffer on a `std::deque` recognises One-Two, One-Two-Hook, Boxing Combination, Cross-Hook-Cross, One-Two-Low Kick, Slip Counter and Body-Uppercut. |
+| **AI** | Strategy pattern: one strategy per fighting style (pressure, counter-striking, volume, wrestling...). Difficulty changes reaction time, defense rate, aggression and decision quality — never raw damage. |
+| **Rules** | 3 × 60 s rounds (shown as a 5:00 broadcast clock), 5 s breaks, KO / TKO / Submission / Decision / Draw, 10-point-must scoring. |
+| **Presentation** | Broadcast-style HUD, painted fighter sprites, fight-night arena, hit sparks, screen shake, KO slow motion, dynamic camera zoom, crowd ambience and an original soundtrack. |
+
+## Screenshots
+
+| Main menu | Fighter select |
+|---|---|
+| ![Main menu](assets/figure/screenshots/main_menu.png) | ![Fighter select](assets/figure/screenshots/fighter_select.png) |
+| **Fight night** | **Result & statistics** |
+| ![Loading](assets/figure/screenshots/loading.png) | ![Result](assets/figure/screenshots/result.png) |
+
+<p align="center"><img src="assets/figure/screenshots/battle_2.png" width="100%" alt="Knockdown"></p>
+
+## Roster
+
+| Fighter | Style | Power | Speed | Stamina | Defense | Grappling | Signature move |
+|---|---|---|---|---|---|---|---|
+| Topuria | Pressure Boxer | 98 | 92 | 88 | 93 | 85 | El Matador Combination |
+| McGregor | Counter Striker | 97 | 95 | 72 | 82 | 65 | Notorious Left Hand |
+| Poirier | Pocket Boxer | 94 | 85 | 92 | 90 | 78 | Diamond Combination |
+| Volkanovski | All-Rounder | 85 | 94 | 97 | 95 | 90 | Great Counter |
+| Holloway | Volume Striker | 83 | 94 | 100 | 88 | 75 | Blessed Rush |
+| Gaethje | Power Striker | 97 | 85 | 85 | 82 | 80 | Highlight Overhand |
+| Oliveira | Grappler | 88 | 88 | 90 | 82 | 99 | Submission Attempt |
+| Makhachev | Wrestler | 88 | 86 | 95 | 95 | 100 | Takedown Control |
+
+Ratings are game-balance values, not official statistics.
+
+## Controls
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `A` / `D` | Move | `W` / `S` | Slip / Duck |
+| `Shift` | Fast step | `Space` | Guard (hold) |
+| `J` / `K` / `L` | Jab / Cross / Hook | `U` / `H` | Uppercut / Body punch |
+| `N` / `B` / `M` | Low / Middle / High kick | `O` | Signature special |
+| `T` / `G` | Takedown / Clinch knee | `Esc` | Pause |
+| `F11` | Fullscreen | `F2` | Mute |
+
+## Architecture
+
+The code is split into a **game-logic core** (`ufc_core`, no raylib dependency, covered by headless tests) and a **presentation layer** built on raylib.
+
+<p align="center"><img src="assets/figure/architecture.svg" width="100%" alt="Layered architecture"></p>
+
+<details>
+<summary><b>Screen flow</b></summary>
+<p align="center"><img src="assets/figure/screen_flow.svg" width="70%" alt="Screen flow"></p>
+</details>
+
+<details>
+<summary><b>One frame of a fight (activity diagram)</b></summary>
+<p align="center"><img src="assets/figure/frame_pipeline.svg" width="60%" alt="Frame pipeline"></p>
+</details>
+
+### Object-oriented design
+
+| Concept | Where |
+|---|---|
+| **Abstraction** | `Fighter` (pure virtual `specialAttack()`), `Screen`, `AIStrategy` |
+| **Inheritance & polymorphism** | 8 fighter classes override `specialAttack()`; 6 screens override `update()` / `draw()`; 8 AI strategies |
+| **Encapsulation** | HP, stamina and head/body/leg damage are private to `Fighter` and only change through `takeDamage()`, `spendStamina()`, `recoverStamina()` (clamped 0–100) |
+| **Composition** | `Match` owns two `std::unique_ptr<Fighter>`, `CombatSystem`, `ComboSystem`s, `RoundManager`, `FightStatistics`, `AIController` |
+| **Factory pattern** | `FighterFactory::create()` builds the concrete fighter from a roster index |
+| **Strategy pattern** | `AIController` delegates decisions to the style's `AIStrategy` |
+| **State machine** | `FighterState` (Idle, Walking, Attacking, Guarding, Dodging, HitStun, Knockdown, Knockout, Victory) + attack phases |
+| **RAII** | `Game`, `ResourceManager`, `AudioManager`, `FighterRenderer`, `SceneArt` acquire GPU/audio resources in constructors and release them in destructors |
+
+## Build
+
+Requirements: Windows 10/11, Visual Studio 2022 (Desktop C++ workload), CMake ≥ 3.20. raylib 5.5 is downloaded automatically on the first configure.
+
+```bash
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+build/Release/UFC_Championship.exe
+```
+
+Run the logic tests:
+
+```bash
+build/Release/logic_tests.exe
+```
+
+The executable is linked against the static MSVC runtime and copies `assets/` next to itself, so the `build/Release` folder can be zipped and run on another Windows PC.
+
+Optional command-line flags: `--demo` (AI plays the player side), `--capture <dir>` (scripted tour that saves screenshots), `--no-photos` (ignore `assets/portraits`).
+
+## Project structure
+
+```
+main.cpp                 entry point (creates Game)
+include/                 public headers (Game, Screen, Fighter, Match, CombatSystem, ...)
+src/                     class implementations
+src/fighters/            one .h/.cpp per fighter
+src/screens/             MainMenu, FighterSelect, Loading, Battle, Result, HowToPlay
+tests/logic_tests.cpp    headless unit tests for the core
+assets/fighters/<id>/    painted sprites per pose (idle, jab, cross, hook, kick, guard, hit, ...)
+assets/backgrounds/      arena background
+assets/sounds/           music and sound effects
+assets/figure/           README figures and screenshots
+tools/                   sprite-sheet slicer, sound-effect synthesiser
+docs/                    UML and notes
+```
+
+## Assets & credits
+
+- **Fighter sprites and arena background** were generated with [FigureLabs](https://figurelabs.ai) and post-processed with `tools/slice_sprites.py` (chroma key, slicing, baseline alignment).
+- **Music** (`menu_music`, `battle_music`, `victory_music`) made with Suno (Pro plan, commercial use). Prompts are in [docs/MUSIC.md](docs/MUSIC.md).
+- **Sound effects** are synthesised from scratch by `tools/gen_sounds.py`.
+- **Fighter photos** are *not* included in this repository. Put `<id>.png` files (e.g. `topuria.png`) into `assets/portraits/` to show photos on the menus; otherwise portraits are rendered from the sprites.
+
+## Disclaimer
+
+This is a non-commercial university project (Object-Oriented Programming, 2026). It is not affiliated with, endorsed by or connected to the UFC, Zuffa LLC, Electronic Arts or any athlete. Fighter names are used for educational purposes only; all trademarks belong to their respective owners.
+
+## License
+
+Code is released under the [Apache License 2.0](LICENSE).

@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1350" viewBox="0 0 1800 1350">
+  <style>
+    text {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', 'Microsoft JhengHei', 'SimHei', sans-serif;
+      fill: #111827;
+    }
+    .title {
+      font-size: 18px;
+      font-weight: 600;
+      fill: #D20A0A;
+    }
+    .actor-label {
+      font-size: 16px;
+      font-weight: 500;
+    }
+    .usecase-text {
+      font-size: 14px;
+      font-weight: 500;
+      text-anchor: middle;
+      dominant-baseline: middle;
+    }
+    .stereotype {
+      font-size: 12px;
+      fill: #374151;
+      font-weight: 500;
+    }
+    .boundary {
+      fill: #ffffff;
+      stroke: #111111;
+      stroke-width: 1.5;
+    }
+    .usecase {
+      fill: #f3f4f6;
+      stroke: #111111;
+      stroke-width: 1.4;
+    }
+    .assoc {
+      fill: none;
+      stroke: #111111;
+      stroke-width: 1.2;
+    }
+    .dashed {
+      fill: none;
+      stroke: #111111;
+      stroke-width: 1.2;
+      stroke-dasharray: 7 5;
+    }
+    .uml-note {
+      font-size: 11px;
+      fill: #6b7280;
+    }
+  </style>
+  <defs>
+    <marker id="arrow-open-1" markerWidth="12" markerHeight="10" refX="10" refY="5" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10" fill="#ffffff" stroke="#111111" stroke-width="1.2"/>
+    </marker>
+  </defs>
+  <g id="background"></g>
+  <g id="containers">
+    <rect id="system-boundary" class="boundary" x="360" y="90" width="1380" height="1170" rx="4"/>
+  </g>
+  <g id="edges">
+    <path id="assoc-select-fighter" class="assoc" d="M 190 286 L 320 250 L 540 250"/>
+    <path id="assoc-select-opponent" class="assoc" d="M 190 286 L 320 320 L 1120 320"/>
+    <path id="assoc-select-difficulty" class="assoc" d="M 190 286 L 320 390 L 540 390"/>
+    <path id="assoc-start-match" class="assoc" d="M 190 286 L 320 460 L 1120 460"/>
+    <path id="assoc-move" class="assoc" d="M 190 286 L 320 530 L 540 530"/>
+    <path id="assoc-attack" class="assoc" d="M 190 286 L 320 600 L 1120 600"/>
+    <path id="assoc-defend" class="assoc" d="M 190 286 L 320 670 L 540 670"/>
+    <path id="assoc-dodge" class="assoc" d="M 190 286 L 320 740 L 1120 740"/>
+    <path id="assoc-use-special-move" class="assoc" d="M 190 286 L 320 810 L 540 810"/>
+    <path id="assoc-pause-match" class="assoc" d="M 190 286 L 320 880 L 1120 880"/>
+    <path id="assoc-view-statistics" class="assoc" d="M 190 286 L 320 950 L 540 950"/>
+    <path id="assoc-exit-game" class="assoc" d="M 190 286 L 320 1020 L 1120 1020"/>
+    <path id="assoc-rematch" class="assoc" d="M 190 286 L 320 1090 L 540 1090"/>
+    <path id="include-start-select-fighter" class="dashed" d="M 1227 422 L 900 250" marker-end="url(#arrow-open-1)"/>
+    <path id="include-start-select-opponent" class="dashed" d="M 1300 418 L 1300 362" marker-end="url(#arrow-open-1)"/>
+    <path id="extend-special-attack" class="dashed" d="M 900 810 L 1040 810 L 1040 660 L 1300 660 L 1300 642" marker-end="url(#arrow-open-1)"/>
+  </g>
+  <g id="nodes">
+    <ellipse id="uc-select-fighter" class="usecase" cx="720" cy="250" rx="180" ry="42"/>
+    <ellipse id="uc-select-difficulty" class="usecase" cx="720" cy="390" rx="180" ry="42"/>
+    <ellipse id="uc-move" class="usecase" cx="720" cy="530" rx="180" ry="42"/>
+    <ellipse id="uc-defend" class="usecase" cx="720" cy="670" rx="180" ry="42"/>
+    <ellipse id="uc-use-special-move" class="usecase" cx="720" cy="810" rx="180" ry="42"/>
+    <ellipse id="uc-view-statistics" class="usecase" cx="720" cy="950" rx="180" ry="42"/>
+    <ellipse id="uc-rematch" class="usecase" cx="720" cy="1090" rx="180" ry="42"/>
+    <ellipse id="uc-select-opponent" class="usecase" cx="1300" cy="320" rx="180" ry="42"/>
+    <ellipse id="uc-start-match" class="usecase" cx="1300" cy="460" rx="180" ry="42"/>
+    <ellipse id="uc-attack" class="usecase" cx="1300" cy="600" rx="180" ry="42"/>
+    <ellipse id="uc-dodge" class="usecase" cx="1300" cy="740" rx="180" ry="42"/>
+    <ellipse id="uc-pause-match" class="usecase" cx="1300" cy="880" rx="180" ry="42"/>
+    <ellipse id="uc-exit-game" class="usecase" cx="1300" cy="1020" rx="180" ry="42"/>
+  </g>
+  <g id="icons">
+    <circle id="player-head" cx="155" cy="230" r="28" fill="#ffffff" stroke="#111111" stroke-width="1.5"/>
+    <line x1="155" y1="258" x2="155" y2="335" stroke="#111111" stroke-width="1.5"/>
+    <line x1="120" y1="286" x2="190" y2="286" stroke="#111111" stroke-width="1.5"/>
+    <line x1="155" y1="335" x2="125" y2="392" stroke="#111111" stroke-width="1.5"/>
+    <line x1="155" y1="335" x2="185" y2="392" stroke="#111111" stroke-width="1.5"/>
+  </g>
+  <g id="edge-labels">
+    <text x="1045" y="318" class="stereotype">«include»</text>
+    <text x="1314" y="394" class="stereotype">«include»</text>
+    <text x="1055" y="686" class="stereotype">«extend»</text>
+  </g>
+  <g id="labels">
+    <text x="1050" y="55" class="title" text-anchor="middle">UFC: Octagon Championship</text>
+    <text x="155" y="425" class="actor-label" text-anchor="middle">Player</text>
+    <text x="720" y="250" class="usecase-text">Select Fighter</text>
+    <text x="720" y="390" class="usecase-text">Select Difficulty</text>
+    <text x="720" y="530" class="usecase-text">Move</text>
+    <text x="720" y="670" class="usecase-text">Defend</text>
+    <text x="720" y="810" class="usecase-text">Use Special Move</text>
+    <text x="720" y="950" class="usecase-text">View Statistics</text>
+    <text x="720" y="1090" class="usecase-text">Rematch</text>
+    <text x="1300" y="320" class="usecase-text">Select Opponent</text>
+    <text x="1300" y="460" class="usecase-text">Start Match</text>
+    <text x="1300" y="600" class="usecase-text">Attack</text>
+    <text x="1300" y="740" class="usecase-text">Dodge</text>
+    <text x="1300" y="880" class="usecase-text">Pause Match</text>
+    <text x="1300" y="1020" class="usecase-text">Exit Game</text>
+  </g>
+</svg>

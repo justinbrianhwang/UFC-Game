@@ -1,0 +1,72 @@
+#pragma once
+#include "AnimationController.h"
+#include "Match.h"
+#include "Screen.h"
+#include "raylib.h"
+#include <array>
+#include <memory>
+#include <string>
+#include <vector>
+
+// The fight itself: runs the Match, turns MatchEvents into sound / particles / shake / text,
+// and draws the arena, fighters and broadcast-style HUD.
+class BattleScreen : public Screen {
+public:
+    using Screen::Screen;
+    void onEnter() override;
+    void onExit() override;
+    void update(float dt) override;
+    void draw() override;
+
+private:
+    struct Popup { std::string text; Vector2 pos; float t; float life; Color color; float size; };
+    struct Particle { Vector2 p, v; float life, max; Color color; float size; };
+    struct Ring { Vector2 p; float t; float life; Color color; float radius; };
+    struct Banner { std::string text; std::string sub; float t = 0; float life = 0; Color color{}; float size = 0; };
+
+    void handleEvent(const MatchEvent& e);
+    void spawnSparks(Vector2 at, int dir, Color c, int count, float power);
+    void banner(const std::string& text, const std::string& sub, float life, Color c, float size);
+    void notify(const std::string& text, Color c);
+    void updateCamera(float dt);
+    void updatePause();
+    void resetPresentation();
+
+    void drawWorld();
+    void drawHUD();
+    void drawFighterPanel(int i);
+    void drawClock();
+    void drawBodyMeter(int i, float x, float y);
+    void drawBottomBar();
+    void drawBanner();
+    void drawRoundBreak();
+    void drawPause();
+
+    Match* match_ = nullptr;
+    std::unique_ptr<AIController> demoAI_;   // --demo / --capture: AI plays the player side
+    std::array<AnimationController, 2> anim_;
+    std::array<float, 2> hpGhost_{100, 100};
+    std::array<std::string, 2> comboText_;
+    std::array<float, 2> comboTimer_{0, 0};
+    std::vector<Popup> popups_;
+    std::vector<Particle> particles_;
+    std::vector<Ring> rings_;
+    Banner banner_;
+    std::string notice_;
+    Color noticeColor_{};
+    float noticeTimer_ = 0.0f;
+
+    float time_ = 0.0f;
+    float shake_ = 0.0f;
+    Vector2 shakeOffset_{0, 0};
+    float timeScale_ = 1.0f;
+    float slowmoTimer_ = 0.0f;
+    float hitstop_ = 0.0f;
+    Camera2D cam_{};
+    float camX_ = kVirtualWidth * 0.5f;
+    float camZoom_ = 1.0f;
+
+    bool paused_ = false;
+    int pauseSel_ = 0;
+    bool leaving_ = false;
+};
