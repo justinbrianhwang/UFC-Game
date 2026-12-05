@@ -15,9 +15,9 @@ Eight fighters with their own styles and signature moves · real-time striking w
 ![Ubuntu](https://img.shields.io/badge/Ubuntu-22.04%2B-E95420?logo=ubuntu&logoColor=white)
 ![License](https://img.shields.io/badge/license-Apache--2.0-D20A0A)
 
-<a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.0.0"><img src="https://img.shields.io/badge/Download-v2.0.0-D20A0A?style=for-the-badge&logo=github&logoColor=white" alt="Download v2.0.0"></a>
+<a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.0.1"><img src="https://img.shields.io/badge/Download-v2.0.1-D20A0A?style=for-the-badge&logo=github&logoColor=white" alt="Download v2.0.1"></a>
 
-**Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.0.0)** — `.zip` for Windows, `.tar.gz` (with a one-step `run.sh`) for Ubuntu.
+**Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.0.1)** — `.zip` for Windows, `.tar.gz` (with a one-step `run.sh`) for Ubuntu.
 
 <img src="assets/figure/screenshots/battle.png" width="100%" alt="In-fight screenshot">
 
@@ -137,16 +137,16 @@ The code is split into a **game-logic core** (`ufc_core`, no raylib dependency, 
 
 ## Play
 
-Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.0.0)** is the recommended way to play — no build tools needed.
+Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.0.1)** is the recommended way to play — no build tools needed.
 
 | Platform | File | Run |
 |---|---|---|
-| **Windows 10/11** (64-bit) | `UFC_Championship_v2.0.0_Windows_x64.zip` | extract, double-click `UFC_Championship.exe` |
-| **Ubuntu 22.04+** | `UFC_Championship_v2.0.0_Ubuntu.tar.gz` | `tar -xzf UFC_Championship_v2.0.0_Ubuntu.tar.gz && cd UFC_Championship && ./run.sh` |
+| **Windows 10/11** (64-bit) | `UFC_Championship_v2.0.1_Windows_x64.zip` | extract, double-click `UFC_Championship.exe` |
+| **Ubuntu 22.04+** | `UFC_Championship_v2.0.1_Ubuntu.tar.gz` | `tar -xzf UFC_Championship_v2.0.1_Ubuntu.tar.gz && cd UFC_Championship && ./run.sh` |
 
 On Windows, keep the `assets/` folder next to the executable.
 
-Your records, mastery, settings and championship run are saved automatically to `%APPDATA%\UFC_Championship\profile.txt` (Windows) or `~/.local/share/UFC_Championship/profile.txt` (Ubuntu). Delete the file, or use *Settings → Reset records*, to start over.
+Your records, mastery, settings and championship run are saved automatically to `%APPDATA%\UFC_Championship\profile.txt` (Windows) or `~/.local/share/UFC_Championship/profile.txt` (Ubuntu). A backup copy (`profile.txt.bak`) is kept and used automatically if the main file is ever damaged. Delete both files, or use *Settings → Reset records*, to start over.
 
 **Windows:** the executable is not code-signed, so Windows SmartScreen may show *"Windows protected your PC"* — click **More info → Run anyway**. If the browser blocks the download, choose **Keep**, or right-click the zip → **Properties → Unblock** before extracting.
 
@@ -173,11 +173,16 @@ cmake --build build-linux -j$(nproc)
 ./build-linux/UFC_Championship
 ```
 
-Run the logic tests:
+### Balance and tests
+
+Fighter balance is checked with an AI-vs-AI simulator (`tools/balance_sim.cpp`, thousands of fights): every fighter's overall win rate at equal difficulty is between 40 % and 60 %, and the AI wins more often at each step from Easy to Champion. Results and the command to reproduce them are in [docs/BALANCE.md](docs/BALANCE.md). The playtest procedure for new players is in [docs/PLAYTEST.md](docs/PLAYTEST.md).
+
+Run the logic tests (including scripted "real play" input tests) and the simulator:
 
 ```bash
 build/Release/logic_tests.exe      # Windows
 ./build-linux/logic_tests           # Linux
+./build-linux/balance_sim --quick   # balance report (omit --quick for the full run)
 ```
 
 The executable is linked against the static MSVC runtime, so it runs on other Windows PCs without extra installs. A Release build also copies itself to the repository root as `UFC_Championship.exe`.
@@ -200,8 +205,8 @@ assets/fighters/<id>/    painted sprites: key poses (idle, jab, cross, hook, kic
 assets/backgrounds/      arena background
 assets/sounds/           music and sound effects
 assets/figure/           README figures and screenshots
-tools/                   sprite-sheet slicer, sound-effect synthesiser
-docs/                    UML and notes
+tools/                   balance simulator, sprite-sheet slicer, sound-effect synthesiser
+docs/                    UML, balance report, playtest guide
 ```
 
 ## Assets & credits

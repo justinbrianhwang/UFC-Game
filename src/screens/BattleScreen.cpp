@@ -138,6 +138,8 @@ void BattleScreen::handleEvent(const MatchEvent& e) {
     using T = MatchEvent::Type;
     switch (e.type) {
         case T::AttackStarted:
+            // SIMPLE controls advance their Jab-Cross-Hook chain only on attacks that really started
+            if (e.fighter == 0 || e.fighter == 1) simple_[e.fighter].onAttackStarted(e.attack);
             au.play("whoosh", isKick(e.attack) ? 0.45f : 0.25f, frand(0.9f, 1.15f));
             break;
         case T::CounterHit:

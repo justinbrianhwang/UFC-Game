@@ -1,6 +1,7 @@
 #include "ChampionshipScreen.h"
 #include "FighterFactory.h"
 #include "Game.h"
+#include "Scouting.h"
 #include "UI.h"
 #include <algorithm>
 #include <cmath>
@@ -139,6 +140,7 @@ void ChampionshipScreen::drawBoutCard(int i, float x, float y, float w, float h)
     ui::text(b.billing, x + 20, iy + 26, 30, b.titleFight ? ui::kGold : ui::kWhite, ui::Align::Left, true);
     std::string info = std::to_string(b.rounds) + " ROUNDS  |  " + difficultyName(b.difficulty);
     ui::text(info, x + 20, iy + 64, 22, ui::kGray, ui::Align::Left, true);
+    if (!won) ui::text(scoutingReport(op.style), x + 20, iy + 98, 19, ui::kGold, ui::Align::Left);
 
     // state ribbon
     float ry = y + h - 62;
@@ -216,7 +218,7 @@ void ChampionshipScreen::draw() {
         for (int i = 0; i < 70; ++i) {
             float fx = std::fmod(i * 137.5f + 40.0f, W);
             float fy = std::fmod(time_ * (90.0f + (i % 7) * 25.0f) + i * 53.0f, H + 40.0f) - 20.0f;
-            float sw = 6 + (i % 3) * 3;
+            float sw = 6.0f + (i % 3) * 3.0f;
             DrawRectanglePro(Rectangle{fx, fy, sw, sw * 0.5f}, {sw / 2, sw / 4}, time_ * 120.0f + i * 31.0f,
                              ui::fade(i % 4 == 0 ? ui::kWhite : ui::kGold, 0.85f));
         }

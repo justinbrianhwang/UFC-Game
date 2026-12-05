@@ -210,28 +210,40 @@ bool PlayerProfile::save(const std::string& path) const {
             std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
             if (!out) return false;
             out << serialize();
+            out.flush();
+            if (!out) return false;
             out.close();
             if (!out) return false;
         }
         std::error_code error;
+        const auto backup = std::filesystem::u8path(path + ".bak");
+        const bool existed = std::filesystem::exists(target);
+        if (existed) {
+            std::filesystem::copy_file(target, backup, std::filesystem::copy_options::overwrite_existing, error);
+            if (error) return false;
+        }
         std::filesystem::rename(temporary, target, error);
-#ifdef _WIN32
-        if (error && std::filesystem::is_regular_file(target)) {
+        if (error && existed && std::filesystem::is_regular_file(target)) {
             std::filesystem::remove(target, error);
             if (!error) std::filesystem::rename(temporary, target, error);
         }
-#endif
         return !error;
     } catch (...) { return false; }
 }
 bool PlayerProfile::load(const std::string& path) {
     try {
-        std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
-        if (!in) return false;
-        std::ostringstream contents;
-        contents << in.rdbuf();
-        if (in.bad() || contents.bad()) return false;
-        return deserialize(contents.str());
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            PlayerProfile parsed;
+            std::ifstream in(std::filesystem::u8path(path + (attempt ? ".bak" : "")), std::ios::binary);
+            if (!in) continue;
+            std::ostringstream contents;
+            contents << in.rdbuf();
+            if (in.bad() || contents.bad() || contents.str().empty() || !parsed.deserialize(contents.str())) continue;
+            parsed.loadedFromBackup_ = attempt != 0;
+            *this = std::move(parsed);
+            return true;
+        }
+        return false;
     } catch (...) { return false; }
 }
 std::string PlayerProfile::defaultPath() {

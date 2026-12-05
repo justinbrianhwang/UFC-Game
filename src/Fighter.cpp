@@ -46,6 +46,9 @@ bool Fighter::isCounterable() const { return phase_ == AttackPhase::Startup || p
 void Fighter::update(float dt) {
     dt = nonnegative(dt);
     if (dt == 0) return;
+    // An already active strike may trade on the contact substep. Clear it before
+    // advancing time again, so hit stun cannot leave an attack running afterward.
+    if (state_ == FighterState::HitStun && phase_ != AttackPhase::None) interruptAttack();
     stateTime_ += dt;
     specialCooldown_ = std::max(0.0f, specialCooldown_ - dt);
     invulnTimer_ = std::max(0.0f, invulnTimer_ - dt);
@@ -196,7 +199,7 @@ void Fighter::takeDamage(float hpDamage, Target target, float hitStun, float sta
     spendStamina(nonnegative(staminaDamage) + (target == Target::Body ? damage * .2f : 0));
     if (damage > 0) hitFlash_ = .15f;
     if (health_ <= 0) { knockOut(); return; }
-    if (damage > 0 || hitStun > 0) interruptAttack();
+    if ((damage > 0 || hitStun > 0) && !(hitStun > 0 && isAttackActive() && !attackHasHit_)) interruptAttack();
     if (hitStun > 0 && !isDown() && state_ != FighterState::Victory) {
         dodgeKind_ = DodgeKind::None;
         stunTimer_ = nonnegative(hitStun);

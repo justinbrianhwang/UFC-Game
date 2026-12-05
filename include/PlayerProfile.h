@@ -96,8 +96,14 @@ public:
     // ---- persistence
     std::string serialize() const;
     bool deserialize(const std::string& text);  // false on garbage; keeps whatever parsed
-    bool save(const std::string& path) const;   // creates parent directories
-    bool load(const std::string& path);         // false if missing/unreadable (profile unchanged)
+    // Crash-safe save: writes `path.tmp`, keeps the previous good file as `path.bak`, then moves the
+    // new file into place. Creates parent directories. At every moment either `path` or `path.bak`
+    // holds a complete profile.
+    bool save(const std::string& path) const;
+    // Loads `path`; if it is missing, unreadable or corrupt, falls back to `path.bak`.
+    // Returns false (profile unchanged) only when neither can be read.
+    bool load(const std::string& path);
+    bool loadedFromBackup() const { return loadedFromBackup_; }
     // %APPDATA%/UFC_Championship/profile.txt on Windows,
     // $XDG_DATA_HOME (or ~/.local/share)/UFC_Championship/profile.txt elsewhere,
     // "profile.txt" if neither can be determined.
@@ -107,4 +113,5 @@ private:
     std::array<FighterCareer, kRosterSize> careers_{};
     std::deque<FightHistoryEntry> history_;
     int versusMatches_ = 0;
+    bool loadedFromBackup_ = false;
 };

@@ -98,5 +98,8 @@ endif()
 # ---------------------------------------------------------------- headless logic tests
 add_executable(logic_tests tests/logic_tests.cpp)
 target_link_libraries(logic_tests PRIVATE ufc_core)
+
+add_executable(balance_sim tools/balance_sim.cpp)
+target_link_libraries(balance_sim PRIVATE ufc_core)
 enable_testing()
 add_test(NAME logic_tests COMMAND logic_tests)

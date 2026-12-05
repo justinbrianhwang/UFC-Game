@@ -530,8 +530,11 @@ void simpleControlMappings() {
 void simpleControlChains() {
     SimpleControls controls;
     PadState punch; punch.punch = true;
-    for (AttackType attack : {AttackType::Jab, AttackType::Cross, AttackType::Hook, AttackType::Jab})
+    for (AttackType attack : {AttackType::Jab, AttackType::Cross, AttackType::Hook, AttackType::Jab}) {
         CHECK(controls.translate(punch, 1, .1f).attack == attack);
+        CHECK(controls.translate(punch, 1, 0).attack == attack);
+        controls.onAttackStarted(attack);
+    }
     CHECK(controls.chainStep() == 1);
     CHECK(controls.translate(punch, 1, SimpleControls::kChainWindow).attack == AttackType::Jab);
     controls.translate({}, 1, SimpleControls::kChainWindow);
@@ -539,6 +542,7 @@ void simpleControlChains() {
     CHECK(controls.translate(punch, 1, 0).attack == AttackType::Jab);
     controls.reset(); CHECK(controls.chainStep() == 0);
     CHECK(controls.translate(punch, -1, 0).attack == AttackType::Jab);
+    controls.onAttackStarted(AttackType::Jab);
     for (int action = 0; action < 7; ++action) {
         PadState other;
         other.punch = action < 4;
@@ -548,12 +552,148 @@ void simpleControlChains() {
         controls.translate(other, 1, .01f);
         CHECK(controls.chainStep() == 0);
         CHECK(controls.translate(punch, 1, .01f).attack == AttackType::Jab);
+        controls.onAttackStarted(AttackType::Jab);
     }
     controls.translate({}, 1, .2f);
     CHECK(controls.translate(punch, 1, .2f).attack == AttackType::Cross);
+    controls.onAttackStarted(AttackType::Cross);
     SimpleControls otherPlayer;
     CHECK(otherPlayer.translate(punch, 1, .01f).attack == AttackType::Jab);
     CHECK(controls.translate(punch, 1, .01f).attack == AttackType::Hook);
+    controls.onAttackStarted(AttackType::LowKick);
+    CHECK(controls.chainStep() == 0 && !controls.neutralPending());
+    controls.onAttackStarted(AttackType::Jab);
+    CHECK(controls.chainStep() == 0);
+}
+
+// Run both human controllers at the presentation frame rate and feed back every start event.
+struct ScriptedMatch {
+    static MatchConfig config() { MatchConfig c; c.versus = true; c.seed = 73; return c; }
+    Match match{FighterFactory::create(0), FighterFactory::create(0), config()};
+    SimpleControls controls[2];
+    std::vector<MatchEvent> events;
+    ScriptedMatch() {
+        while (match.rounds().phase() != RoundManager::Phase::Fighting) frame();
+        match.fighter(0).setX(800); match.fighter(1).setX(900);
+        events.clear();
+    }
+    void frame(const PadState& a = {}, const PadState& b = {}) {
+        constexpr float dt = 1.0f / 60;
+        const auto ca = controls[0].translate(a, match.fighter(0).getFacing(), dt);
+        const auto cb = controls[1].translate(b, match.fighter(1).getFacing(), dt);
+        match.update(dt, ca, cb);
+        for (const auto& e : match.drainEvents()) {
+            if (e.type == MatchEvent::Type::AttackStarted) controls[e.fighter].onAttackStarted(e.attack);
+            events.push_back(e);
+        }
+    }
+    void wait(int frames) { for (int i = 0; i < frames; ++i) frame(); }
+    bool saw(MatchEvent::Type type, int side) const {
+        return std::any_of(events.begin(), events.end(), [&](const MatchEvent& e) { return e.type == type && e.fighter == side; });
+    }
+};
+
+void scriptedChains() {
+    for (int interval : {2, 15, 30, 60}) {
+        ScriptedMatch s;
+        const int duration = interval == 2 ? 120 : 240;
+        for (int f = 0; f < duration; ++f) {
+            PadState pad; pad.punch = f % interval == 0;
+            s.frame(pad);
+        }
+        int starts = 0;
+        constexpr AttackType chain[]{AttackType::Jab, AttackType::Cross, AttackType::Hook};
+        for (const auto& e : s.events) if (e.type == MatchEvent::Type::AttackStarted && e.fighter == 0) {
+            CHECK(e.attack == (interval == 60 ? AttackType::Jab : chain[starts % 3]));
+            ++starts;
+        }
+        CHECK(starts >= 4);
+        if (interval != 60) {
+            CHECK(hasText(s.events, "ONE-TWO!")); CHECK(hasText(s.events, "ONE-TWO-HOOK!"));
+        }
+    }
+    for (bool exhausted : {false, true}) {
+        ScriptedMatch s;
+        if (exhausted) s.match.fighter(0).spendStamina(100);
+        else s.match.fighter(0).takeDamage(0, Target::Head, .4f);
+        for (int i = 0; i < 12; ++i) {
+            PadState punch; punch.punch = i % 2 == 0; s.frame(punch);
+            CHECK(s.controls[0].chainStep() == 0);
+        }
+        CHECK(!s.saw(MatchEvent::Type::AttackStarted, 0));
+        s.wait(120);
+        PadState punch; punch.punch = true; s.frame(punch);
+        CHECK(s.saw(MatchEvent::Type::AttackStarted, 0)); CHECK(s.controls[0].chainStep() == 1);
+    }
+}
+
+void scriptedRealPlay() {
+    PadState cross; cross.punch = cross.left = true;
+    {
+        // Both active jabs must connect even though Match resolves P1 first.
+        ScriptedMatch s;
+        PadState jab; jab.punch = true; s.frame(jab, jab); s.wait(8);
+        CHECK(s.saw(MatchEvent::Type::CounterHit, 0)); CHECK(s.saw(MatchEvent::Type::CounterHit, 1));
+        CHECK(s.match.fighter(0).getHealth() < 100);
+        CHECK(near(s.match.fighter(0).getHealth(), s.match.fighter(1).getHealth()));
+        s.wait(30);
+        CHECK(s.match.fighter(0).canAct() && s.match.fighter(1).canAct());
+        CHECK(s.match.fighter(0).attackPhase() == AttackPhase::None);
+        CHECK(s.match.fighter(1).attackPhase() == AttackPhase::None);
+    }
+    {
+        ScriptedMatch s;
+        s.frame({}, cross); s.wait(5);
+        PadState slip; slip.upPressed = true; s.frame(slip); s.wait(20);
+        CHECK(s.saw(MatchEvent::Type::PerfectDodge, 1) || s.saw(MatchEvent::Type::Dodged, 1));
+        CHECK(near(s.match.fighter(0).getHealth(), 100));
+    }
+    float unguarded = 0;
+    for (bool guarded : {false, true}) {
+        ScriptedMatch s;
+        PadState guard; guard.guard = guarded;
+        s.frame(guard, cross);
+        for (int i = 0; i < 30; ++i) s.frame(guard);
+        const float damage = 100 - s.match.fighter(0).getHealth();
+        if (!guarded) { unguarded = damage; CHECK(damage > 0); }
+        else { CHECK(s.saw(MatchEvent::Type::Blocked, 1)); CHECK(near(damage, unguarded * .25f)); }
+    }
+    {
+        ScriptedMatch s;
+        PadState highKick; highKick.kick = highKick.up = true;
+        s.frame({}, highKick); s.wait(3);
+        PadState punch; punch.punch = true; s.frame(punch); s.wait(15);
+        CHECK(s.saw(MatchEvent::Type::CounterHit, 0));
+        CHECK(near(s.match.fighter(0).getHealth(), 100));
+    }
+    {
+        ScriptedMatch s;
+        const float speed = s.match.fighter(1).moveSpeed();
+        PadState low; low.kick = low.down = true; s.frame(low); s.wait(25);
+        CHECK(s.match.fighter(1).getLegDamage() > 0); CHECK(s.match.fighter(1).moveSpeed() < speed);
+    }
+    {
+        ScriptedMatch s;
+        PadState body; body.punch = body.down = true; s.frame(body);
+        for (int i = 0; i < 15 && !s.saw(MatchEvent::Type::Hit, 0); ++i) s.frame();
+        CHECK(s.match.fighter(1).getBodyDamage() > 0); CHECK(s.match.fighter(1).getStamina() < 100);
+    }
+    // Push boxes prohibit walking through a fighter. Explicit round-position setup represents
+    // the other corner ordering; directions must then follow each fighter's new facing.
+    for (bool switched : {false, true}) for (int side = 0; side < 2; ++side) for (bool forward : {false, true}) {
+        ScriptedMatch s;
+        if (switched) {
+            s.match.fighter(0).resetPositionForRound(900, -1);
+            s.match.fighter(1).resetPositionForRound(800, 1);
+        }
+        PadState pad; pad.punch = true;
+        const int direction = s.match.fighter(side).getFacing() * (forward ? 1 : -1);
+        pad.left = direction < 0; pad.right = direction > 0;
+        s.frame(side == 0 ? pad : PadState{}, side == 1 ? pad : PadState{});
+        CHECK(s.saw(MatchEvent::Type::AttackStarted, side));
+        CHECK(s.match.fighter(side).currentAttack().type == (forward ? AttackType::Cross : AttackType::Hook));
+        CHECK(s.controls[side].chainStep() == 0);
+    }
 }
 
 int rosterRating(int index) {
@@ -561,9 +701,14 @@ int rosterRating(int index) {
     return s.power + s.speed + s.stamina + s.defense + s.grappling;
 }
 void championshipLadders() {
+    for (auto style : {FightStyle::PressureBoxer, FightStyle::CounterStriker, FightStyle::PocketBoxer,
+                       FightStyle::VolumeStriker, FightStyle::PowerStriker}) CHECK(styleFamily(style) == StyleFamily::Striker);
+    CHECK(styleFamily(FightStyle::Grappler) == StyleFamily::Grappler);
+    CHECK(styleFamily(FightStyle::Wrestler) == StyleFamily::Grappler);
+    CHECK(styleFamily(FightStyle::AllRounder) == StyleFamily::AllRounder);
     const char* billings[]{"PRELIMINARY BOUT", "MAIN CARD", "TITLE ELIMINATOR", "TITLE FIGHT"};
     for (int player = 0; player < FighterFactory::count(); ++player) {
-        for (unsigned seed : {0u, 1u, 42u, 123456u, 4294967295u}) {
+        for (unsigned seed = 0; seed < 50; ++seed) {
             for (int difficulty = 0; difficulty < 4; ++difficulty) {
                 ChampionshipLadder ladder(player, static_cast<Difficulty>(difficulty), seed);
                 CHECK(ladder.active()); CHECK(ladder.playerIndex() == player); CHECK(ladder.stage() == 0);
@@ -583,10 +728,31 @@ void championshipLadders() {
                             if (opponent != player) CHECK(rosterRating(bout.opponent) >= rosterRating(opponent));
                     } else {
                         CHECK(bout.opponentRank >= 8 - i * 3 && bout.opponentRank <= 10 - i * 3);
-                        if (i > 0) CHECK(rosterRating(bout.opponent) >= rosterRating(ladder.bouts()[static_cast<std::size_t>(i - 1)].opponent));
                     }
                 }
                 CHECK(opponents.size() == 4);
+                bool grappler = false;
+                for (int i = 0; i < 4; ++i) {
+                    const auto family = styleFamily(FighterFactory::roster()[ladder.bouts()[i].opponent].style);
+                    grappler = grappler || family == StyleFamily::Grappler;
+                    if (i > 0) CHECK(family != styleFamily(FighterFactory::roster()[ladder.bouts()[i - 1].opponent].style));
+                }
+                CHECK(grappler); // The eight-fighter roster always permits both constraints.
+                const auto family = [](int i) { return styleFamily(FighterFactory::roster()[i].style); };
+                const int champion = ladder.bouts().back().opponent;
+                int minimumInversions = 4;
+                for (int a = 0; a < 8; ++a) for (int b = 0; b < 8; ++b) for (int c = 0; c < 8; ++c) {
+                    if (a == player || b == player || c == player || a == champion || b == champion || c == champion ||
+                        a == b || a == c || b == c || family(a) == family(b) || family(b) == family(c) || family(c) == family(champion)) continue;
+                    if (family(a) != StyleFamily::Grappler && family(b) != StyleFamily::Grappler &&
+                        family(c) != StyleFamily::Grappler && family(champion) != StyleFamily::Grappler) continue;
+                    minimumInversions = std::min(minimumInversions,
+                        static_cast<int>(rosterRating(a) > rosterRating(b)) + static_cast<int>(rosterRating(b) > rosterRating(c)));
+                }
+                int inversions = 0;
+                for (int i = 1; i < 4; ++i)
+                    inversions += rosterRating(ladder.bouts()[i - 1].opponent) > rosterRating(ladder.bouts()[i].opponent);
+                CHECK(inversions == minimumInversions);
                 for (int stage = 0; stage <= 4; ++stage) {
                     CHECK(ladder.stage() == stage); CHECK(ladder.isChampion() == (stage == 4));
                     if (stage < 4) {
@@ -760,6 +926,28 @@ void profilePersistence() {
         CHECK(profile.save(path)); CHECK(restored.load(path)); CHECK(restored.serialize() == serialized);
         profile.recordVersusMatch(); CHECK(profile.save(path)); // Replaces an existing Windows file.
         CHECK(restored.load(path)); CHECK(restored.serialize() == profile.serialize());
+        CHECK(!restored.loadedFromBackup());
+        { std::ifstream in(std::filesystem::u8path(path + ".bak"), std::ios::binary);
+          std::ostringstream content; content << in.rdbuf(); CHECK(content.str() == serialized); }
+        { std::ofstream out(std::filesystem::u8path(path), std::ios::binary); out << "corrupt profile"; }
+        CHECK(restored.load(path)); CHECK(restored.loadedFromBackup()); CHECK(restored.serialize() == serialized);
+        std::filesystem::remove(std::filesystem::u8path(path));
+        CHECK(restored.load(path)); CHECK(restored.loadedFromBackup()); CHECK(restored.serialize() == serialized);
+        { std::ofstream out(std::filesystem::u8path(path + ".bak")); out << "versus=4\nbad line"; }
+        CHECK(!restored.load(path)); CHECK(restored.serialize() == serialized); CHECK(restored.loadedFromBackup());
+        std::filesystem::remove(std::filesystem::u8path(path + ".bak"));
+        CHECK(!restored.load(path)); CHECK(restored.serialize() == serialized);
+        CHECK(profile.save(path));
+        // Refuse replacement when the old file cannot be backed up.
+        CHECK(std::filesystem::create_directory(std::filesystem::u8path(path + ".bak")));
+        CHECK(!profile.save(path));
+        CHECK(restored.load(path)); CHECK(!restored.loadedFromBackup());
+        CHECK(restored.serialize() == profile.serialize());
+        std::filesystem::remove(std::filesystem::u8path(path + ".bak"));
+        CHECK(profile.save(path));
+        { std::ofstream out(std::filesystem::u8path(path), std::ios::binary | std::ios::trunc); }
+        CHECK(restored.load(path)); CHECK(restored.loadedFromBackup());
+        CHECK(restored.serialize() == profile.serialize());
         CHECK(!std::filesystem::exists(std::filesystem::u8path(path + ".tmp")));
         const auto beforeMissing = restored.serialize();
         CHECK(!restored.load((directory / "missing.txt").u8string())); CHECK(restored.serialize() == beforeMissing);
@@ -804,6 +992,8 @@ int main() {
     run("mastery stamina regeneration", masteryRegeneration);
     run("simple controls mapping, facing and priority", simpleControlMappings);
     run("simple neutral punch chains and resets", simpleControlChains);
+    run("scripted SIMPLE chains through real match events", scriptedChains);
+    run("scripted human dodge, guard, counter, body parts and facing", scriptedRealPlay);
     run("championship generation, progress and persistence", championshipLadders);
     run("profile experience, mastery and records", profileExperienceAndRecords);
     run("profile history, parsing and UTF-8 file persistence", profilePersistence);

@@ -3,8 +3,11 @@
 #include <cmath>
 
 FighterCommand SimpleControls::translate(const PadState& pad, int facing, float dt) {
-    if (std::isfinite(dt) && dt > 0) chainTimer_ = std::max(0.0f, chainTimer_ - dt);
-    if (chainTimer_ <= 0) chainStep_ = 0;
+    if (std::isfinite(dt) && dt > 0) {
+        chainTimer_ = std::max(0.0f, chainTimer_ - dt);
+        pendingTimer_ = std::max(0.0f, pendingTimer_ - dt);
+    }
+    if (chainTimer_ <= 0 && pendingTimer_ <= 0) chainStep_ = 0;
 
     FighterCommand cmd;
     const int horizontal = (pad.right ? 1 : 0) - (pad.left ? 1 : 0);
@@ -35,8 +38,8 @@ FighterCommand SimpleControls::translate(const PadState& pad, int facing, float 
         else {
             constexpr AttackType chain[]{AttackType::Jab, AttackType::Cross, AttackType::Hook};
             cmd.attack = chain[chainStep_];
-            chainStep_ = (chainStep_ + 1) % 3;
-            chainTimer_ = kChainWindow;
+            pendingAttack_ = cmd.attack;
+            pendingTimer_ = kPendingWindow;
             return cmd;
         }
     }
@@ -47,4 +50,14 @@ FighterCommand SimpleControls::translate(const PadState& pad, int facing, float 
 void SimpleControls::reset() {
     chainStep_ = 0;
     chainTimer_ = 0.0f;
+    pendingTimer_ = 0.0f;
+    pendingAttack_ = AttackType::Jab;
+}
+
+void SimpleControls::onAttackStarted(AttackType started) {
+    if (pendingTimer_ > 0 && started == pendingAttack_) {
+        chainStep_ = (chainStep_ + 1) % 3;
+        chainTimer_ = kChainWindow;
+        pendingTimer_ = 0;
+    } else reset();
 }

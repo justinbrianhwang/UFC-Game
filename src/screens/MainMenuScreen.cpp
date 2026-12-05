@@ -160,6 +160,15 @@ void MainMenuScreen::draw() {
     hint("ENTER", "SELECT");
     hint("F11", "FULLSCREEN");
     hint("F2", "MUTE");
+    // one-time notice when the profile had to be restored from its backup copy
+    static bool restoredNoticeDone = false;
+    if (game_.profile().loadedFromBackup() && !restoredNoticeDone) {
+        if (time_ > 6.0f) restoredNoticeDone = true;
+        const char* msg = "YOUR PROFILE WAS RESTORED FROM ITS BACKUP COPY";
+        float w = ui::measure(msg, 24, true, 2.0f).x + 60;
+        ui::slantRect(kVirtualWidth - 120 - w, 900, w, 50, 14, ui::kGold);
+        ui::text(msg, kVirtualWidth - 120 - w / 2, 912, 24, ui::kBlack, ui::Align::Center, true, 2.0f);
+    }
     ui::text("SUNJUN HWANG  |  WWW.SJHWANG.COM", kVirtualWidth - 120, kVirtualHeight - 46, 24,
              ui::kDim, ui::Align::Right);
 }

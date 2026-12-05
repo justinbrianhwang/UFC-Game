@@ -2,6 +2,7 @@
 #include "FighterFactory.h"
 #include "Game.h"
 #include "Match.h"
+#include "Scouting.h"
 #include "UI.h"
 #include <algorithm>
 #include <cmath>
@@ -109,10 +110,12 @@ void LoadingScreen::draw() {
     }
     ui::text(info, W / 2, 600, 32, ui::kGray, ui::Align::Center, true, 4.0f);
 
-    // tip + progress bar
+    // tip (or scouting report vs the computer) + progress bar
     float p = std::min(1.0f, time_ / kDuration);
-    ui::text("TIP", 120, H - 120, 24, ui::kRed, ui::Align::Left, true, 4.0f);
-    ui::text(kTips[tip_], 190, H - 120, 26, ui::kWhite);
+    const bool scout = !s.versus() && !s.training();
+    ui::text(scout ? "SCOUTING" : "TIP", 120, H - 120, 24, ui::kRed, ui::Align::Left, true, 4.0f);
+    ui::text(scout ? B.shortName + ": " + scoutingReport(B.style) : std::string(kTips[tip_]), scout ? 280.0f : 190.0f,
+             H - 120, 26, ui::kWhite);
     DrawRectangle(120, (int)H - 70, (int)W - 240, 8, Color{50, 50, 58, 255});
     DrawRectangle(120, (int)H - 70, (int)((W - 240) * p), 8, ui::kRed);
     ui::text(p < 1 ? "LOADING" : "READY", W - 120, H - 110, 24, ui::kGray, ui::Align::Right, true, 4.0f);

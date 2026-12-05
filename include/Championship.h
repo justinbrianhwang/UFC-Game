@@ -1,4 +1,5 @@
 #pragma once
+#include "Fighter.h"
 #include "Types.h"
 #include <string>
 #include <vector>
@@ -13,6 +14,10 @@ struct ChampionshipBout {
     bool titleFight = false;
 };
 
+// Style families used for match-making variety.
+enum class StyleFamily { Striker, Grappler, AllRounder };
+StyleFamily styleFamily(FightStyle style);   // boxers/strikers, Grappler+Wrestler, AllRounder
+
 // Championship mode: a fixed ladder of kBouts fights against different opponents, ending with a
 // five-round title fight against the champion. Losing a bout does not end the run; the player
 // retries the same bout (losses are counted). Serializable so a run survives restarts.
@@ -23,8 +28,12 @@ public:
     ChampionshipLadder() = default;         // inactive
     // Builds the ladder for the player's fighter. Opponents are all different from each other and
     // from the player. The champion is the remaining fighter with the highest total rating (sum of
-    // the five stats); the three earlier opponents are picked with `seed` from the rest and ordered
-    // from lowest to highest rating. Difficulty: bouts 0-1 = base, bouts 2-3 = base + 1 (capped at
+    // the five stats). The three earlier opponents are picked with `seed` from the rest so the run
+    // feels tactically varied: consecutive bouts (including bout 3 -> champion) never share a style
+    // family when the roster allows it, the ladder contains at least one grappling-family opponent
+    // when one is available (and the champion is not one already), and among the variations that
+    // satisfy this, rating should rise from bout to bout as much as possible. Deterministic per seed.
+    // Difficulty: bouts 0-1 = base, bouts 2-3 = base + 1 (capped at
     // Champion). Ranks: bout 0 in #10..#8, bout 1 in #7..#5, bout 2 in #4..#2, title fight 0.
     ChampionshipLadder(int playerIndex, Difficulty base, unsigned seed);
 

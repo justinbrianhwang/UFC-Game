@@ -2,6 +2,7 @@
 #include "FighterFactory.h"
 #include <algorithm>
 #include <locale>
+#include <limits>
 #include <random>
 #include <sstream>
 
@@ -29,6 +30,12 @@ void describe(ChampionshipBout& bout, int index) {
 }
 }
 
+StyleFamily styleFamily(FightStyle style) {
+    if (style == FightStyle::Grappler || style == FightStyle::Wrestler) return StyleFamily::Grappler;
+    if (style == FightStyle::AllRounder) return StyleFamily::AllRounder;
+    return StyleFamily::Striker;
+}
+
 ChampionshipLadder::ChampionshipLadder(int playerIndex, Difficulty base, unsigned seed) {
     if (playerIndex < 0 || playerIndex >= FighterFactory::count() ||
         base < Difficulty::Easy || base > Difficulty::Champion) return;
@@ -40,14 +47,27 @@ ChampionshipLadder::ChampionshipLadder(int playerIndex, Difficulty base, unsigne
 
     std::mt19937 rng(seed);
     std::vector<int> selected;
-    for (int i = 0; i < kBouts - 1; ++i) {
-        const auto index = static_cast<std::size_t>(rng()) % pool.size();
-        selected.push_back(pool[index]);
-        pool.erase(pool.begin() + static_cast<std::ptrdiff_t>(index));
-    }
-    std::sort(selected.begin(), selected.end(), [](int a, int b) {
-        return rating(a) == rating(b) ? a < b : rating(a) < rating(b);
+    const auto family = [](int i) { return styleFamily(FighterFactory::roster()[static_cast<std::size_t>(i)].style); };
+    const bool grapplerAvailable = std::any_of(pool.begin(), pool.end(), [&](int i) {
+        return family(i) == StyleFamily::Grappler;
     });
+    int best = std::numeric_limits<int>::max();
+    unsigned ties = 0;
+    for (int a : pool) for (int b : pool) for (int c : pool) {
+        if (a == b || a == c || b == c) continue;
+        const int sequence[]{a, b, c, champion};
+        int score = 0;
+        bool grappler = false;
+        for (int i = 0; i < kBouts; ++i) {
+            grappler = grappler || family(sequence[i]) == StyleFamily::Grappler;
+            if (i == 0) continue;
+            if (family(sequence[i - 1]) == family(sequence[i])) score += 10000;
+            if (rating(sequence[i - 1]) > rating(sequence[i])) ++score;
+        }
+        if (grapplerAvailable && !grappler) score += 1000;
+        if (score < best) { best = score; ties = 0; }
+        if (score == best && rng() % ++ties == 0) selected = {a, b, c};
+    }
     selected.push_back(champion);
     for (int i = 0; i < kBouts; ++i) {
         ChampionshipBout bout;
@@ -108,7 +128,6 @@ bool ChampionshipLadder::deserialize(const std::string& text) {
             if (bout.opponentRank != 0 || bout.opponent != championFor(parsed.player_)) return false;
         } else {
             if (bout.opponentRank < 8 - i * 3 || bout.opponentRank > 10 - i * 3) return false;
-            if (i > 0 && rating(bout.opponent) < rating(parsed.bouts_.back().opponent)) return false;
         }
         bout.difficulty = static_cast<Difficulty>(difficulty);
         describe(bout, i);

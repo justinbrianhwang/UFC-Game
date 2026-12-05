@@ -13,7 +13,7 @@ class PressureBoxer final : public AIStrategy {
 public:
     const char* name() const override { return "Pressure Boxer"; }
     float preferredRange() const override { return 110; }
-    float tempo() const override { return 1.3f; }
+    float tempo() const override { return 1.15f; }
     AttackType chooseAttack(const AIContext& ctx) override {
         static constexpr AttackType sequence[]{AttackType::Jab, AttackType::Cross, AttackType::Hook, AttackType::Uppercut};
         if (ctx.distance > 130) return AttackType::Jab;
@@ -24,8 +24,8 @@ private: int next_ = 0;
 class CounterStriker final : public AIStrategy {
 public:
     const char* name() const override { return "Counter Striker"; }
-    float preferredRange() const override { return 155; }
-    float tempo() const override { return .85f; }
+    float preferredRange() const override { return 130; }
+    float tempo() const override { return .78f; }
     float specialWillingness() const override { return .45f; }
     AttackType chooseAttack(const AIContext& ctx) override {
         return ctx.distance < 110 ? AttackType::Uppercut : pick(ctx, {AttackType::Cross, AttackType::Cross, AttackType::HighKick});
@@ -43,6 +43,7 @@ class AllRounder final : public AIStrategy {
 public:
     const char* name() const override { return "All-Rounder"; }
     float preferredRange() const override { return 145; }
+    float tempo() const override { return 1.05f; }
     AttackType chooseAttack(const AIContext& ctx) override {
         if (ctx.opponent.isGuarding()) return AttackType::LowKick;
         return pick(ctx, {AttackType::LowKick, AttackType::Jab, AttackType::Cross, AttackType::MiddleKick});
@@ -52,8 +53,9 @@ class VolumeStriker final : public AIStrategy {
 public:
     const char* name() const override { return "Volume Striker"; }
     float preferredRange() const override { return 140; }
-    float tempo() const override { return 1.65f; }
-    AttackType chooseAttack(const AIContext&) override {
+    float tempo() const override { return 1.05f; }
+    AttackType chooseAttack(const AIContext& ctx) override {
+        if (roll(ctx.rng) < .3f) return pick(ctx, {AttackType::BodyPunch, AttackType::LowKick});
         cross_ = !cross_; return cross_ ? AttackType::Jab : AttackType::Cross;
     }
 private: bool cross_ = false;
@@ -63,8 +65,10 @@ public:
     const char* name() const override { return "Power Striker"; }
     float preferredRange() const override { return 125; }
     float specialWillingness() const override { return .4f; }
+    float tempo() const override { return .85f; }
     AttackType chooseAttack(const AIContext& ctx) override {
-        return ctx.distance > 130 ? AttackType::LowKick : pick(ctx, {AttackType::LowKick, AttackType::Hook, AttackType::HighKick});
+        return ctx.distance > 130 ? AttackType::LowKick :
+            pick(ctx, {AttackType::Jab, AttackType::Cross, AttackType::LowKick, AttackType::Hook});
     }
 };
 class Grappler final : public AIStrategy {
@@ -72,27 +76,31 @@ public:
     const char* name() const override { return "Grappler"; }
     float preferredRange() const override { return 95; }
     float specialWillingness() const override { return .65f; }
+    float tempo() const override { return 1.15f; }
     AttackType chooseAttack(const AIContext& ctx) override {
-        return pick(ctx, {AttackType::Clinch, AttackType::Clinch, AttackType::BodyPunch, AttackType::Takedown});
+        if (ctx.opponent.isGuarding()) return AttackType::Clinch;
+        return pick(ctx, {AttackType::Jab, AttackType::Clinch, AttackType::BodyPunch, AttackType::Cross});
     }
 };
 class Wrestler final : public AIStrategy {
 public:
     const char* name() const override { return "Wrestler"; }
-    float preferredRange() const override { return 105; }
+    float preferredRange() const override { return 95; }
     float specialWillingness() const override { return .55f; }
+    float tempo() const override { return 1.12f; }
     AttackType chooseAttack(const AIContext& ctx) override {
-        return pick(ctx, {AttackType::Takedown, AttackType::Takedown, AttackType::Clinch, AttackType::BodyPunch});
+        if (ctx.opponent.isGuarding()) return AttackType::Clinch;
+        return pick(ctx, {AttackType::Jab, AttackType::Cross, AttackType::Clinch, AttackType::BodyPunch});
     }
 };
 }
 
 DifficultyParams DifficultyParams::forLevel(Difficulty d) {
     switch (d) {
-    case Difficulty::Easy: return {.45f, .15f, .6f, .3f, .05f};
-    case Difficulty::Hard: return {.18f, .6f, 1.4f, .85f, .45f};
-    case Difficulty::Champion: return {.10f, .8f, 1.7f, .95f, .65f};
-    default: return {.30f, .35f, 1, .6f, .2f};
+    case Difficulty::Easy: return {.12f, .45f, .85f, .3f, .05f};
+    case Difficulty::Hard: return {.05f, .85f, 1.1f, .8f, .35f};
+    case Difficulty::Champion: return {.025f, .98f, 1.25f, .9f, .65f};
+    default: return {.08f, .60f, 1, .6f, .2f};
     }
 }
 std::unique_ptr<AIStrategy> makeStrategy(FightStyle style) {
@@ -131,12 +139,10 @@ FighterCommand AIController::update(const Fighter& self, const Fighter& opponent
             reactedThisAttack_ = true;
             if (self.canAct() && distance <= opponent.currentAttack().range + 65 && roll(rng_) < params_.defendChance) {
                 if ((opponent.currentAttack().target == Target::Head || opponent.currentAttack().grapple) &&
-                    self.getStamina() >= 6 && roll(rng_) < .45f) {
+                    self.getStamina() >= 6 && roll(rng_) < (opponent.currentAttack().grapple ? .45f : .20f)) {
                     cmd.slip = true;
                     decisionTimer_ = roll(rng_) < params_.counterChance ? .35f : .65f;
-                } else if (roll(rng_) < params_.counterChance && self.getStamina() >= 20) {
-                    cmd.hasAttack = true; cmd.attack = AttackType::Cross;
-                } else guardHold_ = .35f;
+                } else guardHold_ = .45f;
             }
         }
     }
@@ -158,7 +164,7 @@ FighterCommand AIController::update(const Fighter& self, const Fighter& opponent
         cmd.moveDir = moveIntent_;
     }
     if (cmd.guard || feintTimer_ > 0 || distance > 190 || decisionTimer_ > 0) return cmd;
-    decisionTimer_ = (.45f + roll(rng_) * .45f) / (params_.aggression * strategy_->tempo());
+    decisionTimer_ = (2.5f + roll(rng_) * 1.5f) / (params_.aggression * strategy_->tempo());
     if (roll(rng_) < .12f) { feintTimer_ = .18f; cmd.moveDir = toward; return cmd; }
     const SpecialMove special = self.specialAttack();
     if (self.specialCooldownLeft() <= 0 && self.getStamina() >= special.staminaCost &&
@@ -174,6 +180,11 @@ FighterCommand AIController::update(const Fighter& self, const Fighter& opponent
     const auto& attack = AttackData::get(cmd.attack);
     if (distance <= attack.range + 40 && self.getStamina() >= attack.staminaCost && (!attack.heavy || self.getStamina() >= 20)) {
         cmd.hasAttack = true; cmd.moveDir = 0;
+    } else if (distance > attack.range + 40) {
+        // Close the remaining gap instead of spending an entire attack decision
+        // waiting after choosing a short punch or clinch outside its reach.
+        cmd.moveDir = toward;
+        decisionTimer_ = .15f;
     }
     return cmd;
 }
