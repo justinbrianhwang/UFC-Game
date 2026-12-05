@@ -27,3 +27,7 @@ __pycache__/
 # Built executable (distributed via GitHub Releases, not committed)
 /UFC_Championship.exe
 /UFC_Championship
+
+# Vendored raylib (only added to the Linux release package)
+third_party/
+build-linux.log

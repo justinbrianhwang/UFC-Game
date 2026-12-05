@@ -19,6 +19,10 @@ option(UFC_BUILD_GAME "Build the raylib game executable (needs network on first 
 # ---------------------------------------------------------------- raylib
 if(UFC_BUILD_GAME)
 include(FetchContent)
+# Offline builds: the Linux source package ships raylib in third_party/raylib.
+if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/raylib/CMakeLists.txt")
+    set(FETCHCONTENT_SOURCE_DIR_RAYLIB "${CMAKE_SOURCE_DIR}/third_party/raylib" CACHE PATH "" FORCE)
+endif()
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(BUILD_GAMES OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
