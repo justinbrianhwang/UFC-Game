@@ -14,6 +14,10 @@ Eight fighters with their own styles and signature moves · real-time striking w
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white)
 ![License](https://img.shields.io/badge/license-Apache--2.0-D20A0A)
 
+<a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/Download-v1.0.0%20for%20Windows-D20A0A?style=for-the-badge&logo=windows&logoColor=white" alt="Download v1.0.0 for Windows"></a>
+
+**Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.0.0)**, extract the zip and double-click `UFC_Championship.exe`.
+
 <img src="assets/figure/screenshots/battle.png" width="100%" alt="In-fight screenshot">
 
 </div>
@@ -99,7 +103,9 @@ The code is split into a **game-logic core** (`ufc_core`, no raylib dependency, 
 
 ## Play
 
-1. Download `UFC_Championship_v1.0.0_Windows_x64.zip` from the [latest release](../../releases/latest).
+Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.0.0)** is the recommended way to play — no build tools needed.
+
+1. Download `UFC_Championship_v1.0.0_Windows_x64.zip` from the **[v1.0.0 release](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v1.0.0)**.
 2. Extract it and **double-click `UFC_Championship.exe`** (Windows 10/11, 64-bit, no installation needed).
 
 The executable is not code-signed, so Windows SmartScreen may show *"Windows protected your PC"* — click **More info → Run anyway**. If the browser blocks the download, choose **Keep**, or right-click the zip → **Properties → Unblock** before extracting. You can also build it yourself (below).
