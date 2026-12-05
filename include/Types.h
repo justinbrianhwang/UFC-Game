@@ -40,6 +40,9 @@ enum class Difficulty { Easy, Normal, Hard, Champion };
 
 enum class FinishMethod { None, KO, TKO, Submission, Decision, Draw };
 
+// Simple = 4 action buttons + directions (SimpleControls), Pro = one key per technique.
+enum class ControlScheme { Simple, Pro };
+
 // Simple axis-aligned box (x,y = top-left) so the core doesn't depend on raylib's Rectangle.
 struct Box {
     float x = 0, y = 0, w = 0, h = 0;
@@ -70,3 +73,4 @@ const char* toString(Target t);
 const char* toString(FighterState s);
 const char* toString(Difficulty d);
 const char* toString(FinishMethod m);
+const char* toString(ControlScheme c);

@@ -2,7 +2,7 @@
 
 class Game;
 
-enum class ScreenId { MainMenu, HowToPlay, FighterSelect, Loading, Battle, Result };
+enum class ScreenId { MainMenu, HowToPlay, FighterSelect, Loading, Battle, Result, Championship, Records, Settings };
 
 // Common interface for every screen (abstraction + polymorphism): ScreenManager only ever
 // talks to Screen*, never to a concrete screen type.

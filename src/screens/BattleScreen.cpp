@@ -39,7 +39,9 @@ void BattleScreen::onEnter() {
 
 void BattleScreen::resetPresentation() {
     for (auto& a : anim_) a.reset();
+    for (auto& s : simple_) s.reset();
     demoAI_.reset();
+    demoAI2_.reset();
     popups_.clear();
     particles_.clear();
     rings_.clear();
@@ -60,9 +62,46 @@ void BattleScreen::resetPresentation() {
     if (match_) {
         hpGhost_ = {match_->fighter(0).getHealth(), match_->fighter(1).getHealth()};
         camX_ = (match_->fighter(0).getX() + match_->fighter(1).getX()) * 0.5f;
-        if (game_.options().demo)
+        if (game_.options().demo) {
             demoAI_ = std::make_unique<AIController>(match_->fighter(0).profile().style, Difficulty::Hard, 99u);
+            if (match_->isVersus())
+                demoAI2_ = std::make_unique<AIController>(match_->fighter(1).profile().style, Difficulty::Hard, 77u);
+        }
     }
+}
+
+// Command for a human-controlled side this frame (or the demo AI standing in for it).
+FighterCommand BattleScreen::playerCommand(int side, float dt) {
+    const Fighter& self = match_->fighter(side);
+    const Fighter& other = match_->fighter(1 - side);
+    if (side == 0 && demoAI_) return demoAI_->update(self, other, dt);
+    if (side == 1 && demoAI2_) return demoAI2_->update(self, other, dt);
+    InputManager& in = game_.input();
+    if (match_->isVersus()) {
+        KeyLayout layout = side == 0 ? KeyLayout::VersusP1 : KeyLayout::VersusP2;
+        return simple_[side].translate(in.pad(layout, side), self.getFacing(), dt);
+    }
+    if (game_.profile().controls == ControlScheme::Simple)
+        return simple_[0].translate(in.pad(KeyLayout::Solo, 0), self.getFacing(), dt);
+    // Pro keyboard layout; a gamepad still works with the simple mapping
+    FighterCommand c = in.proCommand();
+    FighterCommand g = simple_[0].translate(in.pad(KeyLayout::None, 0), self.getFacing(), dt);
+    if (c.moveDir == 0.0f) c.moveDir = g.moveDir;
+    c.fastStep |= g.fastStep;
+    c.guard |= g.guard;
+    c.slip |= g.slip;
+    c.duck |= g.duck;
+    c.special |= g.special;
+    if (!c.hasAttack && g.hasAttack) {
+        c.hasAttack = true;
+        c.attack = g.attack;
+    }
+    return c;
+}
+
+const char* BattleScreen::specialKey(int side) const {
+    if (match_->isVersus()) return side == 0 ? "T" : ";";
+    return "O";
 }
 
 void BattleScreen::onExit() {
@@ -185,14 +224,14 @@ void BattleScreen::handleEvent(const MatchEvent& e) {
 void BattleScreen::updatePause() {
     InputManager& in = game_.input();
     const int n = 3;
-    if (in.pressed(KEY_DOWN) || in.pressed(KEY_S)) pauseSel_ = (pauseSel_ + 1) % n;
-    if (in.pressed(KEY_UP) || in.pressed(KEY_W)) pauseSel_ = (pauseSel_ + n - 1) % n;
-    if (in.pressed(KEY_ESCAPE)) {
+    if (in.navDown()) pauseSel_ = (pauseSel_ + 1) % n;
+    if (in.navUp()) pauseSel_ = (pauseSel_ + n - 1) % n;
+    if (in.pausePressed() || in.back()) {
         paused_ = false;
         return;
     }
     int activate = -1;
-    if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) activate = pauseSel_;
+    if (in.confirm()) activate = pauseSel_;
     for (int i = 0; i < n; ++i) {
         Rectangle r{kVirtualWidth * 0.5f - 300, 430 + i * 120.0f, 600, 96};
         if (in.hover(r)) {
@@ -242,7 +281,7 @@ void BattleScreen::update(float dt) {
         updatePause();
         return;
     }
-    if (in.pressed(KEY_ESCAPE)) {
+    if (in.pausePressed() && !match_->isOver()) {
         paused_ = true;
         pauseSel_ = 0;
         game_.audio().play("ui_move", 0.6f);
@@ -262,9 +301,9 @@ void BattleScreen::update(float dt) {
         sim *= 0.1f;
     }
 
-    FighterCommand cmd = demoAI_ ? demoAI_->update(match_->fighter(0), match_->fighter(1), sim)
-                                 : in.fighterCommand();
-    match_->update(sim, cmd);
+    FighterCommand p1 = playerCommand(0, sim);
+    FighterCommand p2 = match_->isVersus() ? playerCommand(1, sim) : FighterCommand{};
+    match_->update(sim, p1, p2);
     for (const MatchEvent& e : match_->drainEvents()) handleEvent(e);
     for (int i = 0; i < 2; ++i) {
         anim_[i].update(match_->fighter(i), sim, match_->isOver());
@@ -332,7 +371,7 @@ void BattleScreen::drawWorld() {
             float hx = f.getX(), hy = kFloorY - kFighterHeight - 46;
             Color c = i == 0 ? ui::kRed : ui::kBlue;
             DrawTriangle({hx - 12, hy}, {hx, hy + 14}, {hx + 12, hy}, c);
-            ui::text(i == 0 ? "P1" : "CPU", hx, hy - 30, 24, c, ui::Align::Center, true);
+            ui::text(i == 0 ? "P1" : match_->isVersus() ? "P2" : "CPU", hx, hy - 30, 24, c, ui::Align::Center, true);
         }
     }
 
@@ -417,7 +456,10 @@ void BattleScreen::drawFighterPanel(int i) {
     DrawRectangle((int)mx, 146, 300, 8, Color{40, 40, 46, 255});
     DrawRectangle(left ? (int)mx : (int)(mx + 300 * (1 - ready)), 146, (int)(300 * ready), 8,
                   ready >= 1 ? ui::kGold : ui::fade(ui::kGold, 0.45f));
-    std::string sp = ready >= 1 ? f.profile().specialName + "  [O] READY" : f.profile().specialName;
+    const bool human = i == 0 || match_->isVersus();
+    std::string sp = ready >= 1 && human ? f.profile().specialName + "  [" + specialKey(i) + "] READY"
+                     : ready >= 1        ? f.profile().specialName + "  READY"
+                                         : f.profile().specialName;
     ui::text(sp, left ? mx : mx + 300, 160, 20, ready >= 1 ? ui::kGold : ui::kDim, al, true);
 
     // body damage meter
@@ -442,27 +484,47 @@ void BattleScreen::drawClock() {
         return;
     }
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "ROUND %d OF %d", rm.round(), RoundManager::kMaxRounds);
+    std::snprintf(buf, sizeof(buf), "ROUND %d OF %d", rm.round(), rm.maxRounds());
     ui::text(buf, cx, 24, 26, ui::kWhite, ui::Align::Center, true, 2.0f);
     int secs = rm.displaySeconds();
     bool urgent = rm.phase() == RoundManager::Phase::Fighting && rm.timeLeft() <= 10.0f;
     Color c = urgent && std::fmod(time_, 0.6f) < 0.3f ? ui::kRed : ui::kWhite;
     ui::text(clockText(secs), cx, 58, 80, c, ui::Align::Center, true);
+    // billing under the clock
+    const GameSession& s = game_.session();
+    const ChampionshipLadder& lad = game_.profile().championship;
+    std::string tag = match_->isVersus() ? "VERSUS" : "";
+    if (s.championship() && lad.active() && !lad.isChampion()) tag = lad.currentBout().billing;
+    if (!tag.empty()) {
+        bool title = tag == "TITLE FIGHT";
+        float w = ui::measure(tag, 22, true, 3.0f).x + 40;
+        ui::slantRect(cx - w / 2, 156, w, 32, 10, title ? ui::kGold : ui::fade(ui::kBlack, 0.85f));
+        ui::text(tag, cx, 160, 22, title ? ui::kBlack : ui::kGold, ui::Align::Center, true, 3.0f);
+    }
 }
 
 void BattleScreen::drawBottomBar() {
     float W = kVirtualWidth, H = kVirtualHeight;
     DrawRectangleGradientV(0, (int)H - 86, (int)W, 86, ui::fade(BLACK, 0.0f), ui::fade(BLACK, 0.9f));
-    struct K { const char* k; const char* a; };
-    const K keys[] = {{"A/D", "MOVE"}, {"J", "JAB"},  {"K", "CROSS"},  {"L", "HOOK"},   {"U", "UPPER"},
-                      {"H", "BODY"},   {"N", "LOW"},  {"B", "MID"},    {"M", "HIGH"},   {"SPACE", "GUARD"},
-                      {"W", "SLIP"},   {"S", "DUCK"}, {"O", "SPECIAL"},{"T", "TKDN"},   {"ESC", "PAUSE"}};
-    float x = 40;
-    for (const K& k : keys) {
-        ui::keyCap(x, H - 52, k.k, 34);
-        x += std::max(34.0f, ui::measure(k.k, 20, true).x + 18) + 8;
-        ui::text(k.a, x, H - 46, 20, ui::kGray, ui::Align::Left, true);
-        x += ui::measure(k.a, 20, true).x + 22;
+    if (match_->isVersus()) {
+        static const KeyHint p1[] = {{"WASD", "MOVE"}, {"F", "PUNCH"}, {"G", "KICK"}, {"H", "GRAB"},
+                                     {"T", "SPECIAL"}, {"SPACE", "GUARD"}};
+        static const KeyHint p2[] = {{"ARROWS", "MOVE"}, {",", "PUNCH"}, {".", "KICK"}, {"/", "GRAB"},
+                                     {";", "SPECIAL"}, {"R-SHIFT", "GUARD"}};
+        drawKeyStrip(p1, 6, 40, H - 52, false);
+        drawKeyStrip(p2, 6, W - 40, H - 52, true);
+    } else if (game_.profile().controls == ControlScheme::Simple) {
+        static const KeyHint keys[] = {{"A/D", "MOVE"}, {"J", "PUNCH"}, {"K", "KICK"}, {"L", "GRAB"},
+                                       {"O", "SPECIAL"}, {"SPACE", "GUARD"}, {"W", "SLIP"}, {"S", "DUCK"},
+                                       {"SHIFT", "DASH"}, {"ESC", "PAUSE"}};
+        drawKeyStrip(keys, 10, 40, H - 52, false);
+        ui::text("HOLD W / S / FORWARD / BACK WHILE PUNCHING OR KICKING FOR OTHER STRIKES", W - 40, H - 46, 20,
+                 ui::kDim, ui::Align::Right, true);
+    } else {
+        static const KeyHint keys[] = {{"A/D", "MOVE"}, {"J", "JAB"},  {"K", "CROSS"},  {"L", "HOOK"},   {"U", "UPPER"},
+                                       {"H", "BODY"},   {"N", "LOW"},  {"B", "MID"},    {"M", "HIGH"},   {"SPACE", "GUARD"},
+                                       {"W", "SLIP"},   {"S", "DUCK"}, {"O", "SPECIAL"},{"T", "TKDN"},   {"ESC", "PAUSE"}};
+        drawKeyStrip(keys, 15, 40, H - 52, false);
     }
     // notification feed (bottom centre, above the key strip)
     if (noticeTimer_ > 0 && !notice_.empty()) {
@@ -471,6 +533,21 @@ void BattleScreen::drawBottomBar() {
         ui::slantRect(W / 2 - w / 2, H - 150, w, 56, 16, ui::fade(ui::kBlack, 0.85f * a));
         DrawRectangle((int)(W / 2 - w / 2) + 8, (int)H - 150, 6, 56, ui::fade(noticeColor_, a));
         ui::text(notice_, W / 2 + 8, H - 144, 40, ui::fade(noticeColor_, a), ui::Align::Center, true);
+    }
+}
+
+void BattleScreen::drawKeyStrip(const KeyHint* keys, int n, float x, float y, bool alignRight) {
+    auto capW = [](const char* k) { return std::max(34.0f, ui::measure(k, 20, true).x + 18); };
+    if (alignRight) {
+        float total = 0;
+        for (int i = 0; i < n; ++i) total += capW(keys[i].key) + 8 + ui::measure(keys[i].action, 20, true).x + 22;
+        x -= total - 22;
+    }
+    for (int i = 0; i < n; ++i) {
+        ui::keyCap(x, y, keys[i].key, 34);
+        x += capW(keys[i].key) + 8;
+        ui::text(keys[i].action, x, y + 6, 20, ui::kGray, ui::Align::Left, true);
+        x += ui::measure(keys[i].action, 20, true).x + 22;
     }
 }
 

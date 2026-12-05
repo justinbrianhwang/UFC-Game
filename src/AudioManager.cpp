@@ -53,15 +53,17 @@ void AudioManager::play(const std::string& name, float volume, float pitch) {
 }
 
 void AudioManager::playMusic(const std::string& name, float volume) {
+    musicVolume_ = volume;
+    const float v = musicMuted_ ? 0.0f : volume;
     if (currentMusic_ == name) {
         auto it = music_.find(name);
-        if (it != music_.end()) SetMusicVolume(it->second, volume);
+        if (it != music_.end()) SetMusicVolume(it->second, v);
         return;
     }
     stopMusic();
     auto it = music_.find(name);
     if (it == music_.end()) return;
-    SetMusicVolume(it->second, volume);
+    SetMusicVolume(it->second, v);
     PlayMusicStream(it->second);
     currentMusic_ = name;
 }
@@ -93,6 +95,12 @@ void AudioManager::update() {
     if (it != music_.end()) UpdateMusicStream(it->second);
     auto amb = music_.find(currentAmbience_);
     if (amb != music_.end()) UpdateMusicStream(amb->second);
+}
+
+void AudioManager::setMusicMuted(bool muted) {
+    musicMuted_ = muted;
+    auto it = music_.find(currentMusic_);
+    if (it != music_.end()) SetMusicVolume(it->second, muted ? 0.0f : musicVolume_);
 }
 
 void AudioManager::setMasterMuted(bool muted) {

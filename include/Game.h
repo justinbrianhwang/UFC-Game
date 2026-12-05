@@ -8,6 +8,7 @@
 #include "Types.h"
 #include "raylib.h"
 #include "Match.h"
+#include "PlayerProfile.h"
 #include <memory>
 #include <string>
 
@@ -20,12 +21,18 @@ struct GameOptions {
     float speed = 1.0f;          // simulation speed multiplier (capture runs faster)
 };
 
+// What kind of fight the player picked on the main menu.
+enum class GameMode { VsCpu, Championship, Versus, Training };
+
 // Choices carried between screens (select -> loading -> battle -> result).
 struct GameSession {
+    GameMode mode = GameMode::VsCpu;
     int playerIndex = 0;
-    int cpuIndex = 1;
+    int cpuIndex = 1;                   // the computer opponent, or player 2 in versus mode
     Difficulty difficulty = Difficulty::Normal;
-    bool training = false;
+    bool training() const { return mode == GameMode::Training; }
+    bool versus() const { return mode == GameMode::Versus; }
+    bool championship() const { return mode == GameMode::Championship; }
     std::unique_ptr<Match> match;       // created by LoadingScreen, kept for the result screen
     GameSession();
     ~GameSession();
@@ -42,6 +49,7 @@ public:
 
     void run();
     void requestExit() { exitRequested_ = true; }
+    void toggleFullscreen();
 
     ResourceManager& resources() { return *resources_; }
     AudioManager& audio() { return *audio_; }
@@ -50,12 +58,15 @@ public:
     FighterRenderer& renderer() { return *renderer_; }
     SceneArt& art() { return *art_; }
     GameSession& session() { return session_; }
+    PlayerProfile& profile() { return profile_; }
+    void saveProfile();                  // writes the profile file (skipped in capture mode)
+    void applySettings();                // pushes profile settings (music mute) to the managers
     float time() const { return time_; }
     const GameOptions& options() const { return options_; }
 
 private:
-    void toggleFullscreen();
     void runCaptureScript();
+    void seedCaptureProfile();
     void saveCanvas(const std::string& name);
 
     GameOptions options_;
@@ -71,6 +82,8 @@ private:
     std::unique_ptr<SceneArt> art_;
     InputManager input_;
     GameSession session_;
+    PlayerProfile profile_;
+    std::string profilePath_;
     std::unique_ptr<ScreenManager> screens_;   // destroyed first (declared last)
     bool exitRequested_ = false;
     float time_ = 0.0f;

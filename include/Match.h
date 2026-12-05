@@ -29,21 +29,37 @@ struct MatchEvent {
 
 struct MatchResult {
     bool over = false;
-    int winner = -1;          // 0 player, 1 cpu, -1 draw
+    int winner = -1;          // 0 player / P1, 1 cpu / P2, -1 draw
     FinishMethod method = FinishMethod::None;
     int endRound = 1;
     float endTime = 0.0f;     // seconds elapsed in the final round
     std::array<int, 2> score{0, 0};
 };
 
+// How a match is set up.
+struct MatchConfig {
+    Difficulty difficulty = Difficulty::Normal;   // AI level (ignored in versus)
+    bool training = false;                        // untimed, stationary opponent that never goes down
+    bool versus = false;                          // local 2 players: side 1 is human too, no AI
+    int rounds = 3;                               // 3, or 5 for a championship title fight
+    unsigned seed = 0;                            // 0 = random
+    // Mastery growth (Fighter::setStaminaRegenBonus) per side; applied again on restart().
+    std::array<float, 2> staminaRegenBonus{0.0f, 0.0f};
+};
+
 // Match owns the two fighters (composition, std::unique_ptr) and every combat subsystem.
-// Index 0 is always the human player, index 1 the computer.
+// Index 0 is always the human player (P1); index 1 is the computer, or P2 in versus mode.
 class Match {
 public:
     Match(std::unique_ptr<Fighter> player, std::unique_ptr<Fighter> cpu,
           Difficulty difficulty, bool trainingMode = false, unsigned seed = 0);
+    Match(std::unique_ptr<Fighter> p1, std::unique_ptr<Fighter> p2, const MatchConfig& config);
 
+    // Single player: side 1 is driven by the AI. In versus mode side 1 receives an empty command.
     void update(float dt, const FighterCommand& playerCommand);
+    // Both commands explicit. In versus mode p2Command drives side 1; otherwise it is ignored and
+    // the AI drives side 1 (so the battle screen can always call this overload).
+    void update(float dt, const FighterCommand& p1Command, const FighterCommand& p2Command);
     void restart();                                  // rematch with the same fighters
 
     std::vector<MatchEvent> drainEvents();
@@ -56,6 +72,8 @@ public:
     const MatchResult& result() const { return result_; }
     bool isOver() const { return result_.over; }
     bool isTraining() const { return training_; }
+    bool isVersus() const { return config_.versus; }
+    const MatchConfig& config() const { return config_; }
     Difficulty difficulty() const { return difficulty_; }
     // Seconds since the fight ended (lets the battle screen linger on the KO before results).
     float timeSinceEnd() const { return endTimer_; }
@@ -76,6 +94,7 @@ private:
     CombatSystem combat_;
     RoundManager rounds_;
     AIController ai_;
+    MatchConfig config_;
     Difficulty difficulty_;
     bool training_;
     MatchResult result_;

@@ -14,7 +14,8 @@ public:
     static constexpr float kBreakSeconds = 5.0f;
     static constexpr float kIntroSeconds = 2.0f;
 
-    explicit RoundManager(bool untimed = false);   // untimed = training mode
+    // untimed = training mode; maxRounds = 3 normally, 5 for championship title fights.
+    explicit RoundManager(bool untimed = false, int maxRounds = kMaxRounds);
 
     // Returned by update() on the frame a transition happens.
     enum class Event { None, FightStarted, RoundTimeUp, BreakOver };
@@ -38,7 +39,8 @@ public:
     float timeLeft() const { return timeLeft_; }
     float phaseTime() const { return phaseTime_; }  // seconds in the current phase
     float breakTimeLeft() const;
-    bool isLastRound() const { return round_ >= kMaxRounds; }
+    bool isLastRound() const { return round_ >= maxRounds_; }
+    int maxRounds() const { return maxRounds_; }
     bool isUntimed() const { return untimed_; }
     // "5:00"-style broadcast clock (60 real seconds shown as 5 minutes).
     int displaySeconds() const;
@@ -49,5 +51,6 @@ private:
     float timeLeft_ = kRoundSeconds;
     float phaseTime_ = 0.0f;
     bool untimed_ = false;
+    int maxRounds_ = kMaxRounds;
     std::vector<std::array<int, 2>> cards_;
 };

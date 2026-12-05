@@ -9,5 +9,5 @@ public:
 
 private:
     float time_ = 0.0f;
-    int page_ = 0;    // 0 controls, 1 combos & rules
+    int page_ = 0;    // 0 simple, 1 two players + gamepad, 2 pro, 3 combos & rules
 };

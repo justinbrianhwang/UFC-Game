@@ -8,7 +8,6 @@
 #include <cstdio>
 
 namespace {
-const char* kButtons[] = {"REMATCH", "FIGHTER SELECT", "MAIN MENU"};
 
 std::string methodText(const MatchResult& r) {
     switch (r.method) {
@@ -32,15 +31,89 @@ void ResultScreen::onEnter() {
                                 : "menu_music",
                             0.45f);
     game_.audio().play("crowd_cheer", 0.7f);
+    recordFight();
+}
+
+void ResultScreen::recordFight() {
+    GameSession& s = game_.session();
+    Match* m = s.match.get();
+    if (recorded_ || !m || !m->isOver() || s.training()) return;
+    recorded_ = true;
+    PlayerProfile& pr = game_.profile();
+    const MatchResult& r = m->result();
+    if (s.versus()) {
+        pr.recordVersusMatch();
+        game_.saveProfile();
+        return;
+    }
+    FightReport rep;
+    rep.fighter = fighter_ = s.playerIndex;
+    rep.opponent = s.cpuIndex;
+    rep.outcome = r.winner == 0 ? 1 : r.winner == 1 ? -1 : 0;
+    rep.method = r.method;
+    rep.round = r.endRound;
+    rep.difficulty = m->difficulty();
+    rep.stats = &m->stats(0);
+    ChampionshipLadder& lad = pr.championship;
+    const bool champBout = s.championship() && lad.active() && !lad.isChampion();
+    if (champBout) {
+        rep.championship = true;
+        rep.titleFight = lad.currentBout().titleFight;
+    }
+    xpBefore_ = pr.career(fighter_).xp;
+    gain_ = pr.recordFight(rep);
+    xpAfter_ = pr.career(fighter_).xp;
+    showXp_ = true;
+
+    if (champBout) {
+        if (rep.outcome > 0) {
+            lad.recordWin();
+            if (lad.isChampion()) {
+                pr.recordTitle(fighter_);
+                becameChampion_ = true;
+                champMessage_ = "AND NEW CHAMPION!";
+            } else {
+                const ChampionshipBout& next = lad.currentBout();
+                champMessage_ = std::string(next.titleFight ? "TITLE SHOT: " : "NEXT: ") +
+                                FighterFactory::roster()[next.opponent].shortName;
+            }
+        } else {
+            lad.recordLoss();
+            champMessage_ = rep.outcome < 0 ? "LOST  |  RETRY THE BOUT" : "DRAW  |  RETRY THE BOUT";
+        }
+    }
+    game_.saveProfile();
+}
+
+const char* ResultScreen::buttonLabel(int i) const {
+    static const char* normal[] = {"REMATCH", "FIGHTER SELECT", "MAIN MENU"};
+    static const char* champ[] = {"CONTINUE", "RECORDS", "MAIN MENU"};
+    return (game_.session().championship() ? champ : normal)[i];
 }
 
 void ResultScreen::onExit() {
-    if (rematch_ && game_.session().match) game_.session().match->restart();
+    GameSession& s = game_.session();
+    if (rematch_ && s.match) {
+        // A result may have raised mastery; the next fight needs the new bonus.
+        MatchConfig cfg = s.match->config();
+        if (!cfg.versus) cfg.staminaRegenBonus[0] = game_.profile().staminaRegenBonus(s.playerIndex);
+        s.match = std::make_unique<Match>(FighterFactory::create(s.playerIndex),
+                                        FighterFactory::create(s.cpuIndex), cfg);
+    }
 }
 
 void ResultScreen::activate(int i) {
     if (game_.screens().isTransitioning()) return;
     game_.audio().play("ui_select", 0.8f);
+    if (game_.session().championship()) {
+        switch (i) {
+            case 0: game_.screens().change(ScreenId::Championship); break;
+            case 1: game_.screens().change(ScreenId::Records); break;
+            case 2: game_.screens().change(ScreenId::MainMenu); break;
+            default: break;
+        }
+        return;
+    }
     switch (i) {
         case 0:
             rematch_ = true;
@@ -55,16 +128,17 @@ void ResultScreen::activate(int i) {
 void ResultScreen::update(float dt) {
     time_ += dt;
     InputManager& in = game_.input();
-    if (in.pressed(KEY_RIGHT) || in.pressed(KEY_D) || in.pressed(KEY_DOWN)) {
+    if (gain_.leveledUp() && time_ > 1.6f && time_ - dt <= 1.6f) game_.audio().play("special", 0.8f);
+    if (in.navRight() || in.navDown()) {
         selected_ = (selected_ + 1) % 3;
         game_.audio().play("ui_move", 0.6f);
     }
-    if (in.pressed(KEY_LEFT) || in.pressed(KEY_A) || in.pressed(KEY_UP)) {
+    if (in.navLeft() || in.navUp()) {
         selected_ = (selected_ + 2) % 3;
         game_.audio().play("ui_move", 0.6f);
     }
-    if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) activate(selected_);
-    if (in.pressed(KEY_ESCAPE)) activate(2);
+    if (time_ > 0.4f && in.confirm()) activate(selected_);
+    if (in.back()) activate(2);
 }
 
 void ResultScreen::draw() {
@@ -89,8 +163,11 @@ void ResultScreen::draw() {
     DrawRectangleGradientV((int)px, (int)(py + ph - 460), (int)pw, 260, ui::fade(BLACK, 0.0f), ui::fade(BLACK, 0.95f));
     DrawRectangle((int)px, (int)(py + ph - 200), (int)pw, 200, ui::fade(BLACK, 0.95f));
     Color wc = win == 0 ? ui::kRed : win == 1 ? ui::kBlue : ui::kGray;
-    ui::slantRect(px + 30, py + ph - 330, 250, 56, 16, wc);
-    ui::text(win >= 0 ? "WINNER" : "DRAW", px + 160, py + ph - 324, 44, ui::kWhite, ui::Align::Center, true, 4.0f);
+    const bool vs = m->isVersus();
+    const char* tag = win < 0 ? "DRAW" : !vs ? "WINNER" : win == 0 ? "PLAYER 1 WINS" : "PLAYER 2 WINS";
+    float tagW = std::max(250.0f, ui::measure(tag, 44, true, 4.0f).x + 70);
+    ui::slantRect(px + 30, py + ph - 330, tagW, 56, 16, wc);
+    ui::text(tag, px + 30 + tagW / 2, py + ph - 324, 44, ui::kWhite, ui::Align::Center, true, 4.0f);
     if (win >= 0) {
         ui::textShadow(wf.profile().name, px + 30, py + ph - 260, 64, ui::kWhite);
         ui::text("\"" + wf.profile().nickname + "\"", px + 32, py + ph - 186, 30, ui::kGold);
@@ -107,7 +184,7 @@ void ResultScreen::draw() {
 
     // ---- statistics (right)
     float sx = 760 + (1 - ease) * 200, sy = 60, sw = 1100;
-    ui::slantRect(sx, sy, sw, 740, 0, ui::fade(ui::kPanel, 0.92f));
+    ui::slantRect(sx, sy, sw, 680, 0, ui::fade(ui::kPanel, 0.92f));
     DrawRectangle((int)sx, (int)sy, (int)sw, 6, ui::kRed);
     ui::textShadow("FIGHT STATISTICS", sx + sw / 2, sy + 22, 48, ui::kWhite, ui::Align::Center);
     ui::text(m->fighter(0).profile().name, sx + 40, sy + 92, 32, ui::kRed, ui::Align::Left, true);
@@ -148,14 +225,60 @@ void ResultScreen::draw() {
         DrawRectangle((int)(cx + 40), (int)ry + 32, (int)(half * lb), 8, ui::kBlue);
         ui::text(ta, sx + 40, ry + 8, 34, row.va >= row.vb ? ui::kWhite : ui::kGray, ui::Align::Left, true);
         ui::text(tb, sx + sw - 40, ry + 8, 34, row.vb >= row.va ? ui::kWhite : ui::kGray, ui::Align::Right, true);
-        ry += 58;
+        ry += 52;
     }
+
+    drawProgressStrip(sx, 752, sw);
 
     // ---- buttons
     for (int i = 0; i < 3; ++i) {
         Rectangle br{sx + 10 + i * 365.0f, 840, 340, 96};
         if (game_.input().hover(br) && game_.input().mouseMoved()) selected_ = i;
-        if (ui::menuButton(game_, br, kButtons[i], selected_ == i)) activate(i);
+        if (ui::menuButton(game_, br, buttonLabel(i), selected_ == i)) activate(i);
     }
     (void)W;
+}
+
+void ResultScreen::drawProgressStrip(float x, float y, float w) {
+    const float h = 70;
+    const GameSession& s = game_.session();
+    Match* m = s.match.get();
+    if (!m || s.training()) return;
+    ui::slantRect(x, y, w, h, 0, ui::fade(ui::kPanel, 0.92f));
+    DrawRectangle((int)x, (int)y, 6, (int)h, ui::kGold);
+    if (m->isVersus()) {
+        std::string t = "LOCAL VERSUS  |  MATCH #" + std::to_string(game_.profile().versusMatches());
+        ui::text(t, x + 34, y + 20, 30, ui::kWhite, ui::Align::Left, true, 2.0f);
+        ui::text("VERSUS RESULTS DO NOT AFFECT MASTERY", x + w - 30, y + 24, 22, ui::kGray, ui::Align::Right, true);
+        return;
+    }
+    if (!showXp_) return;
+    const PlayerProfile& pr = game_.profile();
+    // animated XP count-up (starts after the panels slid in)
+    float k = std::clamp((time_ - 0.5f) / 1.1f, 0.0f, 1.0f);
+    k = 1.0f - std::pow(1.0f - k, 3.0f);
+    int xp = xpBefore_ + static_cast<int>(std::round((xpAfter_ - xpBefore_) * k));
+    int lv = 1;
+    while (lv < PlayerProfile::kMaxLevel && xp >= pr.xpForLevel(lv + 1)) ++lv;
+    float prog = 1.0f;
+    if (lv < PlayerProfile::kMaxLevel) {
+        int lo = pr.xpForLevel(lv), hi = pr.xpForLevel(lv + 1);
+        prog = hi > lo ? float(xp - lo) / float(hi - lo) : 1.0f;
+    }
+    const FighterProfile& fp = FighterFactory::roster()[fighter_];
+    ui::text(fp.shortName + " MASTERY", x + 34, y + 10, 22, ui::kGray, ui::Align::Left, true, 3.0f);
+    ui::text("LV " + std::to_string(lv) + "  " + PlayerProfile::rankName(lv), x + 34, y + 34, 28, ui::kGold,
+             ui::Align::Left, true);
+    float bx = x + 360, bw = 260;
+    DrawRectangle((int)bx, (int)(y + 44), (int)bw, 10, Color{45, 45, 52, 255});
+    DrawRectangle((int)bx, (int)(y + 44), (int)(bw * prog), 10, ui::kGold);
+    ui::text("+" + std::to_string(gain_.xp) + " XP", bx, y + 12, 26, ui::kWhite, ui::Align::Left, true);
+    if (gain_.leveledUp() && time_ > 1.6f) {
+        float a = std::min(1.0f, (time_ - 1.6f) / 0.25f);
+        ui::text("LEVEL UP!", bx + bw, y + 10, 26, ui::fade(ui::kGold, a), ui::Align::Right, true, 2.0f);
+    }
+    if (!champMessage_.empty()) {
+        Color c = becameChampion_ ? ui::kGold : ui::kWhite;
+        ui::text(champMessage_, x + w - 30, y + 22, 26, c, ui::Align::Right, true, 1.5f);
+    }
 }

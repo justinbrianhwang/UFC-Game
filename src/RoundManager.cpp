@@ -2,7 +2,8 @@
 #include <algorithm>
 #include <cmath>
 
-RoundManager::RoundManager(bool untimed) : untimed_(untimed) { reset(); }
+RoundManager::RoundManager(bool untimed, int maxRounds)
+    : untimed_(untimed), maxRounds_(std::clamp(maxRounds, 1, 5)) { reset(); }
 void RoundManager::reset() {
     phase_ = Phase::Intro; round_ = 1; timeLeft_ = kRoundSeconds; phaseTime_ = 0; cards_.clear();
 }

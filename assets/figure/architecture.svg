@@ -40,7 +40,7 @@
   <rect x="800" y="194" width="335" height="78" rx="35" class="card"/>
   <text x="967" y="241" text-anchor="middle" class="node">Screen &lt;&lt;abstract&gt;&gt;</text>
 
-  <rect x="1260" y="181" width="665" height="151" rx="16" class="card"/>
+  <rect x="1260" y="181" width="665" height="186" rx="16" class="card"/>
   <path d="M1276 181 H1909 Q1925 181 1925 197 V217 H1260 V197 Q1260 181 1276 181Z" fill="#D20A0A"/>
   <text x="1592" y="206" text-anchor="middle" class="group-heading">Screens</text>
   <text x="1290" y="260" class="member">MainMenu</text>
@@ -49,6 +49,9 @@
   <text x="1290" y="301" class="member">Battle</text>
   <text x="1500" y="301" class="member">Result</text>
   <text x="1760" y="301" class="member">HowToPlay</text>
+  <text x="1290" y="342" class="member">Championship</text>
+  <text x="1500" y="342" class="member">Records</text>
+  <text x="1760" y="342" class="member">Settings</text>
 
   
   <path d="M312 229 H396 L410 233 L396 237 H312Z" fill="#D20A0A"/>
@@ -80,9 +83,11 @@
 
   <path d="M1260 309 H1230 V422 H1208" class="connector"/>
   <path d="M1217 414 L1207 422 L1217 430" class="chevron"/>
-  <text x="1239" y="354" class="relation">draw</text>
+  <text x="1240" y="400" class="relation">draw</text>
 
   
+  <text x="425" y="529" text-anchor="middle" class="relation">Screens → PlayerProfile · SimpleControls</text>
+  <path d="M417 539 H433 V558 H444 L425 577 L406 558 H417Z" fill="#D20A0A"/>
   <text x="1160" y="529" text-anchor="middle" class="relation">Screens → Match · update / events</text>
   <path d="M1152 539 H1168 V558 H1179 L1160 577 L1141 558 H1152Z" fill="#D20A0A"/>
   <text x="1805" y="529" text-anchor="middle" class="relation">Screens → FighterFactory · create</text>
@@ -93,6 +98,17 @@
   <path d="M64 585 H1976 Q1995 585 1995 604 V637 H45 V604 Q45 585 64 585Z" fill="#D20A0A"/>
   <text x="76" y="620" class="heading">Game-logic core (ufc_core, no raylib)</text>
   <text x="1963" y="619" text-anchor="end" class="band-note">simulation · rules · state</text>
+
+  <rect x="90" y="652" width="670" height="150" rx="15" class="group"/>
+  <rect x="105" y="664" width="640" height="36" rx="8" fill="#D20A0A"/>
+  <text x="425" y="689" text-anchor="middle" class="group-heading">Modes &amp; progression</text>
+  <rect x="105" y="712" width="200" height="40" rx="8" class="card"/>
+  <rect x="320" y="712" width="210" height="40" rx="8" class="card"/>
+  <rect x="545" y="712" width="200" height="40" rx="8" class="card"/>
+  <text x="205" y="738" text-anchor="middle" class="member">SimpleControls</text>
+  <text x="425" y="738" text-anchor="middle" class="member">PlayerProfile</text>
+  <text x="645" y="738" text-anchor="middle" class="member">Championship</text>
+  <text x="425" y="782" text-anchor="middle" fill="#cfcfcf" font-size="14">PadState → FighterCommand · records, mastery, saved ladder</text>
 
   <rect x="1000" y="676" width="272" height="75" rx="34" class="card"/>
   <text x="1136" y="721" text-anchor="middle" class="node">Match</text>

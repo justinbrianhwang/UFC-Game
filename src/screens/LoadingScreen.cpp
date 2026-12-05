@@ -10,20 +10,36 @@
 namespace {
 constexpr float kDuration = 2.6f;
 const char* kTips[] = {
-    "Jab (J) then Cross (K) for the classic One-Two. Add a Hook (L) for extra damage.",
-    "Guarding (Space) reduces damage to 25 %, but it does not stop takedowns.",
-    "Slip (W) right before a punch lands for a PERFECT DODGE, then counter with K.",
-    "Low kicks (N) damage the legs and slow your opponent's footwork.",
+    "Jab then Cross is the classic One-Two. Add a Hook for extra damage.",
+    "Guarding reduces damage to 25 %, but it does not stop takedowns.",
+    "Slip right before a punch lands for a PERFECT DODGE, then counter.",
+    "Low kicks damage the legs and slow your opponent's footwork.",
     "Stamina is everything: below 20 you cannot throw heavy strikes.",
     "Hitting an opponent during their wind-up scores a COUNTER HIT (x1.3).",
-    "Every fighter's special (O) is different. Watch the cooldown meter.",
+    "Every fighter's special is different. Watch the cooldown meter.",
+    "SIMPLE controls: mash Punch for an automatic Jab - Cross - Hook combination.",
+    "SIMPLE controls: hold a direction while pressing Punch or Kick to change the technique.",
+    "Win fights to level up your fighter's mastery: each level adds stamina recovery.",
+    "Championship: four bouts, the last one is a five-round title fight.",
 };
 }  // namespace
 
 void LoadingScreen::onEnter() {
     GameSession& s = game_.session();
-    s.match = std::make_unique<Match>(FighterFactory::create(s.playerIndex),
-                                      FighterFactory::create(s.cpuIndex), s.difficulty, s.training);
+    MatchConfig cfg;
+    cfg.difficulty = s.difficulty;
+    cfg.training = s.training();
+    cfg.versus = s.versus();
+    if (s.championship() && game_.profile().championship.active() && !game_.profile().championship.isChampion()) {
+        const ChampionshipBout& bout = game_.profile().championship.currentBout();
+        s.cpuIndex = bout.opponent;
+        s.playerIndex = game_.profile().championship.playerIndex();
+        cfg.difficulty = bout.difficulty;
+        cfg.rounds = bout.rounds;
+    }
+    // mastery growth applies to the human player against the computer only
+    if (!s.versus()) cfg.staminaRegenBonus[0] = game_.profile().staminaRegenBonus(s.playerIndex);
+    s.match = std::make_unique<Match>(FighterFactory::create(s.playerIndex), FighterFactory::create(s.cpuIndex), cfg);
     std::random_device rd;
     tip_ = static_cast<int>(rd() % (sizeof(kTips) / sizeof(kTips[0])));
     game_.audio().stopMusic();
@@ -31,6 +47,11 @@ void LoadingScreen::onEnter() {
 }
 
 void LoadingScreen::update(float dt) {
+    if (game_.input().back()) {
+        game_.session().match.reset();
+        game_.screens().change(game_.session().championship() ? ScreenId::Championship : ScreenId::FighterSelect);
+        return;
+    }
     time_ += dt;
     if (time_ >= kDuration || (time_ > 0.8f && game_.input().confirm()))
         game_.screens().change(ScreenId::Battle);
@@ -65,7 +86,11 @@ void LoadingScreen::draw() {
 
     // centre banner
     ui::slantRect(W / 2 - 300, 120, 600, 70, 20, ui::kRed);
-    ui::text(s.training ? "TRAINING SESSION" : "MAIN EVENT", W / 2 + 10, 128, 52, ui::kWhite,
+    std::string billing = s.training() ? "TRAINING SESSION" : s.versus() ? "VERSUS" : "MAIN EVENT";
+    const ChampionshipLadder& lad = game_.profile().championship;
+    const bool champBout = s.championship() && lad.active() && !lad.isChampion();
+    if (champBout) billing = lad.currentBout().billing;
+    ui::text(billing, W / 2 + 10, 128, 52, champBout && lad.currentBout().titleFight ? ui::kGold : ui::kWhite,
              ui::Align::Center, true, 4.0f);
     ui::textShadow("VS", W / 2, 380, 180 + 20 * (1 - ease), ui::kWhite, ui::Align::Center);
 
@@ -74,8 +99,14 @@ void LoadingScreen::draw() {
     ui::textShadow(B.shortName, W - 120, H - 330, 110, ui::kWhite, ui::Align::Right);
     ui::text("\"" + B.nickname + "\"", W - 126, H - 210, 36, ui::kGold, ui::Align::Right);
 
-    std::string info = s.training ? "UNTIMED  |  STATIONARY OPPONENT"
-                                  : std::string("3 ROUNDS  |  ") + toString(s.difficulty);
+    std::string info = s.training() ? "UNTIMED  |  STATIONARY OPPONENT"
+                       : s.versus() ? "3 ROUNDS  |  PLAYER 1 VS PLAYER 2"
+                                    : std::string("3 ROUNDS  |  ") + toString(s.difficulty);
+    if (champBout) {
+        const ChampionshipBout& b = lad.currentBout();
+        info = std::to_string(b.rounds) + " ROUNDS  |  " + toString(b.difficulty) + "  |  " +
+               (b.opponentRank == 0 ? std::string("VS THE CHAMPION") : "VS #" + std::to_string(b.opponentRank) + " RANKED");
+    }
     ui::text(info, W / 2, 600, 32, ui::kGray, ui::Align::Center, true, 4.0f);
 
     // tip + progress bar

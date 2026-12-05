@@ -18,21 +18,31 @@ std::string upper(std::string text) {
 
 Match::Match(std::unique_ptr<Fighter> player, std::unique_ptr<Fighter> cpu,
              Difficulty difficulty, bool trainingMode, unsigned seed)
-    : fighters_{std::move(player), std::move(cpu)}, rounds_(trainingMode),
-      ai_(cpuStyle(fighters_[1]), difficulty, seed), difficulty_(difficulty), training_(trainingMode),
-      rng_(seed == 0 ? std::random_device{}() : seed) {
+    : Match(std::move(player), std::move(cpu),
+            MatchConfig{difficulty, trainingMode, false, 3, seed, {0.0f, 0.0f}}) {}
+
+Match::Match(std::unique_ptr<Fighter> p1, std::unique_ptr<Fighter> p2, const MatchConfig& config)
+    : fighters_{std::move(p1), std::move(p2)}, rounds_(config.training, config.rounds),
+      ai_(cpuStyle(fighters_[1]), config.difficulty, config.seed), config_(config),
+      difficulty_(config.difficulty), training_(config.training),
+      rng_(config.seed == 0 ? std::random_device{}() : config.seed) {
     if (!fighters_[0]) throw std::invalid_argument("Match requires two fighters");
+    config_.rounds = rounds_.maxRounds();
+    if (training_) config_.versus = false;
     restart();
 }
 float Match::rand01() { return std::uniform_real_distribution<float>(0, 1)(rng_); }
 void Match::restart() {
     for (int i = 0; i < 2; ++i) {
         fighters_[i]->resetForMatch(i == 0 ? 760.0f : 1160.0f, i == 0 ? 1 : -1);
+        fighters_[i]->setStaminaRegenBonus(config_.staminaRegenBonus[i]);
         stats_[i].reset(); combos_[i].reset();
     }
     rounds_.reset(); result_ = {}; endTimer_ = 0; roundKnockdowns_ = {0, 0}; events_.clear();
-    ai_ = AIController(fighters_[1]->profile().style, difficulty_, rng_());
-    ai_.setStationary(training_);
+    if (!isVersus()) {
+        ai_ = AIController(fighters_[1]->profile().style, difficulty_, rng_());
+        ai_.setStationary(training_);
+    }
     push({MatchEvent::Type::RoundStart, 0, "ROUND 1", 960, 400});
 }
 std::vector<MatchEvent> Match::drainEvents() {
@@ -145,6 +155,9 @@ void Match::startRoundPositions() {
     for (int i = 0; i < 2; ++i) { stats_[i].resetRound(); combos_[i].reset(); }
 }
 void Match::update(float dt, const FighterCommand& playerCommand) {
+    update(dt, playerCommand, FighterCommand{});
+}
+void Match::update(float dt, const FighterCommand& playerCommand, const FighterCommand& p2Command) {
     if (!std::isfinite(dt) || dt <= 0) return;
     // Substeps keep short active windows and push-box collisions reliable on slow frames.
     double remaining = dt;
@@ -159,7 +172,13 @@ void Match::update(float dt, const FighterCommand& playerCommand) {
             FighterCommand cmd = playerCommand;
             if (!first) { cmd.slip = cmd.duck = cmd.hasAttack = cmd.special = false; }
             applyCommand(0, cmd, step);
-            applyCommand(1, ai_.update(*fighters_[1], *fighters_[0], step), step);
+            if (isVersus()) {
+                FighterCommand other = p2Command;
+                if (!first) { other.slip = other.duck = other.hasAttack = other.special = false; }
+                applyCommand(1, other, step);
+            } else {
+                applyCommand(1, ai_.update(*fighters_[1], *fighters_[0], step), step);
+            }
         }
         first = false;
         for (auto& f : fighters_) f->update(step);

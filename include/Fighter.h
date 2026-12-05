@@ -84,6 +84,9 @@ public:
     void interruptAttack();                            // cancels current attack/special chain
     void pushBack(float pixels);                       // knock-back away from facing direction
     void setX(float x) { x_ = x; }
+    // Mastery growth: extra stamina recovery (0.05 = +5 %). Survives resetForMatch().
+    void setStaminaRegenBonus(float bonus) { staminaRegenBonus_ = bonus < 0.0f ? 0.0f : bonus; }
+    float staminaRegenBonus() const { return staminaRegenBonus_; }
 
     // ---- attack introspection for CombatSystem
     bool isAttackActive() const { return phase_ == AttackPhase::Active; }
@@ -188,4 +191,5 @@ protected:
     float hitFlash_ = 0.0f;
     bool guardHeld_ = false;
     int knockdownCount_ = 0;
+    float staminaRegenBonus_ = 0.0f;
 };

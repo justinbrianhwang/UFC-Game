@@ -2,6 +2,7 @@
 #include "AnimationController.h"
 #include "Match.h"
 #include "Screen.h"
+#include "SimpleControls.h"
 #include "raylib.h"
 #include <array>
 #include <memory>
@@ -43,7 +44,14 @@ private:
     void drawPause();
 
     Match* match_ = nullptr;
+    struct KeyHint { const char* key; const char* action; };
+    FighterCommand playerCommand(int side, float dt);
+    void drawKeyStrip(const KeyHint* keys, int n, float x, float y, bool alignRight);
+    const char* specialKey(int side) const;
+
     std::unique_ptr<AIController> demoAI_;   // --demo / --capture: AI plays the player side
+    std::unique_ptr<AIController> demoAI2_;  // ... and player 2's side in versus
+    std::array<SimpleControls, 2> simple_;
     std::array<AnimationController, 2> anim_;
     std::array<float, 2> hpGhost_{100, 100};
     std::array<std::string, 2> comboText_;

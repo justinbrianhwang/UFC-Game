@@ -45,6 +45,9 @@ file(GLOB CORE_SOURCES CONFIGURE_DEPENDS
     src/Match.cpp
     src/RoundManager.cpp
     src/FightStatistics.cpp
+    src/SimpleControls.cpp
+    src/Championship.cpp
+    src/PlayerProfile.cpp
     src/fighters/*.cpp
 )
 add_library(ufc_core STATIC ${CORE_SOURCES})

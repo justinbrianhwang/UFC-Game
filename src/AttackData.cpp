@@ -61,3 +61,7 @@ const char* toString(FinishMethod m) {
     case FinishMethod::Decision: return "Decision"; case FinishMethod::Draw: return "Draw"; }
     return "Unknown";
 }
+const char* toString(ControlScheme c) {
+    switch (c) { case ControlScheme::Simple: return "SIMPLE"; case ControlScheme::Pro: return "PRO"; }
+    return "Unknown";
+}

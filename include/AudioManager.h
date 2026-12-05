@@ -20,6 +20,8 @@ public:
     void stopAmbience();
     void update();                                                // stream music; call every frame
     void setMasterMuted(bool muted);
+    void setMusicMuted(bool muted);                               // music only (crowd/sfx stay)
+    bool musicMuted() const { return musicMuted_; }
     bool muted() const { return muted_; }
     bool available() const { return ready_; }
 
@@ -30,4 +32,6 @@ private:
     std::string currentAmbience_;
     bool ready_ = false;
     bool muted_ = false;
+    bool musicMuted_ = false;
+    float musicVolume_ = 0.5f;
 };

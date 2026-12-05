@@ -8,11 +8,15 @@ namespace {
 struct Item { const char* label; const char* sub; };
 const Item kItems[] = {
     {"FIGHT NOW", "Player vs Computer  |  3 rounds"},
-    {"TRAINING MODE", "Practice on a stationary opponent"},
+    {"CHAMPIONSHIP", "Fight your way up the rankings to the title"},
+    {"VERSUS", "Local 2 players on one keyboard or two gamepads"},
+    {"TRAINING", "Practice on a stationary opponent"},
+    {"RECORDS", "Career record, fighter mastery and history"},
+    {"SETTINGS", "Control scheme, music, display"},
     {"HOW TO PLAY", "Controls, combinations and rules"},
     {"EXIT", "Leave the octagon"},
 };
-constexpr int kCount = 4;
+constexpr int kCount = 8;
 
 void drawPosterFighter(Game& g, const FighterProfile& p, float x, float y, float w, float h,
                        bool mirror, float alpha) {
@@ -37,15 +41,27 @@ void MainMenuScreen::activate(int index) {
     GameSession& s = game_.session();
     switch (index) {
         case 0:
-            s.training = false;
+            s.mode = GameMode::VsCpu;
             game_.screens().change(ScreenId::FighterSelect);
             break;
         case 1:
-            s.training = true;
+            s.mode = GameMode::Championship;
+            // a run in progress continues on the ladder screen; otherwise pick a fighter first
+            game_.screens().change(game_.profile().championship.active() ? ScreenId::Championship
+                                                                         : ScreenId::FighterSelect);
+            break;
+        case 2:
+            s.mode = GameMode::Versus;
             game_.screens().change(ScreenId::FighterSelect);
             break;
-        case 2: game_.screens().change(ScreenId::HowToPlay); break;
-        case 3: game_.requestExit(); break;
+        case 3:
+            s.mode = GameMode::Training;
+            game_.screens().change(ScreenId::FighterSelect);
+            break;
+        case 4: game_.screens().change(ScreenId::Records); break;
+        case 5: game_.screens().change(ScreenId::Settings); break;
+        case 6: game_.screens().change(ScreenId::HowToPlay); break;
+        case 7: game_.requestExit(); break;
         default: break;
     }
 }
@@ -53,15 +69,15 @@ void MainMenuScreen::activate(int index) {
 void MainMenuScreen::update(float dt) {
     time_ += dt;
     InputManager& in = game_.input();
-    if (in.pressed(KEY_DOWN) || in.pressed(KEY_S)) {
+    if (in.navDown()) {
         selected_ = (selected_ + 1) % kCount;
         game_.audio().play("ui_move", 0.6f);
     }
-    if (in.pressed(KEY_UP) || in.pressed(KEY_W)) {
+    if (in.navUp()) {
         selected_ = (selected_ + kCount - 1) % kCount;
         game_.audio().play("ui_move", 0.6f);
     }
-    if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+    if (!game_.screens().isTransitioning() && in.confirm()) {
         game_.audio().play("ui_select", 0.8f);
         activate(selected_);
     }
@@ -111,17 +127,24 @@ void MainMenuScreen::draw() {
     DrawRectangle((int)tx, (int)(ty + 186), 560, 4, ui::kRed);
     ui::text("2D REAL-TIME MMA FIGHTING", tx, ty + 200, 24, ui::kGray, ui::Align::Left, false, 6.0f);
 
-    // ---- menu
-    float my = 430;
+    // ---- menu (compact rows; the selected row shows its description)
+    float my = 352;
     for (int i = 0; i < kCount; ++i) {
-        Rectangle r{tx + 10, my + i * 118.0f, 600, 96};
+        Rectangle r{tx + 10, my + i * 78.0f, 600, 66};
         bool hovered = game_.input().hover(r);
         if (hovered && game_.input().mouseMoved() && selected_ != i) {
             selected_ = i;
             game_.audio().play("ui_move", 0.5f);
         }
-        if (ui::menuButton(game_, r, kItems[i].label, selected_ == i, kItems[i].sub)) activate(i);
+        if (ui::menuButton(game_, r, kItems[i].label, selected_ == i)) activate(i);
+        if (i == 1 && game_.profile().championship.active()) {
+            const auto& lad = game_.profile().championship;
+            std::string tag = lad.isChampion() ? "CHAMPION" : "BOUT " + std::to_string(lad.stage() + 1) + "/4";
+            ui::slantRect(r.x + r.width - 190, r.y + 16, 140, 34, 10, ui::kGold);
+            ui::text(tag, r.x + r.width - 118, r.y + 20, 24, ui::kBlack, ui::Align::Center, true);
+        }
     }
+    ui::text(kItems[selected_].sub, tx + 12, my + kCount * 78.0f + 4, 24, ui::kGray);
 
     // ---- footer
     DrawRectangle(0, kVirtualHeight - 64, kVirtualWidth, 64, ui::fade(BLACK, 0.8f));

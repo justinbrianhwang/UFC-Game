@@ -54,7 +54,8 @@ void Fighter::update(float dt) {
     regenDelay_ = std::max(0.0f, regenDelay_ - dt);
     if (state_ != FighterState::Knockout && state_ != FighterState::Victory) {
         const float stat = .75f + static_cast<float>(profile_.stats.stamina) * .0025f;
-        recoverStamina(regenTime * 13 * stat * (1 - .005f * bodyDamage_) * (isGuarding() ? .5f : 1));
+        recoverStamina(regenTime * 13 * stat * (1 - .005f * bodyDamage_) *
+                       (isGuarding() ? .5f : 1) * (1 + staminaRegenBonus_));
     }
     if (state_ == FighterState::Attacking) advanceAttack(dt);
     else if (state_ == FighterState::Dodging) {

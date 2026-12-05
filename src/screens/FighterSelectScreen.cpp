@@ -4,6 +4,7 @@
 #include "UI.h"
 #include <algorithm>
 #include <cmath>
+#include <random>
 
 namespace {
 constexpr float kCardW = 196, kCardH = 236, kCardGap = 18, kCardsY = 776;
@@ -43,6 +44,7 @@ void FighterSelectScreen::moveCursor(int delta) {
 }
 
 void FighterSelectScreen::confirm() {
+    game_.input().discardActions();
     game_.audio().play("ui_select", 0.9f);
     lockAnim_ = 1.0f;
     stepAnim_ = 0.0f;
@@ -50,12 +52,16 @@ void FighterSelectScreen::confirm() {
     switch (step_) {
         case Step::Player:
             player_ = cursor_;
-            step_ = Step::Opponent;
-            cursor_ = opponent_;
+            if (s.championship()) {
+                step_ = Step::Difficulty;     // opponents come from the championship ladder
+            } else {
+                step_ = Step::Opponent;
+                cursor_ = opponent_;
+            }
             break;
         case Step::Opponent:
             opponent_ = cursor_;
-            if (s.training) {
+            if (s.training() || s.versus()) {
                 s.playerIndex = player_;
                 s.cpuIndex = opponent_;
                 game_.screens().change(ScreenId::Loading);
@@ -65,14 +71,22 @@ void FighterSelectScreen::confirm() {
             break;
         case Step::Difficulty:
             s.playerIndex = player_;
-            s.cpuIndex = opponent_;
             s.difficulty = static_cast<Difficulty>(difficulty_);
-            game_.screens().change(ScreenId::Loading);
+            if (s.championship()) {
+                std::random_device rd;
+                game_.profile().championship = ChampionshipLadder(player_, s.difficulty, rd());
+                game_.saveProfile();
+                game_.screens().change(ScreenId::Championship);
+            } else {
+                s.cpuIndex = opponent_;
+                game_.screens().change(ScreenId::Loading);
+            }
             break;
     }
 }
 
 void FighterSelectScreen::back() {
+    game_.input().discardActions();
     game_.audio().play("ui_move", 0.6f);
     stepAnim_ = 0.0f;
     switch (step_) {
@@ -82,8 +96,13 @@ void FighterSelectScreen::back() {
             cursor_ = player_;
             break;
         case Step::Difficulty:
-            step_ = Step::Opponent;
-            cursor_ = opponent_;
+            if (game_.session().championship()) {
+                step_ = Step::Player;
+                cursor_ = player_;
+            } else {
+                step_ = Step::Opponent;
+                cursor_ = opponent_;
+            }
             break;
     }
 }
@@ -99,20 +118,20 @@ void FighterSelectScreen::update(float dt) {
         return;
     }
     if (step_ == Step::Difficulty) {
-        if (in.pressed(KEY_UP) || in.pressed(KEY_W)) {
+        if (in.navUp()) {
             difficulty_ = (difficulty_ + 3) % 4;
             game_.audio().play("ui_move", 0.6f);
         }
-        if (in.pressed(KEY_DOWN) || in.pressed(KEY_S)) {
+        if (in.navDown()) {
             difficulty_ = (difficulty_ + 1) % 4;
             game_.audio().play("ui_move", 0.6f);
         }
     } else {
-        if (in.pressed(KEY_RIGHT) || in.pressed(KEY_D)) moveCursor(1);
-        if (in.pressed(KEY_LEFT) || in.pressed(KEY_A)) moveCursor(-1);
-        if (in.pressed(KEY_DOWN) || in.pressed(KEY_UP)) moveCursor(4);
+        if (in.navRight()) moveCursor(1);
+        if (in.navLeft()) moveCursor(-1);
+        if (in.navDown() || in.navUp()) moveCursor(4);
     }
-    if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER) || in.pressed(KEY_SPACE)) confirm();
+    if (in.confirm() && !game_.screens().isTransitioning()) confirm();
 }
 
 void FighterSelectScreen::drawCorner(int idx, bool left, bool locked, float appear) {
@@ -137,7 +156,16 @@ void FighterSelectScreen::drawCorner(int idx, bool left, bool locked, float appe
     float ny = y + h - 150;
     float ax = left ? x + 24 : x + w - 24;
     ui::Align al = left ? ui::Align::Left : ui::Align::Right;
-    ui::text(left ? "RED CORNER" : "BLUE CORNER", ax, ny, 22, corner, al, true, 5.0f);
+    const bool vs = game_.session().versus();
+    const char* cornerLabel = left ? (vs ? "PLAYER 1  |  RED CORNER" : "RED CORNER")
+                                   : (vs ? "PLAYER 2  |  BLUE CORNER" : "BLUE CORNER");
+    ui::text(cornerLabel, ax, ny, 22, corner, al, true, 5.0f);
+    // fighter mastery (single-player modes only)
+    if (left && !vs && !game_.session().training()) {
+        const PlayerProfile& pr = game_.profile();
+        std::string lv = "LV " + std::to_string(pr.level(idx)) + "  " + PlayerProfile::rankName(pr.level(idx));
+        ui::text(lv, ax, ny - 34, 22, ui::kGold, al, true, 3.0f);
+    }
     ui::textShadow(p.name, ax, ny + 26, 58, ui::kWhite, al);
     ui::text("\"" + p.nickname + "\"", ax, ny + 90, 28, ui::kGold, al, false);
     ui::text(p.country + "  |  " + p.styleName, ax, ny + 126, 22, ui::kGray, al);
@@ -229,6 +257,19 @@ void FighterSelectScreen::drawCards() {
             DrawRectangle((int)r.x, (int)r.y, 46, 30, ui::kRed);
             ui::text("P1", r.x + 23, r.y + 2, 24, ui::kWhite, ui::Align::Center, true);
         }
+        if (step_ == Step::Opponent && cur && game_.session().versus()) {
+            DrawRectangle((int)(r.x + r.width - 46), (int)r.y, 46, 30, ui::kBlue);
+            ui::text("P2", r.x + r.width - 23, r.y + 2, 24, ui::kWhite, ui::Align::Center, true);
+        }
+        // mastery level badge
+        const GameSession& gs = game_.session();
+        if (!gs.versus() && !gs.training()) {
+            int lv = game_.profile().level(i);
+            if (lv > 1) {
+                std::string t = "LV" + std::to_string(lv);
+                ui::text(t, r.x + r.width - 10, r.y + r.height - 82, 22, ui::kGold, ui::Align::Right, true);
+            }
+        }
         if (cur) {
             DrawRectangleLinesEx(r, 4, ui::kWhite);
             float pulse = 0.5f + 0.5f * std::sin(time_ * 6.0f);
@@ -245,6 +286,9 @@ void FighterSelectScreen::drawDifficulty() {
     ui::slantRect(x, y, w, h, 0, ui::kPanel);
     DrawRectangle((int)x, (int)y, (int)w, 6, ui::kRed);
     ui::textShadow("SELECT DIFFICULTY", x + w / 2, y + 30, 56, ui::kWhite, ui::Align::Center);
+    if (game_.session().championship())
+        ui::text("The title eliminator and the title fight are one level harder", x + w / 2, y + h + 16, 24,
+                 ui::kGold, ui::Align::Center);
     InputManager& in = game_.input();
     for (int i = 0; i < 4; ++i) {
         Rectangle r{x + 80, y + 120 + i * 104.0f, w - 160, 88};
@@ -266,31 +310,48 @@ void FighterSelectScreen::draw() {
 
     int left = step_ == Step::Player ? cursor_ : player_;
     int right = step_ == Step::Opponent ? cursor_ : opponent_;
+    const GameSession& gs = game_.session();
+    const bool champ = gs.championship();
     drawCorner(left, true, step_ != Step::Player, 1.0f);
-    if (step_ != Step::Player) drawCorner(right, false, step_ == Step::Difficulty, stepAnim_);
+    if (step_ != Step::Player && !champ) drawCorner(right, false, step_ == Step::Difficulty, stepAnim_);
     else {
         // silhouette placeholder for the opponent
         float x = kVirtualWidth - 600.0f, y = 150;
         ui::slantRect(x, y, 560, 600, 0, ui::fade(ui::kPanel, 0.6f));
         ui::text("?", x + 280, y + 180, 220, ui::fade(ui::kWhite, 0.12f), ui::Align::Center, true);
-        ui::text("OPPONENT", x + 280, y + 470, 30, ui::kDim, ui::Align::Center, true, 6.0f);
+        ui::text(champ ? "4 OPPONENTS AWAIT" : gs.versus() ? "PLAYER 2" : "OPPONENT", x + 280, y + 470, 30,
+                 ui::kDim, ui::Align::Center, true, 6.0f);
     }
-    drawTaleOfTheTape(left, step_ == Step::Player ? left : right);
+    drawTaleOfTheTape(left, step_ == Step::Player || champ ? left : right);
 
     // header bar
     DrawRectangle(0, 0, kVirtualWidth, 120, ui::fade(BLACK, 0.85f));
     DrawRectangle(0, 118, kVirtualWidth, 3, ui::kRed);
-    const char* title = step_ == Step::Player ? "SELECT YOUR FIGHTER"
-                        : step_ == Step::Opponent ? "SELECT YOUR OPPONENT" : "SELECT DIFFICULTY";
+    const char* title = step_ == Step::Player ? (gs.versus() ? "PLAYER 1  -  SELECT FIGHTER" : "SELECT YOUR FIGHTER")
+                        : step_ == Step::Opponent ? (gs.versus() ? "PLAYER 2  -  SELECT FIGHTER" : "SELECT YOUR OPPONENT")
+                                                  : "SELECT DIFFICULTY";
     ui::textShadow(title, 60, 28, 64, ui::kWhite);
-    if (game_.session().training)
-        ui::text("TRAINING MODE", 64, 92, 20, ui::kGold, ui::Align::Left, true, 4.0f);
-    // step indicator
-    const char* steps[] = {"FIGHTER", "OPPONENT", "DIFFICULTY"};
-    int stepCount = game_.session().training ? 2 : 3;
+    const char* modeTag = gs.training() ? "TRAINING MODE" : gs.versus() ? "VERSUS  |  LOCAL 2 PLAYERS"
+                        : champ ? "CHAMPIONSHIP MODE" : nullptr;
+    if (modeTag) ui::text(modeTag, 64, 92, 20, ui::kGold, ui::Align::Left, true, 4.0f);
+    // step indicator (the steps that exist in this mode)
+    const char* labels[3];
+    Step ids[3];
+    int stepCount = 0;
+    labels[stepCount] = gs.versus() ? "PLAYER 1" : "FIGHTER";
+    ids[stepCount++] = Step::Player;
+    if (!champ) {
+        labels[stepCount] = gs.versus() ? "PLAYER 2" : "OPPONENT";
+        ids[stepCount++] = Step::Opponent;
+    }
+    if (!gs.versus() && !gs.training()) {
+        labels[stepCount] = "DIFFICULTY";
+        ids[stepCount++] = Step::Difficulty;
+    }
+    const char* const* steps = labels;
     for (int i = 0; i < stepCount; ++i) {
         float sx = kVirtualWidth - 60 - (stepCount - i) * 230.0f;
-        bool on = i <= static_cast<int>(step_);
+        bool on = static_cast<int>(ids[i]) <= static_cast<int>(step_);
         ui::slantRect(sx, 40, 210, 44, 14, on ? ui::kRed : ui::kPanelLight);
         ui::text(std::to_string(i + 1) + "  " + steps[i], sx + 112, 48, 26, on ? ui::kWhite : ui::kGray,
                  ui::Align::Center, true);

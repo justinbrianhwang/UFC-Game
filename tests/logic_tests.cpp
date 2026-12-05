@@ -7,10 +7,20 @@
 #include "FightStatistics.h"
 #include "Match.h"
 #include "RoundManager.h"
+#include "Championship.h"
+#include "PlayerProfile.h"
+#include "SimpleControls.h"
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <limits>
+#include <locale>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -356,6 +366,415 @@ void matchTKOAndSubmission() {
     CHECK(submitted);
 }
 
+void versusCommands() {
+    MatchConfig config; config.versus = true; config.seed = 42;
+    Match match(FighterFactory::create(0), FighterFactory::create(1), config);
+    advance(match, 2.1f);
+    for (int i = 0; i < 360; ++i) {
+        match.update(1.0f / 120, {}); // The old overload must also leave P2 idle.
+        CHECK(match.fighter(1).getX() == 1160);
+        CHECK(match.fighter(1).getState() != FighterState::Attacking);
+    }
+    CHECK(match.stats(1).totalStrikes() == 0);
+    FighterCommand p1, p2;
+    p1.moveDir = 1; p2.moveDir = -1;
+    match.update(.1f, p1, p2);
+    CHECK(match.fighter(0).getX() > 760); CHECK(match.fighter(1).getX() < 1160);
+    p1 = {}; p2 = {}; p2.hasAttack = true;
+    match.fighter(0).setX(800); match.fighter(1).setX(900);
+    match.update(.2f, p1, p2);
+    CHECK(match.fighter(0).getHealth() < 100); CHECK(match.stats(1).landedStrikes() == 1);
+    CHECK(match.stats(1).totalStrikes() == 1);
+
+    // Long frames must submit each human's edge input just once.
+    match.restart(); advance(match, 2.1f);
+    p1.hasAttack = true;
+    match.update(1.0f, p1, p2);
+    CHECK(match.stats(0).totalStrikes() == 1); CHECK(match.stats(1).totalStrikes() == 1);
+    for (bool slip : {false, true}) {
+        match.restart(); advance(match, 2.1f);
+        FighterCommand dodge; dodge.slip = slip; dodge.duck = !slip;
+        match.update(.7f, dodge, dodge);
+        for (int side = 0; side < 2; ++side) {
+            CHECK(match.fighter(side).getState() == FighterState::Idle);
+            CHECK(near(match.fighter(side).getStamina(), 94));
+        }
+    }
+    match.restart(); advance(match, 2.1f);
+    FighterCommand special; special.special = true;
+    match.update(25, special, special);
+    CHECK(match.stats(0).specialMoves() == 1); CHECK(match.stats(1).specialMoves() == 1);
+
+    config.training = true;
+    Match training(FighterFactory::create(0), FighterFactory::create(1), config);
+    CHECK(training.isTraining()); CHECK(!training.isVersus()); CHECK(!training.config().versus);
+    advance(training, 2.1f);
+    p2.moveDir = -1;
+    training.update(3, {}, p2);
+    CHECK(training.fighter(1).getX() == 1160); CHECK(training.stats(1).totalStrikes() == 0);
+
+    // Outside versus, the explicit P2 command cannot alter the AI's simulation.
+    config.training = false; config.versus = false;
+    Match ai1(FighterFactory::create(0), FighterFactory::create(1), config);
+    Match ai2(FighterFactory::create(0), FighterFactory::create(1), config);
+    for (int i = 0; i < 500; ++i) { ai1.update(.02f, {}); ai2.update(.02f, {}, special); }
+    CHECK(ai1.stats(1).totalStrikes() == ai2.stats(1).totalStrikes());
+    CHECK(near(ai1.fighter(1).getX(), ai2.fighter(1).getX()));
+    CHECK(near(ai1.fighter(0).getHealth(), ai2.fighter(0).getHealth()));
+}
+
+void configurableRoundsAndRestart() {
+    MatchConfig config; config.versus = true; config.rounds = 5; config.seed = 7;
+    config.staminaRegenBonus = {.09f, .03f};
+    Match match(FighterFactory::create(0), FighterFactory::create(1), config);
+    CHECK(match.rounds().maxRounds() == 5);
+    for (int i = 0; i < 2200 && match.rounds().scorecards().size() < 3; ++i) match.update(.1f, {}, {});
+    CHECK(match.rounds().scorecards().size() == 3);
+    CHECK(match.rounds().round() == 3); CHECK(!match.isOver());
+    CHECK(match.rounds().phase() == RoundManager::Phase::Break);
+    for (int i = 0; i < 1500 && !match.isOver(); ++i) match.update(.1f, {}, {});
+    CHECK(match.isOver()); CHECK(match.result().endRound == 5);
+    CHECK(match.rounds().scorecards().size() == 5);
+    CHECK(match.result().score[0] == 50 && match.result().score[1] == 50);
+    match.fighter(0).setStaminaRegenBonus(.5f); match.fighter(1).setStaminaRegenBonus(0);
+    match.restart();
+    CHECK(match.isVersus()); CHECK(match.config().rounds == 5); CHECK(match.rounds().maxRounds() == 5);
+    CHECK(match.config().seed == 7); CHECK(!match.isOver()); CHECK(match.rounds().round() == 1);
+    CHECK(near(match.fighter(0).staminaRegenBonus(), .09f)); CHECK(near(match.fighter(1).staminaRegenBonus(), .03f));
+    for (int requested : {-5, 0, 1, 3, 5, 10}) {
+        config.rounds = requested;
+        Match limited(FighterFactory::create(0), FighterFactory::create(1), config);
+        CHECK(limited.config().rounds == std::clamp(requested, 1, 5));
+        CHECK(limited.rounds().maxRounds() == std::clamp(requested, 1, 5));
+        RoundManager rounds(false, requested);
+        CHECK(rounds.maxRounds() == std::clamp(requested, 1, 5));
+    }
+    Match legacy(FighterFactory::create(0), FighterFactory::create(1), Difficulty::Hard, true, 123);
+    CHECK(!legacy.isVersus()); CHECK(legacy.config().training); CHECK(legacy.config().rounds == 3);
+    CHECK(legacy.config().difficulty == Difficulty::Hard); CHECK(legacy.config().seed == 123);
+}
+
+void masteryRegeneration() {
+    for (bool guarding : {false, true}) {
+        auto a = FighterFactory::create(0), b = FighterFactory::create(0);
+        a->resetForMatch(800, 1); b->resetForMatch(800, 1);
+        b->setStaminaRegenBonus(.09f);
+        a->takeDamage(5, Target::Body, 0); b->takeDamage(5, Target::Body, 0);
+        a->spendStamina(70); b->spendStamina(70);
+        a->guard(guarding); b->guard(guarding);
+        const float before = a->getStamina(); CHECK(before == b->getStamina());
+        a->update(1); b->update(1);
+        CHECK(b->getStamina() > a->getStamina());
+        CHECK(near(b->getStamina() - before, (a->getStamina() - before) * 1.09f));
+        b->resetForMatch(800, 1); CHECK(near(b->staminaRegenBonus(), .09f));
+        b->setStaminaRegenBonus(-1); CHECK(b->staminaRegenBonus() == 0);
+    }
+}
+
+void simpleControlMappings() {
+    // Directions: neutral, forward, back, up, down.
+    const AttackType table[3][5]{
+        {AttackType::Jab, AttackType::Cross, AttackType::Hook, AttackType::Uppercut, AttackType::BodyPunch},
+        {AttackType::MiddleKick, AttackType::MiddleKick, AttackType::MiddleKick, AttackType::HighKick, AttackType::LowKick},
+        {AttackType::Takedown, AttackType::Takedown, AttackType::Clinch, AttackType::Takedown, AttackType::Clinch}
+    };
+    for (int facing : {-1, 1}) {
+        for (int action = 0; action < 3; ++action) {
+            for (int direction = 0; direction < 5; ++direction) {
+                SimpleControls controls;
+                PadState pad;
+                pad.punch = action == 0; pad.kick = action == 1; pad.grapple = action == 2;
+                pad.up = direction == 3; pad.down = direction == 4;
+                if (direction == 1) { pad.right = facing == 1; pad.left = facing == -1; }
+                if (direction == 2) { pad.left = facing == 1; pad.right = facing == -1; }
+                pad.upPressed = pad.downPressed = true;
+                const auto cmd = controls.translate(pad, facing, .01f);
+                CHECK(cmd.hasAttack && !cmd.special); CHECK(cmd.attack == table[action][direction]);
+                CHECK(!cmd.slip && !cmd.duck);
+                CHECK(cmd.moveDir == static_cast<float>((pad.right ? 1 : 0) - (pad.left ? 1 : 0)));
+                // Every vertical row overrides either horizontal direction.
+                if (direction >= 3) {
+                    for (int horizontal : {-1, 1}) {
+                        pad.left = horizontal == -1; pad.right = horizontal == 1;
+                        CHECK(controls.translate(pad, facing, .01f).attack == table[action][direction]);
+                    }
+                }
+            }
+        }
+        for (int mask = 1; mask < 16; ++mask) {
+            SimpleControls controls;
+            PadState pad;
+            pad.punch = (mask & 1) != 0; pad.kick = (mask & 2) != 0;
+            pad.grapple = (mask & 4) != 0; pad.special = (mask & 8) != 0;
+            pad.upPressed = pad.downPressed = true;
+            const auto cmd = controls.translate(pad, facing, .01f);
+            CHECK(!cmd.slip && !cmd.duck);
+            CHECK(cmd.special == pad.special); CHECK(cmd.hasAttack == !pad.special);
+            if (!pad.special) CHECK(cmd.attack == (pad.grapple ? AttackType::Takedown : pad.kick ? AttackType::MiddleKick : AttackType::Jab));
+        }
+        SimpleControls controls;
+        PadState pad; pad.guard = pad.dash = true; pad.right = true; pad.upPressed = true;
+        auto cmd = controls.translate(pad, facing, .01f);
+        CHECK(cmd.guard && cmd.fastStep && cmd.slip && !cmd.duck && !cmd.hasAttack); CHECK(cmd.moveDir == 1);
+        pad.upPressed = false; pad.downPressed = true; pad.right = false; pad.left = true;
+        cmd = controls.translate(pad, facing, .01f);
+        CHECK(cmd.duck && !cmd.slip); CHECK(cmd.moveDir == -1);
+        pad.right = true; pad.punch = true;
+        cmd = controls.translate(pad, facing, .01f);
+        CHECK(cmd.moveDir == 0); CHECK(cmd.attack == AttackType::Jab); CHECK(!cmd.duck);
+    }
+    CHECK(std::string(toString(ControlScheme::Simple)) == "SIMPLE");
+    CHECK(std::string(toString(ControlScheme::Pro)) == "PRO");
+}
+
+void simpleControlChains() {
+    SimpleControls controls;
+    PadState punch; punch.punch = true;
+    for (AttackType attack : {AttackType::Jab, AttackType::Cross, AttackType::Hook, AttackType::Jab})
+        CHECK(controls.translate(punch, 1, .1f).attack == attack);
+    CHECK(controls.chainStep() == 1);
+    CHECK(controls.translate(punch, 1, SimpleControls::kChainWindow).attack == AttackType::Jab);
+    controls.translate({}, 1, SimpleControls::kChainWindow);
+    CHECK(controls.chainStep() == 0);
+    CHECK(controls.translate(punch, 1, 0).attack == AttackType::Jab);
+    controls.reset(); CHECK(controls.chainStep() == 0);
+    CHECK(controls.translate(punch, -1, 0).attack == AttackType::Jab);
+    for (int action = 0; action < 7; ++action) {
+        PadState other;
+        other.punch = action < 4;
+        other.up = action == 0; other.down = action == 1;
+        other.left = action == 2; other.right = action == 3;
+        other.kick = action == 4; other.grapple = action == 5; other.special = action == 6;
+        controls.translate(other, 1, .01f);
+        CHECK(controls.chainStep() == 0);
+        CHECK(controls.translate(punch, 1, .01f).attack == AttackType::Jab);
+    }
+    controls.translate({}, 1, .2f);
+    CHECK(controls.translate(punch, 1, .2f).attack == AttackType::Cross);
+    SimpleControls otherPlayer;
+    CHECK(otherPlayer.translate(punch, 1, .01f).attack == AttackType::Jab);
+    CHECK(controls.translate(punch, 1, .01f).attack == AttackType::Hook);
+}
+
+int rosterRating(int index) {
+    const auto& s = FighterFactory::roster()[static_cast<std::size_t>(index)].stats;
+    return s.power + s.speed + s.stamina + s.defense + s.grappling;
+}
+void championshipLadders() {
+    const char* billings[]{"PRELIMINARY BOUT", "MAIN CARD", "TITLE ELIMINATOR", "TITLE FIGHT"};
+    for (int player = 0; player < FighterFactory::count(); ++player) {
+        for (unsigned seed : {0u, 1u, 42u, 123456u, 4294967295u}) {
+            for (int difficulty = 0; difficulty < 4; ++difficulty) {
+                ChampionshipLadder ladder(player, static_cast<Difficulty>(difficulty), seed);
+                CHECK(ladder.active()); CHECK(ladder.playerIndex() == player); CHECK(ladder.stage() == 0);
+                CHECK(ladder.bouts().size() == 4);
+                CHECK(ladder.serialize() == ChampionshipLadder(player, static_cast<Difficulty>(difficulty), seed).serialize());
+                CHECK(ladder.serialize().find_first_of("\r\n") == std::string::npos);
+                std::set<int> opponents;
+                for (int i = 0; i < 4; ++i) {
+                    const auto& bout = ladder.bouts()[static_cast<std::size_t>(i)];
+                    opponents.insert(bout.opponent); CHECK(bout.opponent != player);
+                    CHECK(bout.difficulty == static_cast<Difficulty>(std::min(3, difficulty + (i >= 2 ? 1 : 0))));
+                    CHECK(bout.titleFight == (i == 3)); CHECK(bout.rounds == (i == 3 ? 5 : 3));
+                    CHECK(bout.billing == billings[i]);
+                    if (i == 3) {
+                        CHECK(bout.opponentRank == 0);
+                        for (int opponent = 0; opponent < FighterFactory::count(); ++opponent)
+                            if (opponent != player) CHECK(rosterRating(bout.opponent) >= rosterRating(opponent));
+                    } else {
+                        CHECK(bout.opponentRank >= 8 - i * 3 && bout.opponentRank <= 10 - i * 3);
+                        if (i > 0) CHECK(rosterRating(bout.opponent) >= rosterRating(ladder.bouts()[static_cast<std::size_t>(i - 1)].opponent));
+                    }
+                }
+                CHECK(opponents.size() == 4);
+                for (int stage = 0; stage <= 4; ++stage) {
+                    CHECK(ladder.stage() == stage); CHECK(ladder.isChampion() == (stage == 4));
+                    if (stage < 4) {
+                        CHECK(ladder.currentBout().opponent == ladder.bouts()[static_cast<std::size_t>(stage)].opponent);
+                        ladder.recordLoss(); CHECK(ladder.losses() == stage + 1); CHECK(ladder.stage() == stage);
+                    }
+                    ChampionshipLadder restored;
+                    CHECK(restored.deserialize(ladder.serialize())); CHECK(restored.serialize() == ladder.serialize());
+                    CHECK(restored.bouts().back().rounds == 5); CHECK(restored.bouts().back().titleFight);
+                    for (int i = 0; i < 4; ++i) CHECK(restored.bouts()[static_cast<std::size_t>(i)].billing == billings[i]);
+                    ladder.recordWin();
+                }
+                ladder.recordLoss(); ladder.recordWin(); CHECK(ladder.losses() == 4); CHECK(ladder.stage() == 4);
+                ladder.abandon(); ladder.recordLoss(); ladder.recordWin();
+                CHECK(!ladder.active()); CHECK(ladder.serialize().empty()); CHECK(ladder.stage() == 0); CHECK(ladder.losses() == 0);
+            }
+        }
+    }
+    ChampionshipLadder ladder(0, Difficulty::Normal, 42);
+    const std::string valid = ladder.serialize();
+    for (const auto& bad : {std::string("garbage"), std::string("v2 0 0 0 0"), valid + " extra", valid + "\n"}) {
+        CHECK(!ladder.deserialize(bad)); CHECK(!ladder.active()); CHECK(ladder.bouts().empty());
+    }
+    // Corrupt one field at a time, including duplicate opponents and invalid ranks/difficulties.
+    std::istringstream fields(valid); std::vector<std::string> tokens; std::string token;
+    while (fields >> token) tokens.push_back(token);
+    for (const auto& edit : std::vector<std::pair<int, std::string>>{
+            {1, "8"}, {1, "-1"}, {2, "4"}, {3, "5"}, {4, "-1"}, {5, "0"}, {5, "8"},
+            {6, "4"}, {7, "0"}, {8, tokens[5]}, {16, "1"}}) {
+        auto changed = tokens; changed[static_cast<std::size_t>(edit.first)] = edit.second;
+        std::ostringstream bad;
+        for (const auto& field : changed) bad << field << ' ';
+        CHECK(!ladder.deserialize(bad.str())); CHECK(!ladder.active());
+    }
+    CHECK(ladder.deserialize("")); CHECK(!ladder.active());
+    CHECK(!ChampionshipLadder(-1, Difficulty::Normal, 1).active());
+    CHECK(!ChampionshipLadder(8, Difficulty::Normal, 1).active());
+}
+
+void profileExperienceAndRecords() {
+    FightReport report; report.fighter = 0; report.opponent = 1;
+    for (int outcome : {-1, 0, 1}) {
+        report.outcome = outcome;
+        CHECK(PlayerProfile::xpFor(report) == (outcome == -1 ? 40 : outcome == 0 ? 60 : 100));
+    }
+    for (auto method : {FinishMethod::KO, FinishMethod::TKO, FinishMethod::Submission}) {
+        report.method = method; CHECK(PlayerProfile::xpFor(report) == 150);
+    }
+    FightStatistics stats;
+    for (int i = 0; i < 70; ++i) { stats.recordAttempt(); stats.recordLanded(Target::Head, .125f); }
+    stats.recordAttempt(); stats.recordKnockdown(); stats.recordBlockedDamage(.25f);
+    report.stats = &stats; CHECK(PlayerProfile::xpFor(report) == 210);
+    report.titleFight = true; report.championship = true; CHECK(PlayerProfile::xpFor(report) == 310);
+    const int expected[]{233, 310, 388, 465};
+    for (int i = 0; i < 4; ++i) {
+        report.difficulty = static_cast<Difficulty>(i); CHECK(PlayerProfile::xpFor(report) == expected[i]);
+    }
+    report.difficulty = Difficulty::Normal;
+    report.outcome = -1; CHECK(PlayerProfile::xpFor(report) == 100);
+    report.outcome = 0; CHECK(PlayerProfile::xpFor(report) == 120);
+    report.outcome = 1;
+    PlayerProfile profile;
+    const auto gain = profile.recordFight(report);
+    CHECK(gain.xp == 310); CHECK(gain.levelBefore == 1); CHECK(gain.levelAfter == 2); CHECK(gain.leveledUp());
+    CHECK(profile.career(0).strikesThrown == 71); CHECK(profile.career(0).strikesLanded == 70);
+    CHECK(profile.career(0).knockdowns == 1); CHECK(near(profile.career(0).damage, 9));
+    report.fighter = 1; report.outcome = -1; profile.recordFight(report);
+    report.fighter = 2; report.outcome = 0; profile.recordFight(report);
+    profile.recordTitle(0); profile.recordTitle(0); profile.recordTitle(2); profile.recordVersusMatch();
+    CHECK(profile.totalFights() == 3); CHECK(profile.totalWins() == 1); CHECK(profile.totalLosses() == 1);
+    CHECK(profile.totalDraws() == 1); CHECK(profile.totalFinishes() == 1); CHECK(profile.totalTitles() == 3);
+    CHECK(profile.career(0).titles == 2); CHECK(profile.versusMatches() == 1);
+    const auto original = profile.serialize();
+    report.fighter = -1; CHECK(profile.recordFight(report).xp == 0);
+    report.fighter = 8; CHECK(profile.recordFight(report).xp == 0);
+    report.fighter = 0; report.opponent = 8; CHECK(profile.recordFight(report).xp == 0);
+    profile.recordTitle(-1); profile.recordTitle(8); CHECK(profile.serialize() == original);
+
+    for (int xp : {0, 149, 150, 300, 449, 450, 6749, 6750, std::numeric_limits<int>::max()}) {
+        CHECK(profile.deserialize("career.0=0 0 0 0 0 0 " + std::to_string(xp) + " 0 0 0 0\n"));
+        int expectedLevel = 1;
+        for (int i = 2; i <= 10; ++i) if (xp >= 75 * i * (i - 1)) expectedLevel = i;
+        CHECK(profile.level(0) == expectedLevel);
+        CHECK(near(profile.staminaRegenBonus(0), .01f * static_cast<float>(expectedLevel - 1)));
+        CHECK(profile.levelProgress(0) >= 0 && profile.levelProgress(0) <= 1);
+        if (xp >= 6750) CHECK(profile.levelProgress(0) == 1);
+        if (xp == 300) CHECK(near(profile.levelProgress(0), .5f));
+        if (xp == std::numeric_limits<int>::max()) {
+            report.opponent = 1; profile.recordFight(report);
+            CHECK(profile.career(0).xp == std::numeric_limits<int>::max());
+        }
+    }
+    const char* ranks[]{"ROOKIE", "AMATEUR", "PROSPECT", "REGIONAL CHAMP", "CONTENDER", "RANKED",
+                        "TOP FIVE", "ELITE", "TITLE CONTENDER", "LEGEND"};
+    for (int i = 1; i <= 10; ++i) {
+        CHECK(profile.xpForLevel(i) == 75 * i * (i - 1));
+        CHECK(std::string(PlayerProfile::rankName(i)) == ranks[i - 1]);
+    }
+    CHECK(std::string(PlayerProfile::rankName(-1)) == "ROOKIE");
+    CHECK(std::string(PlayerProfile::rankName(100)) == "LEGEND");
+    CHECK(profile.level(-1) == 1); CHECK(profile.staminaRegenBonus(8) == 0);
+}
+
+void profilePersistence() {
+    PlayerProfile profile;
+    profile.controls = ControlScheme::Pro; profile.musicMuted = true;
+    profile.recordVersusMatch(); profile.recordTitle(4);
+    profile.championship = ChampionshipLadder(4, Difficulty::Hard, 17);
+    profile.championship.recordWin(); profile.championship.recordLoss();
+    FightStatistics stats; stats.recordAttempt(); stats.recordLanded(Target::Body, 1.2345678f);
+    for (int i = 0; i < 15; ++i) {
+        FightReport report; report.fighter = i % 8; report.opponent = (i + 1) % 8; report.outcome = i % 3 - 1;
+        report.method = FinishMethod::TKO; report.round = i % 5 + 1; report.difficulty = Difficulty::Hard;
+        report.championship = true; report.titleFight = i == 14; report.stats = &stats;
+        profile.recordFight(report);
+    }
+    CHECK(profile.totalFights() == 15); CHECK(profile.totalWins() == 5);
+    CHECK(profile.totalLosses() == 5); CHECK(profile.totalDraws() == 5); CHECK(profile.totalFinishes() == 5);
+    CHECK(profile.history().size() == 12);
+    for (int i = 0; i < 12; ++i) {
+        const auto& h = profile.history()[static_cast<std::size_t>(i)];
+        CHECK(h.fighter == (14 - i) % 8); CHECK(h.round == (14 - i) % 5 + 1);
+    }
+    CHECK(profile.history().front().titleFight);
+    const auto serialized = profile.serialize();
+    PlayerProfile restored;
+    CHECK(restored.deserialize(serialized)); CHECK(restored.serialize() == serialized);
+    CHECK(restored.controls == ControlScheme::Pro && restored.musicMuted);
+    CHECK(restored.championship.stage() == 1 && restored.championship.losses() == 1);
+    CHECK(restored.career(0).damage == profile.career(0).damage);
+
+    // A comma decimal separator in the process locale must not affect persisted text.
+    struct CommaDecimal : std::numpunct<char> {
+        char do_decimal_point() const override { return ','; }
+        char do_thousands_sep() const override { return '.'; }
+        std::string do_grouping() const override { return "\3"; }
+    };
+    struct RestoreLocale {
+        std::locale old = std::locale();
+        ~RestoreLocale() { std::locale::global(old); }
+    };
+    {
+        RestoreLocale restore;
+        std::locale::global(std::locale(std::locale::classic(), new CommaDecimal));
+        CHECK(profile.serialize() == serialized);
+        CHECK(restored.deserialize(serialized)); CHECK(restored.serialize() == serialized);
+    }
+    CHECK(restored.deserialize(serialized + "future_key=anything\n"));
+    CHECK(restored.serialize() == serialized);
+    CHECK(!restored.deserialize(serialized + "bad line\nversus=nope\ncareer.8=0\nhistory=broken\ncontrols=wrong\n"));
+    CHECK(restored.serialize() == serialized);
+    CHECK(!restored.deserialize("bad\ncontrols=pro\nmusic_muted=2\nversus=3\ncareer.0=0 0 0 0 0 0 -1 0 0 0 0\n"));
+    CHECK(restored.controls == ControlScheme::Pro); CHECK(!restored.musicMuted); CHECK(restored.versusMatches() == 3);
+    CHECK(restored.career(0).xp == 0);
+    CHECK(!restored.deserialize("history=0 8 1 1 1 1 0 0\ncareer.0=0 0 0 0 0 0 0 0 0 0 nan\n"));
+    CHECK(restored.history().empty()); CHECK(restored.career(0).damage == 0);
+    CHECK(restored.deserialize(serialized + serialized)); CHECK(restored.history().size() == 12);
+
+    // Only remove the unique directory that this test itself successfully created.
+    const auto directory = std::filesystem::temp_directory_path() /
+        std::filesystem::u8path(std::string(u8"\uD504\uB85C\uD544_test_"  /* non-ASCII (Hangul) directory */) +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const bool created = std::filesystem::create_directory(directory);
+    CHECK(created);
+    if (created) {
+        struct Cleanup {
+            std::filesystem::path path;
+            ~Cleanup() { std::error_code error; std::filesystem::remove_all(path, error); }
+        } cleanup{directory};
+        const auto path = (directory / "nested" / std::filesystem::u8path(u8"\uAE30\uB85D.txt")).u8string();
+        CHECK(profile.save(path)); CHECK(restored.load(path)); CHECK(restored.serialize() == serialized);
+        profile.recordVersusMatch(); CHECK(profile.save(path)); // Replaces an existing Windows file.
+        CHECK(restored.load(path)); CHECK(restored.serialize() == profile.serialize());
+        CHECK(!std::filesystem::exists(std::filesystem::u8path(path + ".tmp")));
+        const auto beforeMissing = restored.serialize();
+        CHECK(!restored.load((directory / "missing.txt").u8string())); CHECK(restored.serialize() == beforeMissing);
+        const auto blocker = directory / "file";
+        { std::ofstream out(blocker); out << "not a directory"; }
+        CHECK(!profile.save((blocker / "profile.txt").u8string()));
+    }
+    CHECK(!std::filesystem::exists(directory));
+    CHECK(!PlayerProfile::defaultPath().empty());
+    profile.resetRecords();
+    CHECK(profile.controls == ControlScheme::Pro && profile.musicMuted);
+    CHECK(profile.totalFights() == 0 && profile.totalTitles() == 0 && profile.versusMatches() == 0);
+    CHECK(profile.history().empty()); CHECK(!profile.championship.active()); CHECK(profile.level(0) == 1);
+}
+
 void run(const char* name, void (*test)()) {
     const int before = failures;
     try { test(); } catch (const std::exception& e) { ++failures; std::cerr << "  EXCEPTION: " << e.what() << '\n'; }
@@ -380,6 +799,14 @@ int main() {
     run("three-round draw and decision", matchDecision);
     run("special statistics and untimed training", matchSpecialStatsAndTraining);
     run("TKO and submission finishes", matchTKOAndSubmission);
+    run("versus commands, P2 hits and substep edges", versusCommands);
+    run("five rounds, config clamps and restart bonuses", configurableRoundsAndRestart);
+    run("mastery stamina regeneration", masteryRegeneration);
+    run("simple controls mapping, facing and priority", simpleControlMappings);
+    run("simple neutral punch chains and resets", simpleControlChains);
+    run("championship generation, progress and persistence", championshipLadders);
+    run("profile experience, mastery and records", profileExperienceAndRecords);
+    run("profile history, parsing and UTF-8 file persistence", profilePersistence);
     std::cout << "Checks: " << checks << ", failures: " << failures << '\n';
     return failures == 0 ? 0 : 1;
 }

@@ -1,11 +1,14 @@
 #include "ScreenManager.h"
 #include "BattleScreen.h"
+#include "ChampionshipScreen.h"
 #include "FighterSelectScreen.h"
 #include "Game.h"
 #include "HowToPlayScreen.h"
 #include "LoadingScreen.h"
 #include "MainMenuScreen.h"
+#include "RecordsScreen.h"
 #include "ResultScreen.h"
+#include "SettingsScreen.h"
 
 namespace {
 constexpr float kFadeSpeed = 4.0f;   // 0.25 s each way
@@ -30,17 +33,22 @@ std::unique_ptr<Screen> ScreenManager::create(ScreenId id) {
         case ScreenId::Loading: return std::make_unique<LoadingScreen>(game_);
         case ScreenId::Battle: return std::make_unique<BattleScreen>(game_);
         case ScreenId::Result: return std::make_unique<ResultScreen>(game_);
+        case ScreenId::Championship: return std::make_unique<ChampionshipScreen>(game_);
+        case ScreenId::Records: return std::make_unique<RecordsScreen>(game_);
+        case ScreenId::Settings: return std::make_unique<SettingsScreen>(game_);
     }
     return std::make_unique<MainMenuScreen>(game_);
 }
 
 void ScreenManager::change(ScreenId id) {
-    if (fadeState_ == Fade::Out) return;   // ignore double requests
+    if (isTransitioning()) return;
     next_ = id;
     fadeState_ = Fade::Out;
+    game_.input().discardActions();
 }
 
 void ScreenManager::update(float dt) {
+    if (isTransitioning()) game_.input().discardActions();
     switch (fadeState_) {
         case Fade::Out:
             fade_ += dt * kFadeSpeed;
@@ -59,7 +67,7 @@ void ScreenManager::update(float dt) {
                 fade_ = 0.0f;
                 fadeState_ = Fade::None;
             }
-            break;
+            return;   // also freeze input/simulation throughout fade-in
         case Fade::None: break;
     }
     current_->update(dt);

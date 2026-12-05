@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1860" viewBox="0 0 1400 1860">
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1330" viewBox="0 0 1600 1330">
   <title>UFC: Octagon Championship - Screen Flow Diagram</title>
-  <desc>Main Menu branches to Fight Now, Training Mode, How to Play, and Exit. The fight and training paths lead to distinct battles. Battles can open Pause Menu; standard fight outcomes lead to Result &amp; Statistics. Return routes show resume, restart, rematch, fighter selection, and Main Menu navigation.</desc>
+  <desc>The main menu branches into Fight Now, Championship, Versus and Training paths plus Records, Settings, How to Play and Exit. Every fight path goes through Loading, Battle (with a pause menu) and Result. The result screen leads back to a rematch, fighter select, the championship ladder or the main menu.</desc>
   <defs>
     <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0 0 L10 5 L0 10 Z" fill="#D20A0A"/>
@@ -10,192 +10,162 @@
     </marker>
     <style>
       text { font-family: Arial, Helvetica, sans-serif; text-anchor: middle; }
-      .phase { fill: #ffffff; stroke: #D20A0A; stroke-width: 2; stroke-dasharray: 7 5; }
+      .phase { fill: #2c2c2c; stroke: #D20A0A; stroke-width: 2; stroke-dasharray: 7 5; }
       .header { fill: #D20A0A; }
-      .heading { fill: #ffffff; font-size: 22px; font-weight: 700; }
+      .heading { fill: #ffffff; font-size: 20px; font-weight: 700; }
       .card { fill: #ffffff; stroke: #b8b8b8; stroke-width: 1.5; }
-      .battle { fill: #ffffff; stroke: #D20A0A; stroke-width: 2.5; }
-      .screen { fill: #232323; font-size: 19px; font-weight: 700; }
-      .small-screen { fill: #232323; font-size: 17px; font-weight: 700; }
-      .detail { fill: #626262; font-size: 15px; }
-      .accent { fill: #D20A0A; font-size: 15px; font-weight: 700; }
+      .key { fill: #ffffff; stroke: #D20A0A; stroke-width: 3; }
+      .screen { fill: #232323; font-size: 18px; font-weight: 700; }
+      .detail { fill: #626262; font-size: 14px; }
+      .accent { fill: #D20A0A; font-size: 14px; font-weight: 700; }
       .main-flow { fill: none; stroke: #D20A0A; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrow-red); }
-      .side-flow { fill: none; stroke: #D20A0A; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrow-red); }
       .return-flow { fill: none; stroke: #e8e8e8; stroke-width: 2.2; stroke-dasharray: 7 5; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrow-light); }
       .route-label { fill: #e8e8e8; font-size: 14px; font-weight: 700; }
+      .note { fill: #cfcfcf; font-size: 14px; }
     </style>
   </defs>
 
-  <rect width="1400" height="1860" fill="#232323"/>
-  <rect x="35" y="30" width="1330" height="1800" fill="none" stroke="#666666" stroke-width="1.5" stroke-dasharray="10 7"/>
+  <rect width="1600" height="1330" fill="#232323"/>
 
-  <rect x="190" y="52" width="1020" height="66" rx="9" fill="#D20A0A"/>
-  <text x="700" y="95" fill="#ffffff" font-size="30" font-weight="700">UFC: Octagon Championship</text>
-  <text x="700" y="146" fill="#dddddd" font-size="18" letter-spacing="2">SCREEN FLOW DIAGRAM</text>
+  <rect x="290" y="28" width="1020" height="62" rx="9" fill="#D20A0A"/>
+  <text x="800" y="69" fill="#ffffff" font-size="30" font-weight="700">UFC: Octagon Championship</text>
+  <text x="800" y="118" fill="#dddddd" font-size="17" letter-spacing="2">SCREEN FLOW  ·  v2.0</text>
 
-  <!-- Main Menu -->
-  <rect x="180" y="165" width="1060" height="150" rx="14" class="phase"/>
-  <rect x="450" y="181" width="500" height="38" rx="5" class="header"/>
-  <text x="700" y="208" class="heading">Main Menu</text>
+  <!-- Main menu -->
+  <rect x="60" y="140" width="1480" height="130" rx="14" class="phase"/>
+  <rect x="650" y="152" width="300" height="34" rx="5" class="header"/>
+  <text x="800" y="176" class="heading">Main Menu</text>
+  <rect x="80" y="200" width="240" height="52" rx="8" class="key"/>
+  <text x="200" y="233" class="screen">Fight Now</text>
+  <rect x="380" y="200" width="240" height="52" rx="8" class="key"/>
+  <text x="500" y="233" class="screen">Championship</text>
+  <rect x="680" y="200" width="240" height="52" rx="8" class="key"/>
+  <text x="800" y="233" class="screen">Versus (2P)</text>
+  <rect x="980" y="200" width="240" height="52" rx="8" class="key"/>
+  <text x="1100" y="233" class="screen">Training</text>
+  <rect x="1270" y="200" width="250" height="52" rx="8" class="card"/>
+  <text x="1395" y="224" class="screen" font-size="16">Records · Settings</text>
+  <text x="1395" y="243" class="detail">How to Play · Exit</text>
 
-  <rect x="210" y="243" width="220" height="53" rx="8" class="card"/>
-  <text x="320" y="277" class="screen">Fight Now</text>
-  <rect x="455" y="243" width="235" height="53" rx="8" class="card"/>
-  <text x="572" y="277" class="screen">Training Mode</text>
-  <rect x="715" y="243" width="235" height="53" rx="8" class="card"/>
-  <text x="832" y="277" class="screen">How to Play</text>
-  <rect x="975" y="243" width="235" height="53" rx="8" class="card"/>
-  <text x="1092" y="277" class="screen">Exit</text>
+  <path d="M200 252 V302" class="main-flow"/>
+  <path d="M500 252 V302" class="main-flow"/>
+  <path d="M800 252 V302" class="main-flow"/>
+  <path d="M1100 252 V302" class="main-flow"/>
+  <path d="M1395 252 V302" class="main-flow"/>
 
-  <!-- Menu branches travel only through the open space below the menu -->
-  <path d="M320 296 V530" class="main-flow"/>
-  <path d="M572 296 V495 H995 V530" class="side-flow"/>
-  <path d="M832 296 V350" class="side-flow"/>
-  <path d="M1092 296 V350" class="side-flow"/>
+  <!-- Fight Now path -->
+  <rect x="65" y="308" width="270" height="372" rx="14" class="phase"/>
+  <rect x="80" y="320" width="240" height="32" rx="4" class="header"/>
+  <text x="200" y="342" class="heading" font-size="18">vs Computer</text>
+  <rect x="80" y="370" width="240" height="56" rx="8" class="card"/>
+  <text x="200" y="404" class="screen">Select Fighter</text>
+  <path d="M200 426 V448" class="main-flow"/>
+  <rect x="80" y="452" width="240" height="56" rx="8" class="card"/>
+  <text x="200" y="486" class="screen">Select Opponent</text>
+  <path d="M200 508 V530" class="main-flow"/>
+  <rect x="80" y="534" width="240" height="56" rx="8" class="card"/>
+  <text x="200" y="568" class="screen">Difficulty</text>
+  <text x="200" y="626" class="note">Easy · Normal · Hard · Champion</text>
+  <text x="200" y="650" class="note">3 rounds</text>
 
-  <!-- Short side destinations -->
-  <rect x="750" y="355" width="220" height="110" rx="11" class="phase"/>
-  <rect x="765" y="370" width="190" height="32" rx="4" class="header"/>
-  <text x="860" y="392" fill="#ffffff" font-size="18" font-weight="700">How to Play</text>
-  <rect x="770" y="414" width="180" height="36" rx="7" class="card"/>
-  <text x="860" y="438" class="small-screen">How to Play</text>
+  <!-- Championship path -->
+  <rect x="365" y="308" width="270" height="372" rx="14" class="phase"/>
+  <rect x="380" y="320" width="240" height="32" rx="4" class="header"/>
+  <text x="500" y="342" class="heading" font-size="18">Championship</text>
+  <rect x="380" y="370" width="240" height="56" rx="8" class="card"/>
+  <text x="500" y="404" class="screen">Select Fighter</text>
+  <path d="M500 426 V448" class="main-flow"/>
+  <rect x="380" y="452" width="240" height="56" rx="8" class="card"/>
+  <text x="500" y="486" class="screen">Difficulty</text>
+  <path d="M500 508 V530" class="main-flow"/>
+  <rect x="380" y="534" width="240" height="76" rx="8" class="key"/>
+  <text x="500" y="564" class="screen">Road to the Title</text>
+  <text x="500" y="590" class="accent">4 bouts · title fight 5 rds</text>
+  <text x="500" y="650" class="note">run saved in the profile</text>
 
-  <rect x="1010" y="355" width="230" height="110" rx="11" class="phase"/>
-  <rect x="1025" y="370" width="200" height="32" rx="4" class="header"/>
-  <text x="1125" y="392" fill="#ffffff" font-size="18" font-weight="700">Exit</text>
-  <rect x="1030" y="414" width="190" height="36" rx="7" class="card"/>
-  <text x="1125" y="438" class="small-screen">Quit Game</text>
-  <path d="M750 430 H710 V330 H780 V315" class="return-flow"/>
-  <text x="677" y="393" class="route-label" transform="rotate(-90 677 393)">Return to Main Menu</text>
+  <!-- Versus path -->
+  <rect x="665" y="308" width="270" height="372" rx="14" class="phase"/>
+  <rect x="680" y="320" width="240" height="32" rx="4" class="header"/>
+  <text x="800" y="342" class="heading" font-size="18">Local Versus</text>
+  <rect x="680" y="370" width="240" height="56" rx="8" class="card"/>
+  <text x="800" y="404" class="screen">Player 1 Fighter</text>
+  <path d="M800 426 V448" class="main-flow"/>
+  <rect x="680" y="452" width="240" height="56" rx="8" class="card"/>
+  <text x="800" y="486" class="screen">Player 2 Fighter</text>
+  <text x="800" y="560" class="note">P1: WASD + F G H T</text>
+  <text x="800" y="584" class="note">P2: arrows + , . / ;</text>
+  <text x="800" y="608" class="note">or two gamepads</text>
 
-  <!-- Fight Now phase -->
-  <rect x="180" y="535" width="490" height="600" rx="14" class="phase"/>
-  <rect x="205" y="551" width="440" height="38" rx="5" class="header"/>
-  <text x="425" y="578" class="heading">Fight Now Path</text>
+  <!-- Training path -->
+  <rect x="965" y="308" width="270" height="372" rx="14" class="phase"/>
+  <rect x="980" y="320" width="240" height="32" rx="4" class="header"/>
+  <text x="1100" y="342" class="heading" font-size="18">Training</text>
+  <rect x="980" y="370" width="240" height="56" rx="8" class="card"/>
+  <text x="1100" y="404" class="screen">Select Fighter</text>
+  <path d="M1100 426 V448" class="main-flow"/>
+  <rect x="980" y="452" width="240" height="56" rx="8" class="card"/>
+  <text x="1100" y="486" class="screen">Select Opponent</text>
+  <text x="1100" y="560" class="note">untimed · dummy never</text>
+  <text x="1100" y="584" class="note">goes down</text>
 
-  <rect x="205" y="605" width="440" height="62" rx="8" class="card"/>
-  <text x="425" y="644" class="screen">Select Fighter</text>
-  <path d="M425 668 V685" class="main-flow"/>
+  <!-- Other menus -->
+  <rect x="1265" y="308" width="270" height="372" rx="14" class="phase"/>
+  <rect x="1280" y="320" width="240" height="32" rx="4" class="header"/>
+  <text x="1400" y="342" class="heading" font-size="18">Menus</text>
+  <rect x="1280" y="370" width="240" height="50" rx="8" class="card"/>
+  <text x="1400" y="401" class="screen">Records</text>
+  <rect x="1280" y="432" width="240" height="50" rx="8" class="card"/>
+  <text x="1400" y="463" class="screen">Settings</text>
+  <rect x="1280" y="494" width="240" height="50" rx="8" class="card"/>
+  <text x="1400" y="525" class="screen">How to Play</text>
+  <rect x="1280" y="556" width="240" height="50" rx="8" class="card"/>
+  <text x="1400" y="587" class="screen">Exit</text>
+  <text x="1400" y="650" class="note">Esc returns to the menu</text>
 
-  <rect x="205" y="691" width="440" height="67" rx="8" class="card"/>
-  <text x="425" y="732" class="screen">Select Opponent</text>
-  <path d="M425 759 V776" class="main-flow"/>
+  <!-- into Loading -->
+  <path d="M200 680 V742" class="main-flow"/>
+  <path d="M500 680 V742" class="main-flow"/>
+  <path d="M800 680 V742" class="main-flow"/>
+  <path d="M1100 680 V742" class="main-flow"/>
 
-  <rect x="205" y="782" width="440" height="104" rx="8" class="card"/>
-  <text x="425" y="815" class="screen">Select Difficulty</text>
-  <rect x="221" y="831" width="78" height="36" rx="5" fill="#f9eeee"/>
-  <rect x="306" y="831" width="93" height="36" rx="5" fill="#f9eeee"/>
-  <rect x="406" y="831" width="78" height="36" rx="5" fill="#f9eeee"/>
-  <rect x="491" y="831" width="137" height="36" rx="5" fill="#f9eeee"/>
-  <text x="260" y="855" class="accent">Easy</text>
-  <text x="352" y="855" class="accent">Normal</text>
-  <text x="445" y="855" class="accent">Hard</text>
-  <text x="559" y="855" class="accent">Champion</text>
-  <path d="M425 887 V904" class="main-flow"/>
+  <!-- Loading / Battle / Result -->
+  <rect x="80" y="748" width="1140" height="64" rx="10" class="card"/>
+  <text x="650" y="778" class="screen">Loading</text>
+  <text x="650" y="800" class="detail">tale of the tape · Match built from MatchConfig (mode, rounds, mastery bonus)</text>
+  <path d="M650 812 V852" class="main-flow"/>
 
-  <rect x="205" y="910" width="440" height="65" rx="8" class="card"/>
-  <text x="425" y="950" class="screen">Loading (Fight Poster)</text>
-  <path d="M425 976 V994" class="main-flow"/>
+  <rect x="80" y="858" width="1140" height="84" rx="10" class="key"/>
+  <text x="650" y="894" class="screen">Battle</text>
+  <text x="650" y="920" class="detail">P1: Simple / Pro keys or gamepad  ·  side 2: CPU strategy or Player 2</text>
 
-  <rect x="205" y="1000" width="440" height="100" rx="8" class="battle"/>
-  <text x="425" y="1044" fill="#232323" font-size="18" font-weight="700">Battle (3 rounds × 60 seconds)</text>
-  <text x="425" y="1077" class="accent">Standard fight</text>
+  <rect x="1280" y="858" width="240" height="84" rx="10" class="card"/>
+  <text x="1400" y="890" class="screen">Pause</text>
+  <text x="1400" y="914" class="detail">Resume · Restart</text>
+  <text x="1400" y="932" class="detail">Main Menu</text>
+  <path d="M1220 885 H1272" class="main-flow"/>
+  <path d="M1280 920 H1228" class="return-flow"/>
+  <text x="1250" y="874" class="route-label">Esc</text>
 
-  <!-- Training phase -->
-  <rect x="750" y="535" width="490" height="600" rx="14" class="phase"/>
-  <rect x="775" y="551" width="440" height="38" rx="5" class="header"/>
-  <text x="995" y="578" class="heading">Training Mode Path</text>
+  <path d="M650 942 V992" class="main-flow"/>
+  <text x="720" y="972" class="route-label">KO · TKO · SUB · decision</text>
 
-  <rect x="775" y="605" width="440" height="62" rx="8" class="card"/>
-  <text x="995" y="644" class="screen">Select Fighter</text>
-  <path d="M995 668 V704" class="side-flow"/>
+  <rect x="80" y="998" width="1140" height="96" rx="10" class="card"/>
+  <text x="650" y="1034" class="screen">Result &amp; Statistics</text>
+  <text x="650" y="1060" class="detail">fight saved to the profile · mastery XP and level-up · championship progress</text>
+  <text x="650" y="1080" class="detail">REMATCH · FIGHTER SELECT · MAIN MENU   (championship: CONTINUE · RECORDS · MAIN MENU)</text>
 
-  <rect x="775" y="710" width="440" height="67" rx="8" class="card"/>
-  <text x="995" y="751" class="screen">Select Opponent</text>
-  <path d="M995 778 V814" class="side-flow"/>
+  <!-- return routes -->
+  <path d="M110 1094 V1150 H40 V900 H72" class="return-flow"/>
+  <text x="26" y="1030" class="route-label" transform="rotate(-90 26 1030)">Rematch</text>
 
-  <rect x="775" y="820" width="440" height="67" rx="8" class="card"/>
-  <text x="995" y="861" class="screen">Loading</text>
-  <path d="M995 888 V994" class="side-flow"/>
+  <path d="M80 1072 H56 V716 H650 V572 H628" class="return-flow"/>
+  <text x="350" y="707" class="route-label">Continue (championship)</text>
 
-  <rect x="775" y="1000" width="440" height="100" rx="8" class="battle" stroke-dasharray="6 4"/>
-  <text x="995" y="1039" fill="#232323" font-size="17" font-weight="700">Battle (untimed, stationary opponent)</text>
-  <text x="995" y="1075" class="accent">Practice session · no round timer</text>
+  <path d="M1190 1094 V1180 H1560 V211 H1528" class="return-flow"/>
+  <text x="1580" y="700" class="route-label" transform="rotate(90 1580 700)">Main Menu</text>
 
-  <!-- Battles to outcomes and shared pause menu -->
-  <path d="M425 1101 V1219" class="main-flow"/>
-  <path d="M645 1050 H705 V1190 H810 V1219" class="side-flow"/>
-  <path d="M995 1101 V1219" class="side-flow"/>
-  <text x="741" y="1169" class="route-label">Pause</text>
-
-  <!-- Fight outcomes -->
-  <rect x="180" y="1225" width="490" height="190" rx="14" class="phase"/>
-  <rect x="205" y="1241" width="440" height="38" rx="5" class="header"/>
-  <text x="425" y="1268" class="heading">Battle Outcomes</text>
-
-  <rect x="205" y="1300" width="76" height="63" rx="7" class="card"/>
-  <text x="243" y="1339" class="screen">KO</text>
-  <rect x="288" y="1300" width="76" height="63" rx="7" class="card"/>
-  <text x="326" y="1339" class="screen">TKO</text>
-  <rect x="371" y="1300" width="128" height="63" rx="7" class="card"/>
-  <text x="435" y="1339" class="small-screen">Submission</text>
-  <rect x="506" y="1300" width="139" height="63" rx="7" class="card"/>
-  <text x="575" y="1326" class="small-screen">
-    <tspan x="575">Decision /</tspan>
-    <tspan x="575" dy="21">Draw</tspan>
-  </text>
-  <text x="425" y="1393" class="detail">Decision / Draw after round 3</text>
-
-  <!-- Shared Pause Menu -->
-  <rect x="750" y="1225" width="490" height="255" rx="14" class="phase"/>
-  <rect x="775" y="1241" width="440" height="38" rx="5" class="header"/>
-  <text x="995" y="1268" class="heading">Pause Menu</text>
-
-  <rect x="775" y="1300" width="205" height="75" rx="8" class="card"/>
-  <text x="877" y="1332" class="screen">Resume</text>
-  <text x="877" y="1357" class="detail">Return to Battle</text>
-  <rect x="990" y="1300" width="225" height="75" rx="8" class="card"/>
-  <text x="1102" y="1332" class="screen">Restart</text>
-  <text x="1102" y="1357" class="detail">Restart Battle</text>
-  <rect x="775" y="1390" width="440" height="55" rx="8" class="card"/>
-  <text x="995" y="1426" class="screen">Main Menu</text>
-  <text x="995" y="1465" class="detail">Available in either battle mode</text>
-
-  <!-- One grouped pause return, directed to the active battle -->
-  <path d="M1240 1335 H1260 V1050 H1216" class="return-flow"/>
-  <text x="1269" y="1174" class="route-label" transform="rotate(-90 1269 1174)">Resume / Restart → active Battle</text>
-
-  <!-- Grouped outcomes to results -->
-  <path d="M411 1416 V1470 H399 L425 1504 L451 1470 H439 V1416 Z" fill="#D20A0A"/>
-
-  <rect x="180" y="1515" width="490" height="270" rx="14" class="phase"/>
-  <rect x="205" y="1531" width="440" height="40" rx="5" class="header"/>
-  <text x="425" y="1559" class="heading">Result &amp; Statistics</text>
-
-  <rect x="205" y="1590" width="130" height="70" rx="8" class="card"/>
-  <text x="270" y="1633" class="small-screen">Rematch</text>
-  <rect x="350" y="1590" width="135" height="70" rx="8" class="card"/>
-  <text x="417" y="1619" class="small-screen">
-    <tspan x="417">Fighter</tspan>
-    <tspan x="417" dy="22">Select</tspan>
-  </text>
-  <rect x="500" y="1590" width="145" height="70" rx="8" class="card"/>
-  <text x="572" y="1619" class="small-screen">
-    <tspan x="572">Main</tspan>
-    <tspan x="572" dy="22">Menu</tspan>
-  </text>
-  <text x="425" y="1710" class="detail">Choose the next screen</text>
-
-  <!-- Return lanes remain outside phase bands -->
-  <path d="M205 1625 H145 V1050 H204" class="return-flow"/>
-  <text x="155" y="1192" class="route-label" transform="rotate(-90 155 1192)">Rematch → Battle</text>
-
-  <path d="M417 1661 V1735 H95 V636 H204" class="return-flow"/>
-  <text x="83" y="1055" class="route-label" transform="rotate(-90 83 1055)">Fighter Select → Select Fighter</text>
-
-  <path d="M1240 1418 H1290 V285 H1241" class="return-flow"/>
-  <text x="1301" y="870" class="route-label" transform="rotate(-90 1301 870)">Pause → Main Menu</text>
-
-  <path d="M645 1625 H1320 V255 H1241" class="return-flow"/>
-  <text x="1332" y="913" class="route-label" transform="rotate(-90 1332 913)">Result → Main Menu</text>
+  <rect x="80" y="1200" width="1140" height="100" rx="10" class="phase"/>
+  <text x="650" y="1234" class="screen" style="fill:#ffffff">Championship ending</text>
+  <text x="650" y="1262" class="note">win bout 4 (title fight) → "Champion of the World" screen → title recorded for the fighter → NEW RUN</text>
+  <text x="650" y="1284" class="note">lose a bout → the run continues: retry the same bout (campaign losses are counted)</text>
 </svg>
