@@ -1,4 +1,5 @@
 #include "ReplayTrace.h"
+#include "ReplayStatus.h"
 #include "NativeController.h"
 #include "AIController.h"
 #include "AttackData.h"
@@ -1724,7 +1725,73 @@ void run(const char* name, void (*test)()) {
     std::cout << (failures == before ? "[PASS] " : "[FAIL] ") << name << '\n';
 }
 }
+// --replay exit status: verified, mismatch, load failure, interruption, ordinary exit (v2.2.1).
+static void replayExitStatus() {
+    {   // no --replay: the ordinary exit code passes through unchanged
+        ReplayCompletion c;
+        CHECK(c.exitCode(0) == 0);
+        CHECK(c.exitCode(7) == 7);
+    }
+    {   // every step consumed, all hashes matched
+        ReplayCompletion c; c.request(); c.started(); c.finished(100, 100, true);
+        CHECK(c.exitCode(0) == static_cast<int>(ReplayExit::Verified));
+        CHECK(c.exitCode(5) == 0);
+    }
+    {   // a mismatch stops the replay: 3, also if the window is closed afterwards
+        ReplayCompletion c; c.request(); c.started(); c.finished(24, 100, false);
+        CHECK(c.exitCode(0) == static_cast<int>(ReplayExit::Mismatch));
+    }
+    {   // trace could not be loaded
+        ReplayCompletion c; c.request(); c.loadFailed();
+        CHECK(c.exitCode(0) == static_cast<int>(ReplayExit::LoadFailed));
+    }
+    {   // replay requested but the window was closed / the replay left before the end
+        ReplayCompletion c; c.request(); c.started();
+        CHECK(!c.completed());
+        CHECK(c.exitCode(0) == static_cast<int>(ReplayExit::Interrupted));
+        ReplayCompletion notStarted; notStarted.request();   // closed during the start-up fade
+        CHECK(notStarted.exitCode(0) == static_cast<int>(ReplayExit::Interrupted));
+    }
+    {   // a finished run that is restarted and then interrupted reports the new run
+        ReplayCompletion c; c.request(); c.started(); c.finished(10, 10, true);
+        CHECK(c.exitCode(0) == 0);
+        c.started();
+        CHECK(c.exitCode(0) == static_cast<int>(ReplayExit::Interrupted));
+        c.finished(10, 10, true);
+        CHECK(c.exitCode(0) == 0);
+    }
+    {   // all steps consumed is required for 0 even when no mismatch was seen
+        ReplayCompletion c; c.request(); c.started(); c.finished(9, 10, true);
+        CHECK(c.exitCode(0) != 0);
+    }
+    {   // end-to-end with the real TracePlayer: verified run and a corrupted hash
+        FightEnv env(0, 1); env.reset(FightEnv::nativeSeedFor(5)); env.startRecording("status test");
+        for (int i = 0; i < 300; ++i) {
+            FighterCommand a, b; a.moveDir = 1.0f; b.moveDir = -1.0f;
+            if (i % 30 == 0) { a.hasAttack = true; a.attack = AttackType::Jab; }
+            env.step(a, b);
+        }
+        FightTrace trace = env.trace();
+        ReplayCompletion ok; ok.request();
+        TracePlayer good(trace); ok.started();
+        while (!good.done()) good.stepOnce();
+        ok.finished(good.stepIndex(), good.stepCount(), good.verified());
+        CHECK(ok.exitCode(0) == 0);
+        trace.steps[150].stateHash ^= 1;
+        ReplayCompletion bad; bad.request();
+        TracePlayer broken(trace); bad.started();
+        while (!broken.done()) broken.stepOnce();
+        bad.finished(broken.stepIndex(), broken.stepCount(), broken.verified());
+        CHECK(bad.exitCode(0) == static_cast<int>(ReplayExit::Mismatch));
+        ReplayCompletion early; early.request();
+        TracePlayer partial(trace); early.started();
+        for (int i = 0; i < 50; ++i) partial.stepOnce();   // left after 50 of 300 steps
+        CHECK(early.exitCode(0) == static_cast<int>(ReplayExit::Interrupted));
+    }
+}
+
 int main() {
+    run("replay exit status: verified, mismatch, load failure, interruption", replayExitStatus);
     run("SDK trace, isolation, seed mapping and controller reset", sdkNative);
     run("opponent habits, half-life, passive reads and special chains", opponentHabits);
     run("adaptive scaling, deterministic commands and masher counters", adaptiveControllers);

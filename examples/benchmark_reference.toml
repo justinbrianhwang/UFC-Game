@@ -1,10 +1,14 @@
 # Reference benchmark: the built-in scripted agent against the native AI at every difficulty,
-# fixed and adaptive. Fighters are crossed and swapped and every pairing is also played with the
-# sides swapped, so policy performance is separated from character strength and corner.
+# fixed and adaptive. The full cross product of the fighter lists already contains both fighter
+# assignments of every pair (0 vs 3 and 3 vs 0), so fighter_swap stays false - with these
+# overlapping lists it would only repeat identical gameplay (the v2.2.0 issue; duplicates are now
+# dropped by the scheduler). Every assignment is also played with the sides swapped, separating
+# policy performance from character strength and corner. 4 x 4 fighters x 3 seeds x 2 sides
+# = 96 unique matches per opponent, 384 in total.
 # Held-out test seeds (20000-29999). Native AI is privileged (reads full fighter state).
 seeds = [20000, 20001, 20002]
 side_swap = true
-fighter_swap = true
+fighter_swap = false
 rounds = 3
 max_steps = 14000
 record_traces = ["m000000"]

@@ -65,6 +65,7 @@ Game::Game(GameOptions options) : options_(std::move(options)) {
 
     // --replay: watch a recorded externally controlled match (Python SDK / ufc-eval traces)
     if (!options_.replayPath.empty()) {
+        replayStatus_.request();
         FightTrace trace;
         std::string error;
         if (FightTrace::load(options_.replayPath, trace, &error)) {
@@ -79,7 +80,7 @@ Game::Game(GameOptions options) : options_(std::move(options)) {
         } else {
             session_.replayError = "REPLAY FAILED: " + error;
             TraceLog(LOG_ERROR, "REPLAY: %s", error.c_str());
-            exitCode_ = 2;
+            replayStatus_.loadFailed();
             if (options_.replayExit) exitRequested_ = true;
         }
     }

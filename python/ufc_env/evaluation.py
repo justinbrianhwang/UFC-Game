@@ -77,8 +77,36 @@ def _fighter_list(value: Any) -> list[int]:
     return result
 
 
-def schedule(config: dict) -> list[dict]:
-    """Expand fighter assignments separately from side order, preserving pair identity."""
+DUPLICATE_POLICIES = ('drop', 'error', 'keep_for_timing')
+
+
+def gameplay_identity(config: dict, job: dict) -> str:
+    """Canonical identity of the gameplay a scheduled match produces.
+
+    Two jobs with the same identity replay the same simulation: per physical side the effective
+    policy configuration (the agent spec, not its table name), the assigned fighter and the policy
+    seed, plus the environment root seed and the match settings. Loop indices, pair ids and match
+    ids are deliberately not part of it.
+    """
+    sides = {}
+    for label in ('a', 'b'):
+        sides[job[f'{label}_side']] = {'policy': config['agents'][job[f'agent_{label}']],
+                                       'fighter': job[f'fighter_{label}'],
+                                       'policy_seed': job[f'policy_seed_{label}']}
+    identity = {'side0': sides[0], 'side1': sides[1], 'root_seed': job['root_seed'],
+                'rounds': config.get('rounds', 3), 'max_steps': config.get('max_steps', 20000),
+                'reward': RewardConfig(**config.get('reward', {})).to_dict()}
+    return hashlib.sha256(_json(identity).encode('utf-8')).hexdigest()
+
+
+def schedule_with_report(config: dict) -> tuple[list[dict], list[dict]]:
+    """Expand the configuration into jobs and report accidental duplicate gameplay.
+
+    Overlapping fighter lists combined with fighter_swap (or repeated matchups) can describe the
+    same gameplay twice. ``duplicates`` in the config decides what happens: "drop" (default) keeps
+    the first occurrence only, "error" rejects the configuration, "keep_for_timing" runs the repeat
+    but marks it with ``duplicate_of`` so summaries never count it as additional gameplay evidence.
+    """
     if not isinstance(config.get('agents'), dict) or not config['agents']: raise ValueError('agents table required')
     rounds=config.get('rounds',3); cap=config.get('max_steps',20000)
     if isinstance(rounds,bool) or not isinstance(rounds,int) or not 1<=rounds<=5: raise ValueError('rounds must be 1..5')
@@ -88,7 +116,10 @@ def schedule(config: dict) -> list[dict]:
     if not isinstance(seeds,list) or not seeds or any(isinstance(s,bool) or not isinstance(s,int) or not 0<=s<2**64 for s in seeds):
         raise ValueError('seeds must be a nonempty uint64 list')
     if not isinstance(config.get('matchups'),list) or not config['matchups']: raise ValueError('matchups array required')
-    jobs=[]
+    policy_mode=config.get('duplicates','drop')
+    if policy_mode not in DUPLICATE_POLICIES:
+        raise ValueError(f"duplicates must be one of {', '.join(DUPLICATE_POLICIES)}")
+    jobs=[]; duplicates=[]; seen={}
     for mi, match in enumerate(config['matchups']):
         a,b=match['agent_a'],match['agent_b']
         if a not in config['agents'] or b not in config['agents']: raise ValueError('Unknown matchup agent')
@@ -99,18 +130,44 @@ def schedule(config: dict) -> list[dict]:
                     policy=[int(s.generate_state(1,dtype=np.uint64)[0]) for s in children[1:]]
                     for fs in range(2 if match.get('fighter_swap',config.get('fighter_swap',False)) and fa!=fb else 1):
                         assigned=(fb,fa) if fs else (fa,fb)
-                        pair_id=f'p{mi}-{fa}-{fb}-s{si}-f{fs}'
+                        # pair ids name the fighter assignment actually played, so equal assignments reached
+                        # through different loops (and then dropped as duplicates) cannot split a pair
+                        pair_id=f'p{mi}-a{assigned[0]}-b{assigned[1]}-s{si}'
                         for swapped in range(2 if match.get('side_swap',config.get('side_swap',True)) else 1):
-                            jobs.append({'id':f'm{len(jobs):06d}', 'pair_id':pair_id, 'agent_a':a,'agent_b':b,
-                                         'fighter_a':assigned[0],'fighter_b':assigned[1], 'a_side':swapped,'b_side':1-swapped,
-                                         'fighter_swapped':bool(fs),'root_seed':seed,'native_seed':_core.native_seed_for(seed),
-                                         'policy_seed_a':policy[0],'policy_seed_b':policy[1],
-                                         'environment_stream_seed':int(children[0].generate_state(1,dtype=np.uint64)[0])})
+                            job={'id':None,'pair_id':pair_id, 'agent_a':a,'agent_b':b,
+                                 'fighter_a':assigned[0],'fighter_b':assigned[1], 'a_side':swapped,'b_side':1-swapped,
+                                 'fighter_swapped':bool(fs),'root_seed':seed,'native_seed':_core.native_seed_for(seed),
+                                 'policy_seed_a':policy[0],'policy_seed_b':policy[1],
+                                 'environment_stream_seed':int(children[0].generate_state(1,dtype=np.uint64)[0])}
+                            identity=gameplay_identity(config, job); job['gameplay_id']=identity
+                            if policy_mode=='keep_for_timing': job['duplicate_of']=None   # same CSV columns on every row
+                            if identity in seen:
+                                first=seen[identity]
+                                if policy_mode=='error':
+                                    raise ValueError(
+                                        f"Matchup {mi} ({a} vs {b}, fighters {assigned[0]}/{assigned[1]}, seed {seed}, "
+                                        f"agent A on side {swapped}) repeats the gameplay of {first['id']} "
+                                        f"(pair {first['pair_id']}). Overlapping fighter lists already contain both "
+                                        "fighter assignments; set fighter_swap = false or remove the repeated matchup.")
+                                duplicates.append({'matchup':mi,'pair_id':pair_id,'agent_a':a,'agent_b':b,
+                                                   'fighter_a':assigned[0],'fighter_b':assigned[1],'a_side':swapped,
+                                                   'root_seed':seed,'fighter_swapped':bool(fs),'duplicate_of':first['id'],
+                                                   'gameplay_id':identity})
+                                if policy_mode=='drop': continue
+                                job['duplicate_of']=first['id']
+                            job['id']=f'm{len(jobs):06d}'
+                            jobs.append(job)
+                            seen.setdefault(identity, job)
     traces=config.get('record_traces','none')
     if traces not in ('none','all') and (not isinstance(traces,list) or not all(isinstance(x,str) for x in traces)):
         raise ValueError('record_traces must be none, all, or a match-id list')
     if isinstance(traces,list) and set(traces)-{j['id'] for j in jobs}: raise ValueError('Unknown trace match id')
-    return jobs
+    return jobs, duplicates
+
+
+def schedule(config: dict) -> list[dict]:
+    """Jobs for a configuration (accidental duplicate gameplay handled as described above)."""
+    return schedule_with_report(config)[0]
 
 
 def latency(values: list[float]) -> dict:
@@ -212,6 +269,10 @@ def summarize(out: str | Path) -> dict:
             except json.JSONDecodeError:
                 if i!=len(lines)-1: raise
                 ignored_tail=True
+    # rows that repeat an already scheduled gameplay configuration (duplicates = "keep_for_timing")
+    # only contribute latency samples, never outcome evidence
+    repeats=[r for r in rows if r.get('duplicate_of')]
+    rows=[r for r in rows if not r.get('duplicate_of')]
     overall=defaultdict(list); opponent=defaultdict(list); fighter=defaultdict(list); side=defaultdict(list)
     matchups=defaultdict(list)
     for r in rows:
@@ -232,6 +293,7 @@ def summarize(out: str | Path) -> dict:
                                   for category in ('natural','truncated','failed')
                                   for v in [[r['simulated_seconds'] for r in rows if r['category']==category]]},
              'ignored_partial_final_row':ignored_tail,
+             'timing_repeats_excluded':len(repeats),
              'notes':['Win rates use natural matches only; draws are not wins.',
                       'Truncated and failed matches never become draws.',
                       'Paired bootstrap resamples complete natural side-swapped pairs; small samples can have degenerate intervals.',
@@ -253,7 +315,7 @@ def summarize(out: str | Path) -> dict:
 
 
 def run_evaluation(config: dict, out: str | Path, *, config_source: str | None = None) -> dict:
-    jobs=schedule(config); out=Path(out); out.mkdir(parents=True,exist_ok=True)
+    jobs,duplicates=schedule_with_report(config); out=Path(out); out.mkdir(parents=True,exist_ok=True)
     if any((out/n).exists() for n in ('manifest.json','matches.jsonl','matches.csv')):
         raise FileExistsError('Output already contains an evaluation; choose a new directory')
     (out/'traces').mkdir(exist_ok=True)
@@ -278,6 +340,10 @@ def run_evaluation(config: dict, out: str | Path, *, config_source: str | None =
                           'stable_baselines3':_version('stable-baselines3'),'gymnasium':_version('gymnasium'),'pettingzoo':_version('pettingzoo')},
               'os':platform.platform(),'cpu':platform.processor(),'control_dt':CONTROL_DT,'observation_mode':'ego_structured_float32',
               'mastery_bonus':[0,0],'agents':identities,'seed_convention':SEED_CONVENTION,'schedule':jobs,
+              'duplicate_policy':config.get('duplicates','drop'),
+              'duplicate_gameplay':{'count':len(duplicates),'entries':duplicates,
+                                    'rule':'jobs with equal gameplay_identity (per-side policy spec, fighter and policy seed, '
+                                           'root seed, rounds, max_steps, reward config) describe the same simulation'},
               'config':config,'config_source':config_source,'started_at':datetime.now(timezone.utc).isoformat(),
               'completed_matches':0,'error':None}
     _write_json(out/'manifest.json',manifest)
@@ -306,6 +372,65 @@ def run_evaluation(config: dict, out: str | Path, *, config_source: str | None =
     return manifest
 
 
+GAMEPLAY_FIELDS = ('category', 'outcome_a', 'outcome_b', 'method', 'round', 'simulated_seconds', 'steps',
+                   'stats_a', 'stats_b', 'return_a', 'return_b')
+
+
+def deduplicate_results(source: str | Path, out: str | Path, *, source_label: str | None = None,
+                        source_sha256: str | None = None) -> dict:
+    """Derive a corrected dataset from an existing evaluation directory without touching it.
+
+    Rows are grouped by ``gameplay_identity`` computed from the source manifest's configuration.
+    The first row of each group (in the original match order) is retained; later rows are written
+    to ``excluded_duplicates.jsonl`` with ``duplicate_of`` and whether their gameplay fields were
+    identical to the retained row. The retained rows are summarised again; the original engine,
+    build and run metadata are kept in ``source_manifest.json`` (nothing is re-simulated).
+    """
+    source=Path(source); out=Path(out)
+    if out.exists() and any(out.iterdir()): raise FileExistsError('Choose a new, empty output directory')
+    out.mkdir(parents=True,exist_ok=True)
+    manifest=json.loads((source/'manifest.json').read_text(encoding='utf-8'))
+    config=manifest['config']
+    with (source/'matches.jsonl').open(encoding='utf-8') as f:
+        rows=[json.loads(line) for line in f if line.strip()]
+    retained=[]; excluded=[]; first={}
+    for row in rows:
+        identity=gameplay_identity(config,row)
+        if identity in first:
+            kept=first[identity]
+            same=all(row.get(k)==kept.get(k) for k in GAMEPLAY_FIELDS)
+            excluded.append({**row,'gameplay_id':identity,'duplicate_of':kept['id'],'identical_gameplay':same})
+        else:
+            first[identity]={**row,'gameplay_id':identity}; retained.append(first[identity])
+    with (out/'matches.jsonl').open('w',encoding='utf-8',newline='\n') as f:
+        for row in retained: f.write(_json(row)+'\n')
+    with (out/'excluded_duplicates.jsonl').open('w',encoding='utf-8',newline='\n') as f:
+        for row in excluded: f.write(_json(row)+'\n')
+    if retained:
+        with (out/'matches.csv').open('w',encoding='utf-8',newline='') as f:
+            writer=csv.DictWriter(f,fieldnames=list(retained[0])); writer.writeheader()
+            for row in retained: writer.writerow({k:_json(v) if isinstance(v,(dict,list)) else v for k,v in row.items()})
+    _write_json(out/'source_manifest.json',manifest)
+    correction={'kind':'duplicate gameplay removal (derived dataset, no new simulation)',
+                'source_directory':source.name,'source_release':source_label,'source_artifact_sha256':source_sha256,
+                'source_engine_version':manifest.get('engine_version'),'source_build_id':manifest.get('build_id'),
+                'source_sdk_version':manifest.get('sdk_version'),
+                'rule':'rows with equal gameplay_identity (per-side policy spec, fighter and policy seed, root seed, '
+                       'rounds, max_steps, reward config) describe the same simulation; the first row in original '
+                       'match order is retained, later rows are excluded',
+                'original_rows':len(rows),'unique_configurations':len(retained),'excluded_duplicates':len(excluded),
+                'excluded_with_differing_gameplay':sum(not r['identical_gameplay'] for r in excluded),
+                'retained_ids':[r['id'] for r in retained],
+                'excluded':[{'id':r['id'],'duplicate_of':r['duplicate_of'],'identical_gameplay':r['identical_gameplay']}
+                            for r in excluded],
+                'derived_with':{'sdk_version':SDK_VERSION,'created_at':datetime.now(timezone.utc).isoformat()},
+                'note':'Unique configurations are not automatically independent statistical samples; intervals '
+                       'below treat each retained match as one observation.'}
+    _write_json(out/'correction.json',correction)
+    summarize(out)
+    return correction
+
+
 def load_config(path: str | Path) -> dict:
     path=Path(path).resolve()
     with path.open('rb') as f: config=tomllib.load(f)
@@ -322,7 +447,16 @@ def main(argv=None) -> int:
     run=sub.add_parser('run'); run.add_argument('config'); run.add_argument('--out',required=True)
     summary=sub.add_parser('summarize'); summary.add_argument('directory')
     replay=sub.add_parser('replay'); replay.add_argument('trace')
+    dedupe=sub.add_parser('dedupe',help='derive a duplicate-free copy of an existing evaluation directory')
+    dedupe.add_argument('directory'); dedupe.add_argument('--out',required=True)
+    dedupe.add_argument('--source-label',default=None,help='e.g. the release the results came from')
+    dedupe.add_argument('--source-sha256',default=None,help='hash of the artifact the directory was extracted from')
     args=parser.parse_args(argv)
+    if args.command=='dedupe':
+        result=deduplicate_results(args.directory,args.out,source_label=args.source_label,source_sha256=args.source_sha256)
+        print(_json({k:result[k] for k in ('original_rows','unique_configurations','excluded_duplicates',
+                                           'excluded_with_differing_gameplay')}))
+        return 0
     if args.command=='run':
         path=Path(args.config); result=run_evaluation(load_config(path),args.out,config_source=path.read_text(encoding='utf-8'))
         print(_json({'status':result['status'],'matches':result['completed_matches']}))

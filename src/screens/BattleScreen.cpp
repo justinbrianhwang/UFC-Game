@@ -67,6 +67,7 @@ void BattleScreen::resetPresentation() {
     replayAcc_ = 0.0;
     replayEndTimer_ = 0.0f;
     replayReported_ = false;
+    if (replay_) game_.replayStatus().started();   // a new replay run: until it finishes it counts as interrupted
     lastReadText_.clear();
     readFlash_ = 0.0f;
     adviceRound_ = -1;
@@ -350,7 +351,7 @@ void BattleScreen::updateReplay(float dt, float playbackScale) {
             TraceLog(ok ? LOG_INFO : LOG_WARNING, "REPLAY: finished %d/%d steps, verified=%d, mismatch_at=%d, over=%d",
                      replay_->stepIndex(), replay_->stepCount(), replay_->verified() ? 1 : 0, replay_->mismatchAt(),
                      match_->isOver() ? 1 : 0);
-            game_.setExitCode(ok ? 0 : 3);
+            game_.replayStatus().finished(replay_->stepIndex(), replay_->stepCount(), replay_->verified());
         }
         replayEndTimer_ += dt;
         if (replayEndTimer_ > (match_->isOver() ? 4.2f : 2.0f)) {

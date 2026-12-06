@@ -9,11 +9,12 @@
 #include "raylib.h"
 #include "Match.h"
 #include "PlayerProfile.h"
+#include "ReplayStatus.h"
 #include "ReplayTrace.h"
 #include <memory>
 #include <string>
 
-constexpr const char* kGameVersion = "2.2.0";
+constexpr const char* kGameVersion = "2.2.1";
 
 // Command-line options (see main.cpp).
 struct GameOptions {
@@ -64,8 +65,10 @@ public:
 
     void run();
     void requestExit() { exitRequested_ = true; }
-    int exitCode() const { return exitCode_; }
+    // Process exit code: the ordinary code, or the ReplayExit status when --replay was given.
+    int exitCode() const { return replayStatus_.exitCode(exitCode_); }
     void setExitCode(int code) { exitCode_ = code; }
+    ReplayCompletion& replayStatus() { return replayStatus_; }
     void toggleFullscreen();
 
     ResourceManager& resources() { return *resources_; }
@@ -109,6 +112,7 @@ private:
     std::unique_ptr<ScreenManager> screens_;   // destroyed first (declared last)
     bool exitRequested_ = false;
     int exitCode_ = 0;
+    ReplayCompletion replayStatus_;
     bool replayPending_ = false;
     float time_ = 0.0f;
 };

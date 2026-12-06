@@ -1,4 +1,4 @@
-# Python Agent SDK 2.2.0
+# Python Agent SDK 2.2.1
 
 This is an unofficial, non-commercial research and education platform. It is not
 endorsed by UFC, Zuffa, TKO, or any athlete. Apache-2.0 covers original code, not
@@ -13,15 +13,15 @@ The combat implementation is the C++17 `ufc_core`; Python does not implement com
 The SDK needs no raylib, window, display server, audio device, or game installation.
 The ordinary game has `UFC_BUILD_PYTHON=OFF` and does not require Python.
 
-### Supported and tested platforms (v2.2.0)
+### Supported and tested platforms (v2.2.1)
 
 | Platform | Python | Wheel on the release page | Tested in a fresh virtual environment |
 |---|---|---|---|
-| Windows 10/11 x64 | 3.11 | `ufc_env-2.2.0-cp311-cp311-win_amd64.whl` | install + 42 SDK tests, + 2 training tests with SB3 |
-| Windows 10/11 x64 | 3.13 | `ufc_env-2.2.0-cp313-cp313-win_amd64.whl` | install + 42 SDK tests |
-| Ubuntu 24.04 x86_64 | 3.11 | `ufc_env-2.2.0-cp311-cp311-linux_x86_64.whl` | install + 42 SDK tests |
-| Ubuntu 24.04 x86_64 | 3.12 | `ufc_env-2.2.0-cp312-cp312-linux_x86_64.whl` | install + 42 SDK tests, + 2 training tests with SB3 |
-| other (source) | 3.11+ | `ufc_env-2.2.0.tar.gz` (sdist) | the wheels above were built from this sdist |
+| Windows 10/11 x64 | 3.11 | `ufc_env-2.2.1-cp311-cp311-win_amd64.whl` | install + 42 SDK tests, + 2 training tests with SB3 |
+| Windows 10/11 x64 | 3.13 | `ufc_env-2.2.1-cp313-cp313-win_amd64.whl` | install + 42 SDK tests |
+| Ubuntu 24.04 x86_64 | 3.11 | `ufc_env-2.2.1-cp311-cp311-linux_x86_64.whl` | install + 42 SDK tests |
+| Ubuntu 24.04 x86_64 | 3.12 | `ufc_env-2.2.1-cp312-cp312-linux_x86_64.whl` | install + 42 SDK tests, + 2 training tests with SB3 |
+| other (source) | 3.11+ | `ufc_env-2.2.1.tar.gz` (sdist) | the wheels above were built from this sdist |
 
 The Linux wheels are plain `linux_x86_64` wheels built with GCC 13 on Ubuntu 24.04 (glibc 2.39);
 they are not manylinux wheels and are not expected to load on older distributions. On other Linux
@@ -32,7 +32,7 @@ the Microsoft C++ runtime dynamically (`/MD`), which is installed with Python it
 
 ```powershell
 py -3.11 -m venv .venv
-.venv\Scripts\python.exe -m pip install https://github.com/justinbrianhwang/UFC-Game/releases/download/v2.2.0/ufc_env-2.2.0-cp311-cp311-win_amd64.whl
+.venv\Scripts\python.exe -m pip install https://github.com/justinbrianhwang/UFC-Game/releases/download/v2.2.1/ufc_env-2.2.1-cp311-cp311-win_amd64.whl
 .venv\Scripts\python.exe -c "import ufc_env, ufc_env._core as c; print(ufc_env.__version__, c.build_id())"
 ```
 
@@ -40,7 +40,7 @@ py -3.11 -m venv .venv
 
 ```bash
 python3.12 -m venv .venv
-.venv/bin/python -m pip install https://github.com/justinbrianhwang/UFC-Game/releases/download/v2.2.0/ufc_env-2.2.0-cp312-cp312-linux_x86_64.whl
+.venv/bin/python -m pip install https://github.com/justinbrianhwang/UFC-Game/releases/download/v2.2.1/ufc_env-2.2.1-cp312-cp312-linux_x86_64.whl
 .venv/bin/python -c "import ufc_env, ufc_env._core as c; print(ufc_env.__version__, c.build_id())"
 ```
 
@@ -56,7 +56,7 @@ Training extra (Stable-Baselines3 + PyTorch, CPU build shown):
 ```bash
 python -m pip install build
 python -m build                    # sdist, then a wheel built from that sdist
-python -m pip install dist/ufc_env-2.2.0-*.whl
+python -m pip install dist/ufc_env-2.2.1-*.whl
 ```
 
 Set `UFC_GIT_DESCRIBE` (for example to the release commit) when building from the sdist; otherwise
@@ -229,6 +229,17 @@ Native adaptive history and recurrent states do not survive independent matches.
 Use independent sessions per worker. A single native session/controller must not
 be accessed concurrently from multiple threads. C++ stepping releases the GIL.
 
+**Gymnasium automatic resets (fixed in 2.2.1).** `UFCGymEnv.reset(seed=n)` plays episode seed `n`
+(unchanged) and also (re)initialises the wrapper RNG `env.np_random`. `reset()` without a seed now draws
+the next episode seed from that RNG, as Gymnasium specifies: two environments reset with the same seed
+and the same reset schedule play the same sequence of episodes, and each automatic reset advances the
+sequence. An environment that was never seeded initialises its RNG from OS entropy on its first reset.
+`info["seeds"]["episode_seed_source"]` is `"explicit"` or `"wrapper_rng"`. In 2.2.0 an unseeded
+`reset()` after a seeded one drew fresh OS entropy, so multi-episode runs that relied on automatic resets
+were not reproducible. Runs that passed an explicit seed to every reset were not affected - this includes
+`examples/train_ppo.py` (its `TrainingSeeds` wrapper passes explicit episode seeds) and every `ufc-eval`
+match. `MatchSession.reset(None)` keeps its documented "new random match" behaviour.
+
 ## Gymnasium, PettingZoo and episode categories
 
 `UFCGymEnv(fighter_a=0, fighter_b=1, side=0, opponent=agent_or_spec, rounds=3,
@@ -285,7 +296,21 @@ indices or roster IDs; `"all"` expands to all eight. `fighters` is a shared shor
 for both lists. Per-matchup side_swap/fighter_swap override global settings.
 Fighter pairs are a Cartesian product. Fighter swapping exchanges agent assignments;
 side swapping changes physical sides while each agent retains its assigned fighter.
-Mirror fighter swaps are deduplicated. Match IDs are stable `m000000` etc. Traces can
+With overlapping fighter lists the Cartesian product already contains both assignments of every
+pair, so `fighter_swap = true` would describe the same gameplay twice.
+
+**Duplicate gameplay (2.2.1).** Every job gets a `gameplay_id`: a hash of what is actually simulated -
+per physical side the agent's spec (not its table name), the assigned fighter and the policy seed,
+plus the root seed, rounds, max_steps and reward config. Loop indices, pair and match ids are not part
+of it. The optional top-level key `duplicates` decides what happens to a repeat:
+`"drop"` (default) keeps the first occurrence and lists the rest in `manifest.json` under
+`duplicate_gameplay`; `"error"` rejects the configuration with an explanation; `"keep_for_timing"` runs
+the repeat but marks it `duplicate_of`, and summaries exclude it from all outcome statistics
+(`timing_repeats_excluded`). Different opponents or policy configurations are never merged.
+Pair ids name the assignment actually played (`p<matchup>-a<fighter>-b<fighter>-s<seed index>`), so each
+pair holds exactly the two side assignments. Match IDs are deterministic `m000000`, numbered after
+duplicates are removed (configurations that produced duplicates in 2.2.0 get different numbers now;
+`record_traces` refers to the new numbering). Traces can
 be `"none"`, `"all"`, or a list of these IDs. Relative checkpoint/manifest paths in
 TOML resolve relative to that config file.
 
@@ -360,23 +385,59 @@ Torch's RNG itself is process-global. Inference never trains or updates weights.
 
 ## Measured results and reproducibility limits
 
-Everything below was actually run for v2.2.0 on one Windows 11 x64 machine (CPU only, MSVC 19.44 /
+The matches below were simulated with v2.2.0 (2.2.1 does not change combat; a re-run of 128 reference matches reproduced them exactly) on one Windows 11 x64 machine (CPU only, MSVC 19.44 /
 19.50, Python 3.11) unless marked Ubuntu. These are local measurements, not a leaderboard. The native
 AI is a **privileged reference opponent** (it reads more than the public observation), so none of
 these numbers is an equal-information comparison between algorithms.
 
-### Reference benchmark: scripted agent vs native AI
+### Reference benchmark: scripted agent vs native AI (corrected in 2.2.1)
 
-`ufc-eval run examples/benchmark_reference.toml` - fighters {0,3,5,7} crossed with fighter swaps,
-3 held-out test seeds, every pairing also with sides swapped: 168 matches per opponent, 672 total,
-all natural (0 truncated, 0 failed); 8 min 37 s wall time.
+The v2.2.0 configuration (`fighters_a = fighters_b = [0, 3, 5, 7]` with `fighter_swap = true`) scheduled
+**672 executions** but only **384 unique gameplay configurations**: 96 were executed once and 288 twice,
+and every duplicate pair produced identical outcomes, durations, steps, statistics and returns. The 672
+executions really ran; the error was counting the 288 repeats as additional evidence. 2.2.1 sets
+`fighter_swap = false` in `examples/benchmark_reference.toml` (384 unique matches, 96 per opponent) and
+the scheduler now removes such repeats.
 
-| Opponent (native AI) | Scripted W / D / L | Scripted win rate (Wilson 95 %) |
-|---|---|---|
-| Easy | 148 / 0 / 20 | 0.881 [0.823, 0.922] |
-| Normal | 32 / 0 / 136 | 0.190 [0.138, 0.257] |
-| Hard | 0 / 0 / 168 | 0.000 [0.000, 0.022] |
-| Hard, adaptive | 0 / 0 / 168 | 0.000 [0.000, 0.022] |
+The corrected figures below are a **derived dataset** from the original v2.2.0 rows - nothing was
+re-simulated, and the matches keep their original v2.2.0 engine/build provenance. Each unique
+configuration is counted once; 384 unique configurations are not automatically 384 independent
+statistical samples (the Wilson intervals treat each retained match as one observation).
+
+| Opponent (native AI) | v2.2.0 report (672 executions) | Corrected (384 unique configurations) | Corrected win rate (Wilson 95 %) |
+|---|---|---|---|
+| Easy | 148 / 0 / 20 (88.1 %) | **86 / 0 / 10** | **89.58 %** [0.819, 0.942] |
+| Normal | 32 / 0 / 136 (19.0 %) | **20 / 0 / 76** | **20.83 %** [0.139, 0.300] |
+| Hard | 0 / 0 / 168 | **0 / 0 / 96** | 0 % [0.000, 0.038] |
+| Hard, adaptive | 0 / 0 / 168 | **0 / 0 / 96** | 0 % [0.000, 0.038] |
+
+Side-swapped pairs (corrected): 192 complete pairs; mean scripted-minus-native score -0.448, paired
+bootstrap 95 % [-0.573, -0.323] (v2.2.0 report: 336 "pairs", -0.464 [-0.560, -0.375]). Finish methods
+(corrected): 378 KO, 6 TKO. Per opponent: Easy +0.79 [0.63, 0.96], Normal -0.58 [-0.79, -0.33],
+Hard and Hard adaptive -1.00 (48 pairs each).
+
+**Auditing the correction.** The release asset `ufc_env-2.2.1-example-results.zip` contains
+`corrected/benchmark_reference/` with `correction.json` (source release, SHA-256 of the source
+artifact `ufc_env-2.2.0-example-results.zip` = `c3ecb0c6a26ae8c32f7542ac4d3aea51535bed897745b64218e416bdfc92a8cb`,
+the removal rule, 672 original rows, 384 retained, 288 excluded, 0 excluded with differing gameplay, and
+the retained/excluded match ids), `matches.jsonl` (retained rows, unchanged apart from `gameplay_id`),
+`excluded_duplicates.jsonl` (each excluded row with `duplicate_of` and `identical_gameplay`), the
+untouched `source_manifest.json`, and regenerated summaries. The raw v2.2.0 data is included unchanged
+under `original/`. To reproduce the correction:
+
+```bash
+ufc-eval dedupe original/eval_runs/benchmark_reference --out my_corrected \
+  --source-label "UFC-Game v2.2.0 example results" \
+  --source-sha256 c3ecb0c6a26ae8c32f7542ac4d3aea51535bed897745b64218e416bdfc92a8cb
+```
+
+As an execution check of the corrected scheduler, one seed of the corrected configuration (128 matches)
+was re-run with 2.2.1: no duplicates were scheduled and all 128 matches reproduced the corresponding
+corrected v2.2.0 rows exactly (same gameplay id, outcome, method, round, duration, steps, statistics and
+returns).
+
+The PPO evaluations below did **not** contain duplicate configurations (140 of 140 and 40 of 40 rows are
+unique) and are unchanged.
 
 ### Example training run: PPO + MLP (Stable-Baselines3)
 
@@ -414,18 +475,23 @@ test seeds only:
 Against unseen opponent fighters it won 10/10 against fighters 3, 4 and 5, 6/10 against 2 and 7, and
 0/10 against fighter 6 (Oliveira, all losses by submission).
 
-Interpretation: the policy learned to beat the opponent it was trained against, transfers partly to
-Normal and to other fighters, but **overfits**: it loses every match on points to the simple scripted
-agent and every match against Hard. This demonstrates the complete train / save / reload / evaluate
-workflow; it is not a strong or general fighter and PPO is not claimed to be a good algorithm for this
-game. Self-play, opponent pools, recurrent policies and longer training are natural next experiments.
+Interpretation: the checkpoint performed well against its training opponent on unseen seeds, but
+generalization to other opponent policies and some fighter matchups was limited (0/10 against Hard,
+0/10 on points against the scripted agent, 0/10 against fighter 6). The run demonstrates the complete
+train / save / reload / evaluate workflow; it makes no claim about how well PPO, or any other algorithm,
+can do in this environment.
 Inference latency of the MLP policy: mean 0.72 ms per action, maximum 58 ms (wall clock, CPU; it never
 affects simulated time).
 
-An earlier 100,000-timestep run with the terminal reward only (`runs/ppo_easy_100k`, 218.8 s) lost all
+The two example runs differ in several settings at once (reward shaping, timesteps, seeds), so the
+difference between them cannot be attributed to any single factor. An earlier 100,000-timestep run with the terminal reward only (`runs/ppo_easy_100k`, 218.8 s) lost all
 4 of its held-out matches.
 
-### Automated verification
+### Automated verification (v2.2.0 release, historical)
+
+These are the checks recorded for the v2.2.0 artifacts. The 2.2.1 checks are listed in
+[SDK_VERIFICATION.md](SDK_VERIFICATION.md#v221-release-verification) and in the 2.2.1 release notes.
+
 
 | Check | Platform | Result |
 |---|---|---|
@@ -511,8 +577,20 @@ Executed (Windows, game built from this commit):
 ```
 
 Options: `--replay-speed X` (control steps per rendered 1/60 s; `Tab` cycles 1x/2x/4x while
-watching), `--replay-exit` (close when finished; exit code 0 = verified, 3 = mismatch, 2 = the trace
-could not be loaded). `Esc` pauses (resume / restart replay / main menu).
+watching) and `--replay-exit` (close when finished). `Esc` pauses (resume / restart replay / main menu).
+
+Exit codes of a `--replay` run (since 2.2.1; also returned by `ufc-watch --wait`):
+
+| Code | Meaning |
+|---|---|
+| 0 | every recorded step was replayed and every state hash matched |
+| 2 | the trace could not be loaded (missing, garbled, truncated, unknown schema) |
+| 3 | a state hash did not match; the replay stopped at that step |
+| 4 | the replay was interrupted before its last step (window closed, main menu, ...) |
+
+The code describes the most recent replay run (restarting or re-watching starts a new run). A game
+started without `--replay` keeps its ordinary exit code (0). In 2.2.0, closing the window before the end
+also returned 0, so 0 did not guarantee a complete replay; 2.2.1 tracks completion explicitly.
 
 From Python, `ufc-watch` launches the game with those options:
 

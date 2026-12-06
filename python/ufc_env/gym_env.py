@@ -4,6 +4,7 @@ from copy import deepcopy
 import time
 from typing import Any
 import gymnasium as gym
+import numpy as np
 from .core import MatchSession
 from .schema import action_space, observation_space
 
@@ -22,10 +23,26 @@ class UFCGymEnv(gym.Env):
         self.observation_space = observation_space(); self.action_space = action_space()
 
     def reset(self, *, seed=None, options=None):
+        """Standard Gymnasium seeding.
+
+        ``reset(seed=n)`` (re)initialises the wrapper RNG ``self.np_random`` and plays episode seed ``n``
+        (explicit seeds, including 0, behave exactly as before). ``reset()`` without a seed draws the next
+        episode seed from that RNG, so two environments created and reset with the same seed schedule play
+        the same sequence of episodes; an environment that was never seeded initialises its RNG from OS
+        entropy on the first reset. ``MatchSession.reset(None)`` itself is unchanged.
+        """
         super().reset(seed=seed)
-        observations = self.session.reset(seed)
+        if seed is None:
+            episode_seed = int(self.np_random.integers(0, 2**64, dtype=np.uint64))
+            source = "wrapper_rng"
+        else:
+            episode_seed = seed
+            source = "explicit"
+        observations = self.session.reset(episode_seed)
         self.action_space.seed(self.session.seeds["root"])
-        return observations[self.side].vector.copy(), {"seeds": deepcopy(self.session.seeds)}
+        seeds = deepcopy(self.session.seeds)
+        seeds["episode_seed_source"] = source
+        return observations[self.side].vector.copy(), {"seeds": seeds}
 
     def step(self, action):
         if self.session.category != "running": raise RuntimeError("Reset before stepping")

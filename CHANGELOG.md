@@ -1,5 +1,32 @@
 ﻿# Changelog
 
+## 2.2.1 - Evaluation & Reproducibility Fixes
+
+### Fixed
+- **Duplicate gameplay in evaluation schedules.** Overlapping fighter lists combined with
+  `fighter_swap = true` scheduled identical gameplay twice. The v2.2.0 reference benchmark ran 672
+  executions of only 384 unique configurations (288 repeats with identical results) and reported the
+  repeats as additional matches. The scheduler now identifies each job by a canonical `gameplay_id`
+  and drops repeats by default (`duplicates = "drop" | "error" | "keep_for_timing"`); pair ids name the
+  assignment actually played. `examples/benchmark_reference.toml` now uses `fighter_swap = false`
+  (384 unique matches).
+- **Corrected reference results** (derived from the original v2.2.0 rows, not re-simulated): scripted
+  agent vs native AI Easy 86/96 (89.58 %), Normal 20/96 (20.83 %), Hard 0/96, Hard adaptive 0/96
+  (v2.2.0 report: 148/168, 32/168, 0/168, 0/168). New `ufc-eval dedupe` derives such corrected
+  datasets with full provenance. The PPO evaluations had no duplicates and are unchanged.
+- **Gymnasium automatic resets.** `UFCGymEnv.reset()` without a seed drew OS entropy instead of using
+  the environment's seeded `np_random`; it now derives the next episode seed from that RNG, so seeded
+  multi-episode runs are reproducible. Explicit-seed resets (including `examples/train_ppo.py` and all
+  `ufc-eval` matches) behave exactly as before.
+- **Replay exit status.** Closing the game before a `--replay` finished returned 0, the "verified"
+  code. Replay completion is now tracked explicitly: 0 verified, 2 load failure, 3 mismatch,
+  4 interrupted. Games started without `--replay` keep exit code 0.
+
+### Compatibility
+- Observation schema 1, action schema 1, `reward_v1` and trace schema 1 are unchanged; v2.2.0
+  checkpoints and traces load and replay with 2.2.1. Combat, fighter stats, damage, input buffering
+  and save files are unchanged.
+
 ## 2.2.0 - Python Agent SDK and Automated Evaluation
 
 ### Added

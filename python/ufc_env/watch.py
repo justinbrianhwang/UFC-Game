@@ -2,7 +2,10 @@
 
 The game re-simulates the trace through the same FightEnv the SDK used and checks every recorded
 state hash while rendering (``--replay``). Exit codes of the game (returned with ``--wait``):
-0 = every step reproduced, 3 = a state hash mismatch, 2 = the trace could not be loaded.
+  0  every recorded step was replayed and every state hash matched
+  2  the trace could not be loaded
+  3  a state hash did not match (the replay stopped at that step)
+  4  the replay was interrupted before its last step (window closed, main menu, ...)
 """
 import argparse
 import os
@@ -28,7 +31,8 @@ def main(argv=None) -> int:
     parser.add_argument('--speed', type=float, default=None, help='control steps per rendered 1/60 s (e.g. 2)')
     parser.add_argument('--exit-when-done', action='store_true', help='close the game when the replay ends')
     parser.add_argument('--wait', action='store_true',
-                        help='wait for the game and return its exit code (implies --exit-when-done)')
+                        help='wait for the game and return its exit code: 0 verified, 2 load failure, '
+                             '3 mismatch, 4 interrupted (implies --exit-when-done)')
     args = parser.parse_args(argv)
     if not args.game:
         parser.error('Pass --game PATH_TO_EXE or set UFC_GAME')
