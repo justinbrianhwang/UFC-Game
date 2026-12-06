@@ -9,6 +9,8 @@
 #include "RecordsScreen.h"
 #include "ResultScreen.h"
 #include "SettingsScreen.h"
+#include "TournamentScreen.h"
+#include "KeyBindingsScreen.h"
 
 namespace {
 constexpr float kFadeSpeed = 4.0f;   // 0.25 s each way
@@ -36,6 +38,8 @@ std::unique_ptr<Screen> ScreenManager::create(ScreenId id) {
         case ScreenId::Championship: return std::make_unique<ChampionshipScreen>(game_);
         case ScreenId::Records: return std::make_unique<RecordsScreen>(game_);
         case ScreenId::Settings: return std::make_unique<SettingsScreen>(game_);
+        case ScreenId::Tournament: return std::make_unique<TournamentScreen>(game_);
+        case ScreenId::KeyBindings: return std::make_unique<KeyBindingsScreen>(game_);
     }
     return std::make_unique<MainMenuScreen>(game_);
 }

@@ -34,12 +34,20 @@ const char* methodShort(FinishMethod m) {
 }
 }  // namespace
 
-void RecordsScreen::onEnter() { game_.audio().playMusic("menu_music", 0.45f); }
+void RecordsScreen::onEnter() {
+    game_.audio().playMusic("menu_music", 0.45f);
+    if (game_.options().capture && game_.captureTag() == "achievements") page_ = 1;
+}
 
 void RecordsScreen::update(float dt) {
     time_ += dt;
     InputManager& in = game_.input();
     const int n = FighterFactory::count();
+    if (in.pressed(KEY_TAB) || in.pressed(KEY_Q) || in.pressed(KEY_E) ||
+        IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_1) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_TRIGGER_1)) {
+        page_ = 1 - page_;
+        game_.audio().play("ui_move", 0.6f);
+    }
     if (in.navRight()) cursor_ = (cursor_ + 1) % n;
     if (in.navLeft()) cursor_ = (cursor_ + n - 1) % n;
     if (in.navDown() || in.navUp()) cursor_ = (cursor_ + 4) % n;
@@ -171,12 +179,42 @@ void RecordsScreen::drawMastery(float x, float y, float w, float h) {
     }
 }
 
+void RecordsScreen::drawAchievements(float x, float y, float w, float h) {
+    const PlayerProfile& p = game_.profile();
+    const auto& list = achievementList();
+    const int cols = 4;
+    const int rows = (static_cast<int>(list.size()) + cols - 1) / cols;
+    const float gap = 14;
+    const float cw = (w - gap * (cols - 1)) / cols;
+    const float ch = std::min(150.0f, (h - gap * (rows - 1)) / std::max(1, rows));
+    for (size_t i = 0; i < list.size(); ++i) {
+        float cx = x + (i % cols) * (cw + gap);
+        float cy = y + (i / cols) * (ch + gap);
+        const bool on = p.isUnlocked(list[i].id);
+        DrawRectangle((int)cx, (int)cy, (int)cw, (int)ch, on ? ui::fade(ui::kPanel, 0.95f) : ui::fade(ui::kPanel, 0.6f));
+        DrawRectangle((int)cx, (int)cy, 6, (int)ch, on ? ui::kGold : ui::kDim);
+        ui::text(list[i].title, cx + 24, cy + 14, 28, on ? ui::kWhite : ui::kDim, ui::Align::Left, true);
+        ui::text(list[i].description, cx + 24, cy + 54, 20, on ? ui::kGray : ui::kDim);
+        if (on) {
+            auto it = p.unlockedAchievements().find(list[i].id);
+            ui::text("UNLOCKED " + (it != p.unlockedAchievements().end() ? it->second : std::string()), cx + 24,
+                     cy + ch - 34, 18, ui::kGold, ui::Align::Left, true, 2.0f);
+        } else {
+            ui::text("LOCKED", cx + 24, cy + ch - 34, 18, ui::kDim, ui::Align::Left, true, 2.0f);
+        }
+    }
+}
+
 void RecordsScreen::draw() {
     game_.art().drawMenuBackdrop(time_);
     const float W = kVirtualWidth, H = kVirtualHeight;
-    drawCareer(40, 150, 720, 330);
-    drawHistory(40, 500, 720, 470);
-    drawMastery(790, 150, 1090, 780);
+    if (page_ == 0) {
+        drawCareer(40, 150, 720, 330);
+        drawHistory(40, 500, 720, 470);
+        drawMastery(790, 150, 1090, 780);
+    } else {
+        drawAchievements(40, 150, W - 80, 820);
+    }
 
     DrawRectangle(0, 0, (int)W, 120, ui::fade(BLACK, 0.85f));
     DrawRectangle(0, 118, (int)W, 3, ui::kRed);
@@ -186,6 +224,20 @@ void RecordsScreen::draw() {
     DrawRectangle(0, (int)H - 50, (int)W, 50, ui::fade(BLACK, 0.85f));
     ui::keyCap(60, H - 44, "A/D", 34);
     ui::text("BROWSE FIGHTERS", 140, H - 40, 22, ui::kGray);
-    ui::keyCap(400, H - 44, "ESC", 34);
-    ui::text("BACK", 480, H - 40, 22, ui::kGray);
+    ui::keyCap(400, H - 44, "TAB", 34);
+    ui::text("SWITCH PAGE", 480, H - 40, 22, ui::kGray);
+    ui::keyCap(680, H - 44, "ESC", 34);
+    ui::text("BACK", 760, H - 40, 22, ui::kGray);
+    // page tabs
+    const char* tabs[] = {"CAREER", "ACHIEVEMENTS"};
+    for (int i = 0; i < 2; ++i) {
+        float tx = W - 660 + i * 310.0f;
+        Rectangle r{tx, 40, 290, 46};
+        ui::slantRect(tx, 40, 290, 46, 14, page_ == i ? ui::kRed : ui::kPanelLight);
+        std::string label = i == 1 ? std::string(tabs[i]) + "  " + std::to_string(game_.profile().unlockedCount()) + "/" +
+                                         std::to_string(achievementList().size())
+                                   : tabs[i];
+        ui::text(label, tx + 152, 48, 26, ui::kWhite, ui::Align::Center, true);
+        if (game_.input().hover(r) && game_.input().clicked()) page_ = i;
+    }
 }

@@ -44,14 +44,25 @@ private:
     void drawPause();
 
     Match* match_ = nullptr;
-    struct KeyHint { const char* key; const char* action; };
+    struct KeyHint { std::string key; std::string action; };
     FighterCommand playerCommand(int side, float dt);
-    void drawKeyStrip(const KeyHint* keys, int n, float x, float y, bool alignRight);
-    const char* specialKey(int side) const;
+    float drawKeyStrip(const KeyHint* keys, int n, float x, float y, bool alignRight);   // returns end x
+    std::string specialKey(int side) const;
+    void drawAdaptiveReads();
+    void drawCornerAdvice(float x, float y, float w, float a);
+    void cycleSpeed();
 
     std::unique_ptr<AIController> demoAI_;   // --demo / --capture: AI plays the player side
     std::unique_ptr<AIController> demoAI2_;  // ... and player 2's side in versus
     std::array<SimpleControls, 2> simple_;
+    // adaptive AI HUD
+    std::string lastReadText_;
+    float readFlash_ = 0.0f;
+    // corner advice cached per break
+    int adviceRound_ = -1;
+    std::array<std::vector<std::string>, 2> advice_;
+    // spectator playback speed (1x / 2x / 4x)
+    float spectateSpeed_ = 1.0f;
     std::array<AnimationController, 2> anim_;
     std::array<float, 2> hpGhost_{100, 100};
     std::array<std::string, 2> comboText_;

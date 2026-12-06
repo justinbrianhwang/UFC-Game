@@ -1,0 +1,249 @@
+# Fighting simulation research platform
+
+The game will never be commercialized. Its long-term purpose is a fighting-simulation
+research platform for adaptive policies, reinforcement learning, reproducible experiments,
+and interpretable fighter behavior. `ufc_core` is C++17 and has no raylib dependency.
+The game, tournaments, tools, and future agents share the same combat implementation.
+The v2.1.0 content update changes behavior and observability, not damage, attack data,
+fighter attributes, or special moves.
+
+## Reproducibility
+
+- Use an explicit **nonzero** seed, the same commands, and the same sequence of time
+  steps. Match seed zero retains the game's existing random-seed convention.
+- Replays are exact within the same executable and floating-point environment. Do not
+  assume bitwise equality across standard libraries or architectures: existing AI and
+  combat code uses standard-library random distributions and floating-point arithmetic.
+  Replacing those distributions would change the established v2.0.2 seed results.
+- `FightEnv::reset(seed)` constructs a fresh match. `Match::restart()` resets fighters,
+  statistics, habits, and AI state, but continues its RNG stream to produce a new rematch.
+  Two matches given identical seeds and identical restart schedules still agree.
+- `Match` substeps updates at at most 1/120 s. Use 1/60 s consistently for experiments;
+  different command rates/time steps are different experiments, not guaranteed replays.
+  Attack/dodge/special commands are edges on the first substep; movement and guard persist.
+- `simulateBout` uses external AI controllers at 60 Hz, with side seeds `2*seed+1`
+  and `2*seed+2` (unsigned arithmetic; a zero second seed is mapped to 2), and a versus
+  Match with the supplied seed. Controllers update only during Fighting, from the same
+  pre-command state. Built-in spectator AI updates at the Match substep frequency;
+  spectator mode is therefore not a replay of `simulateBout`.
+- Tournament seeding uses raw `mt19937` values and explicit Fisher-Yates swaps, so
+  bracket generation is independent of `shuffle`/distribution implementations.
+- Achievement dates intentionally use the local calendar and are outside simulation state.
+
+## Observations, commands, events
+
+`FighterObservation` includes position/facing, HP, stamina, head/body/leg damage,
+fighter state, attack phase/type/progress, special cooldown, and knockdowns suffered.
+`Observation` includes both fighters, distance, round number/limit, remaining round
+time, round phase, terminal flag, winner, finish method, and total fighting seconds.
+`attack` is meaningful only when `phase != AttackPhase::None`.
+
+`FighterCommand` contains movement direction, fast step, guard, slip, duck, attack
+edge/type, and special edge. These are the same actions used by the front end.
+An agent can inspect `FightEnv::match()` for statistics and habit models as well.
+The core exposes the full state; an experiment may mask opponent information to
+create a partially observed task.
+
+`FightEnv` forces versus on, training off, and spectate off. Each `step(a,b,dt)`
+returns the observation **after** applying commands and all queued events. The
+first step includes the initial `RoundStart`; subsequent steps drain each event
+exactly once. `done` means a real terminal fight result, not a caller-imposed cap.
+After termination, steps leave the observation frozen. Invalid/nonpositive dt
+does not advance Match, though queued events are still drained.
+
+```cpp
+#include "FightEnv.h"
+
+int main() {
+    MatchConfig config;
+    config.seed = 2100;
+    config.rounds = 3;
+    FightEnv env(0, 1, config);
+    Observation observation = env.reset(2100);
+    AIController opponent(env.match().fighter(1).profile().style,
+                          Difficulty::Hard, 4202);
+    opponent.setAdaptive(true);
+    for (int frame = 0; frame < 900 * 60 && !observation.over; ++frame) {
+        FighterCommand action, response;
+        if (observation.roundPhase == RoundManager::Phase::Fighting) {
+            const auto& self = observation.fighters[0];
+            action.moveDir = observation.distance > 140
+                ? (self.x < observation.fighters[1].x ? 1.0f : -1.0f) : 0;
+            action.hasAttack = frame % 18 == 0;
+            action.attack = AttackType::Jab;
+            response = opponent.update(env.match().fighter(1),
+                                       env.match().fighter(0), 1.0f / 60);
+        }
+        StepResult result = env.step(action, response);
+        observation = result.observation;
+        // Consume result.events, compute reward, and record the transition here.
+    }
+}
+```
+
+To reset an experiment, reset its external controllers, action cadence, and recurrent
+agent state too; resetting the environment cannot reset objects it does not own.
+
+`simulateBout(a,b,difficultyA,difficultyB,seed,adaptive,rounds,cap)` returns winner
+side, method, current/end round, fighting seconds, both final statistics, and `capped`.
+The single adaptive argument applies to **both** controllers. For mixed policies,
+use FightEnv or a versus Match with separate controllers. The cap is simulation time
+including intros/breaks, rounded down to whole 60 Hz steps. Capped results have
+winner -1 and method None; distinguish them from terminal draws. Negative or
+nonfinite caps throw `std::invalid_argument`.
+
+## CSV trace and tools
+
+Build without graphics:
+
+```text
+cmake -S . -B build-core -DUFC_BUILD_GAME=OFF
+cmake --build build-core --config Release
+build-core/Release/logic_tests.exe
+build-core/Release/balance_sim.exe --quick
+build-core/Release/fight_env_demo.exe trace.csv
+```
+
+On single-configuration platforms the executables live directly in `build-core`.
+The demo uses roster 0 versus roster 1, Match seed 2100, a scripted jab agent,
+and adaptive Hard AI seed 4202. It writes one row per 1/60 s step, including
+intro/break and the terminal step, with classic-locale numbers and float round-trip precision.
+
+Column order (53 columns):
+
+1. `time`: simulation time including intros and breaks, after the step.
+2. `f0_` then `f1_` fields: `x, facing, health, stamina, head_damage, body_damage,
+   leg_damage, state, phase, attack, phase_progress, special_cooldown, knockdowns`.
+3. `distance, round, max_rounds, round_time_left, round_phase, over, winner, method,
+   fight_seconds`.
+4. `a0_` then `a1_` fields: `move, fast_step, guard, slip, duck, has_attack, attack, special`.
+5. `events`: a quoted CSV field, empty when no events occurred.
+
+Enums use their integer values in the contract headers; booleans are 0/1.
+Each event is `type|fighter|x|y|magnitude|attack|heavy|text`; events are separated by
+semicolons. Within text, backslash escapes backslash, pipe, semicolon, newline (`\n`),
+and carriage return (`\r`). CSV quotes are doubled. Parse CSV first, then split
+events/fields on unescaped separators. Commands are those submitted for that row's
+transition, and observations are its resulting state.
+
+`balance_sim` retains the existing corner, difficulty, duration, and human/survivor
+experiments. Forward-order AI fights without telemetry use `simulateBout`; swapped
+controller streams and frame telemetry retain the explicit loop. The new section
+reports adaptive Hard versus fixed Hard, both versus jab-masher/turtle/high-kicker,
+and changes in equal-Hard roster win rates. The habit probes share the previous
+human bot's 18-frame input cadence; the checked-in v2.0.2 tool contained the mixed
+SIMPLE human and survivor bots, so the three named habit probes were added explicitly.
+Full and quick sample counts and measured results are in [BALANCE.md](BALANCE.md).
+
+## Adaptive model
+
+Models observe both fighters in every mode during fighting. Guard/distance/movement
+use integrated time weights; started attacks and dodge starts use event weights.
+All decay with a 20-second half-life. Special chains count as one attack; buffered
+basic attacks count individually. Retreat counts voluntary walking/guard movement
+away from the opponent, excluding hit stun and knockback.
+
+Reads begin after six fighting seconds. Attack-based reads additionally need four
+observed starts and fade confidence when their remaining attack weight falls below
+four. Passive reads need no attacks, so a pure turtle is readable.
+
+| Read | Threshold | Full strength | Behavior modifier |
+| --- | --- | --- | --- |
+| CounterMashing | repeat share > .45; at least 15 attacks/min | .85 | Anticipate repeated strikes late in recovery; more slip/counters |
+| PunishGuard | guard time > .35 | .80 | More takedowns/clinch/body shots; closer preferred range |
+| RangeVsKicks | high-kick share > .25 | .65 | More range, guard through slow wind-ups, close jab intercepts, low kicks |
+| PressureRetreat | retreat share > .55; recent movement weight > 1 s | .95 | Closer preferred range, earlier fast-step pressure |
+| BaitDodges | dodges/min > 12 | 30 | More feints, delayed follow-up |
+| StuffTakedowns | grapple share > .30 | .70 | More space, defense on shots, recovery uppercuts |
+
+Strength rises linearly, is clamped to 0..1, then is scaled by difficulty:
+Easy .25, Normal .55, Hard .80, Champion 1.00. `activeReads()` filters scaled
+strengths below .15. Reads are strongest first with stable tie order. The style's
+AIStrategy still determines ordinary attacks, tempo, specials, and base range;
+adaptation modifies these choices and adds situational responses.
+
+## Front-end integration and persistent records
+
+- Mode priority is training, then spectate, then versus. Training has a stationary
+  side-1 controller; spectate has both controllers and ignores both input commands.
+  `ai(side)` returns null for human or invalid sides. `adaptiveAI` reaches every AI.
+- Call `cornerAdvice` during the break before the next round starts: per-round
+  counters reset when positions reset at BreakOver. Advice is deterministic, has
+  no duplicate lines, is limited by maxLines, and keeps each line at most 60 characters.
+- `CounterHit` increments the attacker's counter count. `PerfectDodge` increments
+  the **defender's** perfect-dodge count. Existing event semantics are preserved:
+  `event.fighter` for PerfectDodge still identifies the **attacker**, so use
+  `1 - event.fighter` when crediting a dodge from an event.
+- Damage taken is actual HP loss during contact resolution, including chip and
+  excluding overkill, between-round healing, or training-dummy restoration. Existing
+  dealt-damage/event magnitudes keep their original calculated-damage semantics.
+  Direct test/tool calls to `Fighter::takeDamage` outside Match are not Match events.
+- `specialMoves` remains specials **started**, not specials landed. Specialist uses
+  that existing statistic, as specified. Counter/dodge/damage totals survive round
+  resets and clear on full reset/restart.
+- Record the fight/versus match/title/tournament win once, then call
+  `evaluateAchievements(context)`. It returns only newly unlocked IDs and is
+  idempotent. It does not record fights or increment tournament wins itself.
+  Pass `own` or `report.stats` for per-fight achievements; a missing statistic
+  cannot qualify as a flawless fight. Set `spectated` only after watching a bout
+  to completion. Set championshipWon/tournamentWon only for the human's win.
+- Profile additions: `achievement.<id>=YYYY-MM-DD`, `tournament=<single line>`,
+  `tournament_wins=<count>`, `bind.<action>=<int>`, `knockout_wins=<count>`, and
+  `adaptive_ai=0/1` (the front-end preference, default true for older profiles).
+  Binding names allow ASCII letters, digits, underscore, dot and hyphen (1..80 chars).
+  Key codes remain opaque signed integers to the core. Unknown achievement IDs
+  survive load/save; unknown ordinary keys retain the existing ignored behavior.
+- A private lifetime knockout counter distinguishes KO/TKO from submission finishes.
+  Legacy files still load; their missing knockout counter starts at zero because
+  the truncated history cannot reconstruct lifetime KO/TKO wins reliably.
+- `resetRecords()` clears achievements, tournament state/wins, and knockout wins,
+  while preserving control/music/adaptive settings and key bindings.
+- Tournament `record()` requires the current bout, a valid entrant winner, a
+  decisive method, and round 1..5. Draw/None cannot advance a bracket; replay a
+  drawn/capped bout or explicitly apply a caller-defined decisive tiebreak. Serialized brackets regenerate entrants from the seed and
+  replay validated results in order; malformed data leaves the tournament inactive.
+
+## Achievement catalog
+
+Per-fight stat achievements can use a human's versus stats if the caller supplies
+them; watched AI statistics never qualify. Win conditions below mean a human win
+against the computer. Persistent totals are updated by record methods before evaluation.
+
+| Stable ID | Title | Condition |
+| --- | --- | --- |
+| first_win | FIRST BLOOD | First win against the computer |
+| ko_artist | KO ARTIST | 10 lifetime KO/TKO wins; submissions excluded |
+| flawless | FLAWLESS | Win with strictly less than 10 HP damage taken |
+| comeback | COMEBACK | Win after suffering at least one knockdown |
+| combo_master | COMBO MASTER | Longest combo at least 5 in one fight |
+| untouchable | UNTOUCHABLE | At least 3 perfect dodges in one fight |
+| counter_puncher | COUNTER PUNCHER | At least 5 counter hits in one fight |
+| go_the_distance | GO THE DISTANCE | Win by decision |
+| five_round_war | FIVE ROUND WAR | Win a title fight by decision in round 5 |
+| champion | CHAMPION | Championship won, or a recorded title |
+| tournament_winner | TOURNAMENT WINNER | Tournament won, or a recorded tournament win |
+| globetrotter | GLOBETROTTER | At least one recorded win with every roster fighter |
+| legend | LEGEND | Any fighter reaches mastery level 10 |
+| giant_killer | GIANT KILLER | Win against Champion difficulty |
+| outsmart | OUTSMART | Win against adaptive Hard or Champion AI |
+| rival_night | RIVAL NIGHT | 10 recorded local versus matches |
+| sharpshooter | SHARPSHOOTER | At least 70% accuracy over at least 20 attempts |
+| leg_kicker | LEG KICKER | At least 15 leg strikes landed in one fight |
+| specialist | SPECIALIST | Win with specialMoves >= 3 (specials started) |
+| spectator | SPECTATOR | Watch a bout to completion |
+
+## Future Python / reinforcement-learning adapter
+
+A future pybind11 or C ABI layer can wrap reset/step and copy plain observations,
+commands and events without exposing rendering. Map continuous movement and discrete
+action edges into FighterCommand, then return observations, an experiment-defined
+reward, `terminated = done`, and a separate `truncated` flag for the step budget.
+Do not combine truncation with a terminal draw. Define reward from HP/statistic
+deltas and terminal outcomes; store the reward definition alongside the experiment.
+
+Use one environment and external controller set per worker with explicit seeds.
+Store roster IDs, controller difficulty/adaptation, config, code/build version, seed,
+dt, action sequence and observation/event trace with each run. Include opponent
+policy identity and any mastery bonuses; set bonuses to zero for comparable balance
+experiments. A learned policy replaces a command producer, not the combat rules.
+No Python binding or training framework dependency is required by this update.

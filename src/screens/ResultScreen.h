@@ -3,6 +3,7 @@
 #include "PlayerProfile.h"
 #include "Screen.h"
 #include <string>
+#include <vector>
 
 // After the fight: winner, method, statistics, mastery XP gained and (championship) progress.
 // The fight is written to the player profile once, when the screen is entered.
@@ -31,4 +32,6 @@ private:
     int fighter_ = 0;
     std::string champMessage_;    // championship status line
     bool becameChampion_ = false;
+    std::vector<std::string> newAchievements_;   // unlocked by this fight (toast)
+    void drawAchievementToasts();
 };

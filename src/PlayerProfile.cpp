@@ -16,6 +16,19 @@ bool validFighter(int fighter) { return fighter >= 0 && fighter < PlayerProfile:
 bool isFinish(FinishMethod method) {
     return method == FinishMethod::KO || method == FinishMethod::TKO || method == FinishMethod::Submission;
 }
+bool safeKey(const std::string& key) {
+    return !key.empty() && key.size() <= 80 && std::all_of(key.begin(), key.end(), [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-';
+    });
+}
+bool validDate(const std::string& date) {
+    if (date.size() != 10 || date[4] != '-' || date[7] != '-') return false;
+    for (std::size_t i = 0; i < date.size(); ++i)
+        if (i != 4 && i != 7 && (date[i] < '0' || date[i] > '9')) return false;
+    const int year = std::stoi(date.substr(0, 4)), month = std::stoi(date.substr(5, 2)), day = std::stoi(date.substr(8, 2));
+    const int days[]{31, 28 + (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    return year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1];
+}
 int addCount(int a, int b) {
     return static_cast<int>(std::min(static_cast<long long>(a) + b,
                                      static_cast<long long>(std::numeric_limits<int>::max())));
@@ -51,6 +64,8 @@ ProgressGain PlayerProfile::recordFight(const FightReport& report) {
     else if (report.outcome < 0) record.losses = addCount(record.losses, 1);
     else record.draws = addCount(record.draws, 1);
     if (report.outcome > 0 && isFinish(report.method)) record.finishes = addCount(record.finishes, 1);
+    if (report.outcome > 0 && (report.method == FinishMethod::KO || report.method == FinishMethod::TKO))
+        knockoutWins_ = addCount(knockoutWins_, 1);
     record.xp = addCount(record.xp, gain.xp);
     if (report.stats) {
         record.strikesThrown = addCount(record.strikesThrown, report.stats->totalStrikes());
@@ -76,6 +91,8 @@ void PlayerProfile::resetRecords() {
     careers_ = {};
     history_.clear();
     versusMatches_ = 0;
+    tournamentWins_ = knockoutWins_ = 0;
+    achievements_.clear(); tournament.abandon();
     championship.abandon();
 }
 const FighterCareer& PlayerProfile::career(int fighter) const {
@@ -135,6 +152,7 @@ std::string PlayerProfile::serialize() const {
     out << std::setprecision(std::numeric_limits<float>::max_digits10);
     out << "version=1\ncontrols=" << (controls == ControlScheme::Pro ? "pro" : "simple")
         << "\nmusic_muted=" << (musicMuted ? 1 : 0) << "\nversus=" << versusMatches_ << '\n';
+    out << "adaptive_ai=" << (adaptiveAI ? 1 : 0) << '\n';
     for (int i = 0; i < kRosterSize; ++i) {
         const auto& c = careers_[static_cast<std::size_t>(i)];
         out << "career." << i << '=' << c.fights << ' ' << c.wins << ' ' << c.losses << ' ' << c.draws
@@ -146,6 +164,11 @@ std::string PlayerProfile::serialize() const {
             << static_cast<int>(h.method) << ' ' << h.round << ' ' << static_cast<int>(h.difficulty)
             << ' ' << (h.championship ? 1 : 0) << ' ' << (h.titleFight ? 1 : 0) << ' ' << h.seconds << '\n';
     out << "championship=" << championship.serialize() << '\n';
+    out << "tournament=" << tournament.serialize() << "\ntournament_wins=" << tournamentWins_
+        << "\nknockout_wins=" << knockoutWins_ << '\n';
+    for (const auto& entry : achievements_) out << "achievement." << entry.first << '=' << entry.second << '\n';
+    for (const auto& entry : keyBindings)
+        if (safeKey(entry.first)) out << "bind." << entry.first << '=' << entry.second << '\n';
     return out.str();
 }
 
@@ -181,6 +204,10 @@ bool PlayerProfile::deserialize(const std::string& text) {
             int muted = 0;
             ok = parse(value, muted) && (muted == 0 || muted == 1);
             if (ok) musicMuted = muted != 0;
+        } else if (key == "adaptive_ai") {
+            int enabled = 0;
+            ok = parse(value, enabled) && (enabled == 0 || enabled == 1);
+            if (ok) adaptiveAI = enabled != 0;
         } else if (key == "versus") {
             int matches = 0;
             ok = parse(value, matches) && matches >= 0;
@@ -215,10 +242,97 @@ bool PlayerProfile::deserialize(const std::string& text) {
             ChampionshipLadder ladder;
             ok = ladder.deserialize(value);
             if (ok) championship = ladder;
+        } else if (key == "tournament") {
+            ok = tournament.deserialize(value);
+        } else if (key == "tournament_wins" || key == "knockout_wins") {
+            int count = 0;
+            ok = parse(value, count) && count >= 0;
+            if (ok) (key == "tournament_wins" ? tournamentWins_ : knockoutWins_) = count;
+        } else if (key.compare(0, 12, "achievement.") == 0) {
+            const auto id = key.substr(12);
+            ok = safeKey(id) && validDate(value);
+            if (ok) achievements_[id] = value;
+        } else if (key.compare(0, 5, "bind.") == 0) {
+            int code = 0;
+            const auto name = key.substr(5);
+            ok = safeKey(name) && parse(value, code);
+            if (ok) keyBindings[name] = code;
         }
         if (!ok) valid = false;
     }
     return valid && versionSeen;
+}
+
+const std::vector<AchievementDef>& achievementList() {
+    static const std::vector<AchievementDef> list{
+        {"first_win", "FIRST BLOOD", "Win your first fight against the computer"},
+        {"ko_artist", "KO ARTIST", "Win 10 fights by KO or TKO"},
+        {"flawless", "FLAWLESS", "Win taking less than 10 HP damage"},
+        {"comeback", "COMEBACK", "Win after being knocked down"},
+        {"combo_master", "COMBO MASTER", "Land a five-hit combo"},
+        {"untouchable", "UNTOUCHABLE", "Make three perfect dodges in one fight"},
+        {"counter_puncher", "COUNTER PUNCHER", "Land five counter hits in one fight"},
+        {"go_the_distance", "GO THE DISTANCE", "Win by decision"},
+        {"five_round_war", "FIVE ROUND WAR", "Win a five-round title fight by decision"},
+        {"champion", "CHAMPION", "Win the championship"},
+        {"tournament_winner", "TOURNAMENT WINNER", "Win an eight-fighter tournament"},
+        {"globetrotter", "GLOBETROTTER", "Win with all eight fighters"},
+        {"legend", "LEGEND", "Reach mastery level 10 with any fighter"},
+        {"giant_killer", "GIANT KILLER", "Beat Champion difficulty"},
+        {"outsmart", "OUTSMART", "Beat an adaptive opponent on Hard or Champion"},
+        {"rival_night", "RIVAL NIGHT", "Play 10 local versus matches"},
+        {"sharpshooter", "SHARPSHOOTER", "Reach 70 percent accuracy with at least 20 attempts"},
+        {"leg_kicker", "LEG KICKER", "Land 15 leg strikes in one fight"},
+        {"specialist", "SPECIALIST", "Use three specials in one win"},
+        {"spectator", "SPECTATOR", "Watch an exhibition to the end"}
+    };
+    return list;
+}
+void PlayerProfile::recordTournamentWin(int fighter) {
+    if (validFighter(fighter)) tournamentWins_ = addCount(tournamentWins_, 1);
+}
+std::vector<std::string> PlayerProfile::evaluateAchievements(const AchievementContext& context) {
+    const auto* report = context.report;
+    const auto* stats = context.own ? context.own : report ? report->stats : nullptr;
+    const bool human = !context.spectated;
+    const bool win = human && !context.versus && report && validFighter(report->fighter) &&
+        validFighter(report->opponent) && report->outcome > 0;
+    const bool decision = win && report->method == FinishMethod::Decision;
+    bool allFighters = true, legend = false;
+    for (int i = 0; i < kRosterSize; ++i) {
+        allFighters = allFighters && career(i).wins > 0;
+        legend = legend || level(i) == kMaxLevel;
+    }
+    const bool conditions[]{
+        totalWins() > 0 || win, knockoutWins_ >= 10,
+        win && stats && stats->damageTaken() < 10, win && context.knockdownsSuffered > 0,
+        human && stats && stats->longestCombo() >= 5,
+        human && stats && stats->perfectDodges() >= 3,
+        human && stats && stats->counterHits() >= 5,
+        decision, decision && report->titleFight && report->round == 5,
+        context.championshipWon || totalTitles() > 0,
+        context.tournamentWon || tournamentWins_ > 0,
+        allFighters, legend, win && report->difficulty == Difficulty::Champion,
+        win && context.adaptiveOpponent && report->difficulty >= Difficulty::Hard,
+        versusMatches_ >= 10,
+        human && stats && stats->totalStrikes() >= 20 && stats->accuracy() >= 70,
+        human && stats && stats->legStrikes() >= 15,
+        win && stats && stats->specialMoves() >= 3, context.spectated
+    };
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    std::ostringstream date; date.imbue(std::locale::classic()); date << std::put_time(&local, "%Y-%m-%d");
+    std::vector<std::string> unlocked;
+    const auto& list = achievementList();
+    for (std::size_t i = 0; i < list.size(); ++i) if (conditions[i] && !isUnlocked(list[i].id)) {
+        achievements_[list[i].id] = date.str(); unlocked.push_back(list[i].id);
+    }
+    return unlocked;
 }
 
 bool PlayerProfile::save(const std::string& path) const {

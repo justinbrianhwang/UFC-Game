@@ -1,5 +1,6 @@
 #pragma once
 #include "Fighter.h"
+#include "OpponentModel.h"
 #include "Types.h"
 #include <memory>
 #include <random>
@@ -49,6 +50,14 @@ public:
 
     FighterCommand update(const Fighter& self, const Fighter& opponent, float dt);
     void setStationary(bool s) { stationary_ = s; }      // training dummy
+    // Adaptive layer: the controller models its opponent's habits (OpponentModel) and shifts its
+    // decisions to exploit them (see Adaptation). Behaviour only - never damage. The effect scales
+    // with difficulty (Easy barely adapts, Champion adapts strongly and quickly).
+    void setAdaptive(bool on) { adaptive_ = on; }
+    bool adaptive() const { return adaptive_; }
+    const OpponentModel& opponentModel() const { return model_; }
+    // Adaptations currently applied (strength already scaled by difficulty; empty if not adaptive).
+    std::vector<AdaptationRead> activeReads() const;
     const char* strategyName() const { return strategy_->name(); }
     Difficulty difficulty() const { return difficulty_; }
 
@@ -58,6 +67,8 @@ private:
     DifficultyParams params_;
     std::mt19937 rng_;
     bool stationary_ = false;
+    bool adaptive_ = false;
+    OpponentModel model_;
     float decisionTimer_ = 0.0f;   // time until next attack decision
     float reactTimer_ = -1.0f;     // counting toward reacting to opponent's attack
     bool reactedThisAttack_ = false;

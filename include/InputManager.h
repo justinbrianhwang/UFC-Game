@@ -2,6 +2,8 @@
 #include "SimpleControls.h"
 #include "Types.h"
 #include "raylib.h"
+#include <map>
+#include <string>
 
 // Which physical keys feed a player's PadState.
 enum class KeyLayout {
@@ -10,6 +12,9 @@ enum class KeyLayout {
     None,       // gamepad only
     VersusP2,   // right half: arrows, , . / ; (or numpad 1 2 3 4), Right Shift / Num0 guard, Right Ctrl / Num Enter dash
 };
+
+// The ten actions of the SIMPLE scheme; each can be rebound per layout (Settings -> Key bindings).
+enum class PadAction { Left, Right, Up, Down, Punch, Kick, Grapple, Special, Guard, Dash, Count };
 
 // Keyboard + mouse + gamepads. Converts the real mouse position into virtual 1920x1080
 // coordinates, turns keys/buttons into PadStates (Simple scheme) or FighterCommands (Pro scheme)
@@ -43,6 +48,19 @@ public:
     FighterCommand fighterCommand() const { return proCommand(); }
     bool gamepadConnected(int i) const;
 
+    // ---- key bindings (Solo / VersusP1 / VersusP2). Overrides live in the player profile
+    // (PlayerProfile::keyBindings, "solo.punch" -> key code); missing entries use the defaults.
+    // Fixed secondary keys stay active (arrows for Solo, numpad for P2, Right Shift dash for Solo).
+    void setBindings(const std::map<std::string, int>* overrides) { bindings_ = overrides; }
+    int boundKey(KeyLayout layout, PadAction a) const;
+    static int defaultKey(KeyLayout layout, PadAction a);
+    static int secondaryKey(KeyLayout layout, PadAction a);   // 0 = none
+    static std::string bindingName(KeyLayout layout, PadAction a);   // "solo.punch"
+    static const char* actionLabel(PadAction a);                     // "PUNCH"
+    static std::string keyName(int key);                             // "J", "SPACE", "L-SHIFT", "NUM1"
+    std::string keyLabel(KeyLayout layout, PadAction a) const { return keyName(boundKey(layout, a)); }
+    static bool isBindable(int key);                                 // not Esc / F2 / F11 / Enter
+
     // Mapping from window pixels to the virtual canvas (letterboxed).
     float scale() const { return scale_; }
     Vector2 offset() const { return offset_; }
@@ -57,6 +75,7 @@ private:
     bool mouseMoved_ = false;
     float scale_ = 1.0f;
     Vector2 offset_{0, 0};
+    const std::map<std::string, int>* bindings_ = nullptr;
     StickDirs prevStick_[2]{};                        // previous frame, for edge detection
     StickDirs curStick_[2]{};
 };

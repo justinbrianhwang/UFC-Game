@@ -10,6 +10,10 @@
 #include "Championship.h"
 #include "PlayerProfile.h"
 #include "SimpleControls.h"
+#include "FightEnv.h"
+#include "CornerAdvisor.h"
+#include "Tournament.h"
+#include "../tools/ScriptedBots.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -1033,12 +1037,21 @@ void profilePersistence() {
         CHECK(h.fighter == (14 - i) % 8); CHECK(h.round == (14 - i) % 5 + 1);
     }
     CHECK(profile.history().front().titleFight);
+    profile.adaptiveAI = false;
+    profile.keyBindings = {{"solo.punch", 74}, {"p2.guard", 32}};
+    profile.tournament = Tournament(4, Difficulty::Hard, 2100);
+    CHECK(profile.tournament.record(0, profile.tournament.bouts()[0].a, FinishMethod::KO, 1, true));
+    profile.recordTournamentWin(4);
+    profile.evaluateAchievements({});
     const auto serialized = profile.serialize();
     PlayerProfile restored;
     CHECK(restored.deserialize(serialized)); CHECK(restored.serialize() == serialized);
     CHECK(restored.controls == ControlScheme::Pro && restored.musicMuted);
     CHECK(restored.championship.stage() == 1 && restored.championship.losses() == 1);
     CHECK(restored.career(0).damage == profile.career(0).damage);
+    CHECK(!restored.adaptiveAI); CHECK(restored.keyBindings == profile.keyBindings);
+    CHECK(restored.tournament.serialize() == profile.tournament.serialize());
+    CHECK(restored.isUnlocked("tournament_winner"));
 
     // A comma decimal separator in the process locale must not affect persisted text.
     struct CommaDecimal : std::numpunct<char> {
@@ -1207,6 +1220,420 @@ void corruptSaveVerification() {
         if (good[length - 1] != '\n') CHECK(!profile.deserialize(good.substr(0, length)));
 }
 
+float readStrength(const std::vector<AdaptationRead>& reads, Adaptation kind) {
+    for (const auto& read : reads) if (read.kind == kind) return read.strength;
+    return 0;
+}
+void opponentHabits() {
+    constexpr float dt = 1.0f / 60;
+    for (const auto type : {AttackType::Jab, AttackType::HighKick, AttackType::Takedown}) {
+        auto a = FighterFactory::create(0), b = FighterFactory::create(1);
+        a->resetForMatch(700, 1); b->resetForMatch(1100, -1);
+        OpponentModel model;
+        for (int frame = 0; frame < 1200; ++frame) {
+            a->recoverStamina(100);
+            if (a->canAct()) a->attack(type);
+            model.observe(*a, *b, dt); a->update(dt);
+        }
+        const Adaptation expected = type == AttackType::Jab ? Adaptation::CounterMashing :
+            type == AttackType::HighKick ? Adaptation::RangeVsKicks : Adaptation::StuffTakedowns;
+        CHECK(readStrength(model.reads(), expected) > .5f);
+        for (const auto& read : model.reads()) {
+            CHECK(read.text.size() <= 40); CHECK(read.strength >= 0 && read.strength <= 1);
+            CHECK(read.text.find_first_of("abcdefghijklmnopqrstuvwxyz") == std::string::npos);
+        }
+        const float rate = model.habits().attacksPerMinute;
+        const float strength = readStrength(model.reads(), expected);
+        a->interruptAttack();
+        for (int frame = 0; frame < 7200; ++frame) { model.observe(*a, *b, dt); a->update(dt); }
+        CHECK(model.habits().attacksPerMinute < rate * .02f);
+        CHECK(readStrength(model.reads(), expected) < strength * .1f);
+        model.reset(); CHECK(model.habits().observedSeconds == 0); CHECK(model.reads().empty());
+    }
+    auto a = FighterFactory::create(0), b = FighterFactory::create(1);
+    a->resetForMatch(900, 1); b->resetForMatch(1100, -1);
+    OpponentModel guard, retreat, dodge;
+    for (int frame = 0; frame < 600; ++frame) {
+        a->guard(true); guard.observe(*a, *b, dt);
+    }
+    // Dedicated movement trace avoids resets being interpreted as a new direction.
+    retreat.reset(); a->resetForMatch(1500, 1); b->setX(1650);
+    for (int frame = 0; frame < 480; ++frame) { a->move(-1, dt, false); retreat.observe(*a, *b, dt); a->update(dt); }
+    CHECK(readStrength(guard.reads(), Adaptation::PunishGuard) > .9f);
+    CHECK(readStrength(retreat.reads(), Adaptation::PressureRetreat) > .9f);
+    a->resetForMatch(900, 1);
+    for (int frame = 0; frame < 600; ++frame) {
+        a->recoverStamina(100); if (a->canAct()) a->dodge(DodgeKind::Slip);
+        dodge.observe(*a, *b, dt); a->update(dt);
+    }
+    CHECK(readStrength(dodge.reads(), Adaptation::BaitDodges) > .9f);
+    // Event mass has exactly a half-life when normalized by time exposure.
+    OpponentModel decay; a->resetForMatch(900, 1); a->attack(AttackType::Jab);
+    decay.observe(*a, *b, .01f); a->interruptAttack();
+    decay.observe(*a, *b, 20);
+    const float timeWeight = (1 - std::exp2(-20.01f / 20)) * 20 / std::log(2.0f);
+    CHECK(near(decay.habits().attacksPerMinute * timeWeight / 60, .5f, .0001f));
+    const float before = decay.habits().observedSeconds;
+    decay.observe(*a, *b, -1); decay.observe(*a, *b, std::numeric_limits<float>::quiet_NaN());
+    CHECK(decay.habits().observedSeconds == before);
+    // Multi-step specials count once, even when each step enters Startup.
+    for (int fighter = 0; fighter < 8; ++fighter) {
+        a = FighterFactory::create(fighter); a->resetForMatch(900, 1);
+        OpponentModel special; CHECK(a->useSpecial());
+        for (int frame = 0; frame < 300; ++frame) { special.observe(*a, *b, dt); a->update(dt); }
+        CHECK(near(special.habits().specialShare, 1)); CHECK(special.habits().repeatShare == 0);
+        CHECK(special.habits().punchShare == 0); CHECK(special.habits().kickShare == 0);
+    }
+}
+
+std::string observationKey(const Observation& o) {
+    std::ostringstream s; s << std::setprecision(std::numeric_limits<float>::max_digits10);
+    for (const auto& f : o.fighters)
+        s << f.x << ' ' << f.facing << ' ' << f.health << ' ' << f.stamina << ' ' << f.headDamage << ' '
+          << f.bodyDamage << ' ' << f.legDamage << ' ' << static_cast<int>(f.state) << ' '
+          << static_cast<int>(f.phase) << ' ' << static_cast<int>(f.attack) << ' ' << f.phaseProgress << ' '
+          << f.specialCooldown << ' ' << f.knockdowns << ' ';
+    s << o.distance << ' ' << o.round << ' ' << o.maxRounds << ' ' << o.roundTimeLeft << ' '
+      << static_cast<int>(o.roundPhase) << ' ' << o.over << ' ' << o.winner << ' ' << static_cast<int>(o.method) << ' ' << o.fightSeconds;
+    return s.str();
+}
+bool sameCommand(const FighterCommand& a, const FighterCommand& b) {
+    return a.moveDir == b.moveDir && a.fastStep == b.fastStep && a.guard == b.guard && a.slip == b.slip &&
+        a.duck == b.duck && a.hasAttack == b.hasAttack && a.attack == b.attack && a.special == b.special;
+}
+void adaptiveControllers() {
+    auto a = FighterFactory::create(0), b = FighterFactory::create(1);
+    a->resetForMatch(700, 1); b->resetForMatch(1100, -1);
+    std::vector<AIController> ais;
+    for (int d = 0; d < 4; ++d) { ais.emplace_back(a->profile().style, static_cast<Difficulty>(d), 101); ais.back().setAdaptive(true); }
+    AIController fixed(a->profile().style, Difficulty::Hard, 101);
+    for (int frame = 0; frame < 1200; ++frame) {
+        b->recoverStamina(100); if (b->canAct()) b->attack(AttackType::Jab);
+        for (auto& ai : ais) ai.update(*a, *b, 1.0f / 60);
+        fixed.update(*a, *b, 1.0f / 60); b->update(1.0f / 60);
+    }
+    CHECK(fixed.activeReads().empty()); CHECK(fixed.opponentModel().habits().attacksPerMinute > 15);
+    constexpr float expected[]{.25f, .55f, .8f, 1};
+    for (int d = 0; d < 4; ++d) CHECK(near(readStrength(ais[d].activeReads(), Adaptation::CounterMashing), expected[d]));
+    ais[3].setAdaptive(false); CHECK(ais[3].activeReads().empty());
+    AIController one(a->profile().style, Difficulty::Hard, 123), two(a->profile().style, Difficulty::Hard, 123);
+    one.setAdaptive(true); two.setAdaptive(true);
+    for (int frame = 0; frame < 1500; ++frame) {
+        b->recoverStamina(100); if (b->canAct()) b->attack(AttackType::Jab);
+        CHECK(sameCommand(one.update(*a, *b, 1.0f / 60), two.update(*a, *b, 1.0f / 60))); b->update(1.0f / 60);
+    }
+    int counters[2]{};
+    for (int seed = 1; seed <= 16; ++seed) for (int adaptive = 0; adaptive < 2; ++adaptive) {
+        MatchConfig config; config.seed = static_cast<unsigned>(seed); config.versus = true;
+        FightEnv env(0, 0, config);
+        AIController ai(env.match().fighter(1).profile().style, Difficulty::Hard, static_cast<unsigned>(seed * 2 + 2));
+        ai.setAdaptive(adaptive != 0);
+        for (int frame = 0; frame < 240 * 60 && !env.observe().over; ++frame) {
+            FighterCommand ca, cb;
+            if (env.observe().roundPhase == RoundManager::Phase::Fighting) {
+                ca = habitCommand(HabitBot::Masher, env.match().fighter(0), env.match().fighter(1), frame);
+                cb = ai.update(env.match().fighter(1), env.match().fighter(0), 1.0f / 60);
+            }
+            env.step(ca, cb);
+        }
+        counters[adaptive] += env.match().stats(1).counterHits();
+    }
+    std::cout << "  Masher counters fixed=" << counters[0] << " adaptive=" << counters[1] << '\n';
+    CHECK(counters[1] > counters[0] + 16);
+}
+
+void researchEnvironment() {
+    MatchConfig config; config.seed = 2100; config.spectate = true; config.training = true;
+    FightEnv env(0, 1, config), other(0, 1, config);
+    CHECK(env.match().isVersus()); CHECK(!env.match().isSpectate()); CHECK(!env.match().isTraining());
+    const auto initial = observationKey(env.observe());
+    for (int frame = 0; frame < 2500; ++frame) {
+        const auto ca = habitCommand(HabitBot::Masher, env.match().fighter(0), env.match().fighter(1), frame);
+        const auto cb = habitCommand(HabitBot::HighKicker, env.match().fighter(1), env.match().fighter(0), frame);
+        const auto x = env.step(ca, cb), y = other.step(ca, cb);
+        CHECK(observationKey(x.observation) == observationKey(y.observation)); CHECK(x.done == y.done);
+        CHECK(x.events.size() == y.events.size());
+        for (std::size_t i = 0; i < x.events.size(); ++i) {
+            CHECK(x.events[i].type == y.events[i].type); CHECK(x.events[i].fighter == y.events[i].fighter);
+            CHECK(x.events[i].text == y.events[i].text); CHECK(x.events[i].magnitude == y.events[i].magnitude);
+        }
+    }
+    CHECK(observationKey(env.reset(2100)) == initial); CHECK(!env.observe().over);
+    const auto first = env.step({}, {}); CHECK(!first.events.empty());
+    CHECK(first.events.front().type == MatchEvent::Type::RoundStart); CHECK(env.step({}, {}).events.empty());
+    env.reset(2100);
+    StepResult last;
+    for (int frame = 0; frame < 240 * 60 && !env.observe().over; ++frame) last = env.step({}, {});
+    CHECK(last.done); CHECK(last.observation.over); CHECK(last.observation.method == FinishMethod::Draw);
+    const auto frozen = env.step({}, {}); CHECK(frozen.done); CHECK(frozen.events.empty());
+    CHECK(observationKey(frozen.observation) == observationKey(last.observation));
+    for (bool adaptive : {false, true}) {
+        const unsigned seed = 512;
+        MatchConfig cfg; cfg.versus = true; cfg.seed = seed;
+        Match manual(FighterFactory::create(3), FighterFactory::create(6), cfg);
+        AIController a(manual.fighter(0).profile().style, Difficulty::Normal, seed * 2 + 1);
+        AIController b(manual.fighter(1).profile().style, Difficulty::Hard, seed * 2 + 2);
+        a.setAdaptive(adaptive); b.setAdaptive(adaptive);
+        for (int frame = 0; frame < 240 * 60 && !manual.isOver(); ++frame) {
+            FighterCommand ca, cb;
+            if (manual.rounds().phase() == RoundManager::Phase::Fighting) {
+                ca = a.update(manual.fighter(0), manual.fighter(1), 1.0f / 60);
+                cb = b.update(manual.fighter(1), manual.fighter(0), 1.0f / 60);
+            }
+            manual.update(1.0f / 60, ca, cb); manual.drainEvents();
+        }
+        const auto result = simulateBout(3, 6, Difficulty::Normal, Difficulty::Hard, seed, adaptive, 3, 240);
+        CHECK(!result.capped); CHECK(result.winnerSide == manual.result().winner); CHECK(result.method == manual.result().method);
+        CHECK(result.round == manual.result().endRound); CHECK(result.seconds == manual.fightSeconds());
+        for (int side = 0; side < 2; ++side) {
+            CHECK(result.stats[side].totalStrikes() == manual.stats(side).totalStrikes());
+            CHECK(result.stats[side].damageDealt() == manual.stats(side).damageDealt());
+            CHECK(result.stats[side].counterHits() == manual.stats(side).counterHits());
+            CHECK(result.stats[side].damageTaken() == manual.stats(side).damageTaken());
+        }
+    }
+    const auto capped = simulateBout(0, 1, Difficulty::Hard, Difficulty::Hard, 4, false, 3, .5f);
+    CHECK(capped.capped); CHECK(capped.winnerSide == -1); CHECK(capped.method == FinishMethod::None);
+    CHECK(capped.seconds == 0);
+}
+
+void spectatorAndStats() {
+    MatchConfig config; config.seed = 42; config.spectate = true; config.versus = true; config.adaptiveAI = true;
+    config.spectatorDifficulty = Difficulty::Easy; config.difficulty = Difficulty::Champion;
+    Match one(FighterFactory::create(0), FighterFactory::create(1), config);
+    Match two(FighterFactory::create(0), FighterFactory::create(1), config);
+    CHECK(one.isSpectate()); CHECK(!one.isVersus()); CHECK(one.ai(0)); CHECK(one.ai(1)); CHECK(!one.ai(-1)); CHECK(!one.ai(2));
+    CHECK(one.ai(0)->difficulty() == Difficulty::Easy); CHECK(one.ai(1)->difficulty() == Difficulty::Champion);
+    CHECK(one.ai(0)->adaptive()); CHECK(one.ai(1)->adaptive());
+    FighterCommand ignored; ignored.hasAttack = ignored.special = ignored.slip = ignored.guard = true; ignored.moveDir = -1;
+    int counter[2]{}, perfect[2]{};
+    for (int frame = 0; frame < 240 * 60 && !one.isOver(); ++frame) {
+        one.update(1.0f / 60, ignored, ignored); two.update(1.0f / 60, {}, {});
+        CHECK(observationKey(FightEnv::observe(one)) == observationKey(FightEnv::observe(two)));
+        for (const auto& event : one.drainEvents()) {
+            if (event.type == MatchEvent::Type::CounterHit) ++counter[event.fighter];
+            if (event.type == MatchEvent::Type::PerfectDodge) ++perfect[1 - event.fighter];
+        }
+        two.drainEvents();
+    }
+    CHECK(one.isOver());
+    for (int side = 0; side < 2; ++side) {
+        CHECK(one.stats(side).counterHits() == counter[side]); CHECK(one.stats(side).perfectDodges() == perfect[side]);
+        CHECK(one.habits(side).habits().observedSeconds > 0);
+    }
+    one.restart(); two.restart(); CHECK(!one.isOver()); CHECK(one.habits(0).habits().observedSeconds == 0);
+    CHECK(one.ai(0)->opponentModel().habits().observedSeconds == 0); CHECK(one.stats(1).damageTaken() == 0);
+    for (int frame = 0; frame < 600; ++frame) {
+        one.update(1.0f / 60, {}, {}); two.update(1.0f / 60, ignored, ignored);
+        CHECK(observationKey(FightEnv::observe(one)) == observationKey(FightEnv::observe(two)));
+    }
+    config.training = true;
+    Match training(FighterFactory::create(0), FighterFactory::create(1), config);
+    CHECK(training.isTraining()); CHECK(!training.isSpectate()); CHECK(!training.isVersus()); CHECK(!training.ai(0)); CHECK(training.ai(1));
+    config.training = false; config.spectate = false;
+    Match versus(FighterFactory::create(0), FighterFactory::create(1), config);
+    CHECK(!versus.ai(0)); CHECK(!versus.ai(1));
+    advance(versus, 2.1f); versus.fighter(0).setX(900); versus.fighter(1).setX(1000);
+    FighterCommand jab, guard; jab.hasAttack = true; guard.guard = true;
+    versus.update(1.0f / 120, jab, guard);
+    for (int i = 0; i < 30; ++i) versus.update(1.0f / 120, {}, guard);
+    CHECK(versus.stats(1).damageTaken() > 0);
+    CHECK(near(versus.stats(1).damageTaken(), 100 - versus.fighter(1).getHealth()));
+    versus.fighter(1).guard(false); versus.fighter(1).takeDamage(versus.fighter(1).getHealth() - 1, Target::Head, 0);
+    const float hp = versus.fighter(1).getHealth();
+    const float prior = versus.stats(1).damageTaken();
+    for (int frame = 0; frame < 120 && !versus.isOver(); ++frame) versus.update(1.0f / 60, jab, {});
+    CHECK(near(versus.stats(1).damageTaken() - prior, hp));
+    FightStatistics stats; stats.recordCounterHit(); stats.recordPerfectDodge(); stats.recordDamageTaken(12); stats.recordDamageTaken(-5);
+    stats.resetRound(); CHECK(stats.counterHits() == 1); CHECK(stats.perfectDodges() == 1); CHECK(stats.damageTaken() == 12);
+    stats.reset(); CHECK(stats.counterHits() == 0); CHECK(stats.perfectDodges() == 0); CHECK(stats.damageTaken() == 0);
+    Match contact(FighterFactory::create(0), FighterFactory::create(1), config);
+    advance(contact, 2.1f); contact.fighter(0).setX(900); contact.fighter(1).setX(1000);
+    FighterCommand slip; slip.slip = true;
+    contact.update(1.0f / 120, slip, jab);
+    for (int frame = 0; frame < 18; ++frame) contact.update(1.0f / 120, {}, {});
+    CHECK(contact.stats(0).perfectDodges() == 1); CHECK(contact.stats(1).perfectDodges() == 0);
+    CHECK(contact.stats(0).damageTaken() == 0);
+    contact.restart(); advance(contact, 2.1f); contact.fighter(0).setX(900); contact.fighter(1).setX(1000);
+    FighterCommand cross = jab; cross.attack = AttackType::Cross;
+    contact.update(1.0f / 120, jab, cross);
+    for (int frame = 0; frame < 18; ++frame) contact.update(1.0f / 120, {}, {});
+    CHECK(contact.stats(0).counterHits() == 1); CHECK(contact.stats(1).counterHits() == 0);
+}
+
+void tournamentBrackets() {
+    Tournament inactive; CHECK(!inactive.active()); CHECK(inactive.currentBout() == -1); CHECK(inactive.champion() == -1);
+    CHECK(!Tournament(8, Difficulty::Hard, 4).active()); CHECK(!Tournament(0, static_cast<Difficulty>(9), 4).active());
+    std::mt19937 rng(7654);
+    for (int player = -1; player < 8; ++player) for (unsigned seed = 0; seed < 12; ++seed) {
+        Tournament t(player, Difficulty::Hard, seed), duplicate(player, Difficulty::Hard, seed);
+        CHECK(t.serialize() == duplicate.serialize()); CHECK(t.spectator() == (player < 0)); CHECK(t.bouts().size() == 7);
+        std::set<int> entrants;
+        for (int i = 0; i < 4; ++i) { entrants.insert(t.bouts()[i].a); entrants.insert(t.bouts()[i].b); }
+        CHECK(entrants.size() == 8);
+        for (int bout = 0; bout < 7; ++bout) {
+            CHECK(t.currentBout() == bout); CHECK(!t.finished());
+            const auto b = t.bouts()[bout]; CHECK(b.a >= 0 && b.b >= 0 && b.a != b.b);
+            const auto before = t.serialize();
+            CHECK(!t.record(bout + 1, b.a, FinishMethod::KO, 1, true));
+            CHECK(!t.record(bout, -1, FinishMethod::KO, 1, true));
+            CHECK(!t.record(bout, b.a, FinishMethod::Draw, 1, true));
+            CHECK(!t.record(bout, b.a, FinishMethod::None, 1, true));
+            CHECK(!t.record(bout, b.a, FinishMethod::KO, 0, true));
+            CHECK(!t.record(bout, b.a, FinishMethod::KO, 6, true));
+            CHECK(t.serialize() == before);
+            const int winner = rng() % 2 ? b.a : b.b;
+            CHECK(t.record(bout, winner, FinishMethod::Decision, 3, !t.playerInBout(bout)));
+            if (t.playerInBout(bout) && winner != player) CHECK(t.playerEliminated());
+            CHECK(duplicate.deserialize(t.serialize())); CHECK(duplicate.serialize() == t.serialize());
+            CHECK(duplicate.bouts().back().a == t.bouts().back().a);
+        }
+        CHECK(t.finished()); CHECK(t.champion() >= 0); CHECK(t.currentBout() == -1);
+        CHECK(!t.record(6, t.champion(), FinishMethod::KO, 1, false));
+        CHECK(t.playerEliminated() == (player >= 0 && t.champion() != player));
+        for (const auto& bad : {std::string("garbage"), t.serialize() + " extra", t.serialize() + "\n",
+                std::string("v1 0 1 -1"), t.serialize().substr(0, 20)}) {
+            CHECK(!duplicate.deserialize(bad)); CHECK(!duplicate.active()); CHECK(duplicate.bouts().empty());
+        }
+    }
+    CHECK(inactive.deserialize("")); CHECK(!inactive.active());
+    CHECK(std::string(Tournament::stageName(0)) == "QUARTER-FINAL");
+    CHECK(std::string(Tournament::stageName(4)) == "SEMI-FINAL"); CHECK(std::string(Tournament::stageName(6)) == "FINAL");
+}
+
+void cornerRules() {
+    MatchConfig config; config.versus = true; config.seed = 42;
+    Match match(FighterFactory::create(0), FighterFactory::create(1), config);
+    CHECK(cornerAdvice(match, 0, 0).empty()); CHECK(cornerAdvice(match, -1).empty()); CHECK(cornerAdvice(match, 2).empty());
+    CHECK(cornerAdvice(match, 0) == cornerAdvice(match, 0));
+    match.fighter(0).takeDamage(46, Target::Head, 0); match.fighter(0).takeDamage(31, Target::Leg, 0);
+    match.fighter(0).spendStamina(80);
+    const auto lines = cornerAdvice(match, 0, 20);
+    CHECK(lines.front() == "You are hurt - protect yourself and reset");
+    CHECK(std::find(lines.begin(), lines.end(), "Your lead leg is hurt - stop eating low kicks") != lines.end());
+    CHECK(std::find(lines.begin(), lines.end(), "Stamina is low - guard up and breathe") != lines.end());
+    CHECK(cornerAdvice(match, 0, 1).size() == 1);
+    CHECK(std::set<std::string>(lines.begin(), lines.end()).size() == lines.size());
+    for (const auto& line : lines) CHECK(line.size() <= 60);
+    match.restart(); FighterCommand guard; guard.guard = true;
+    for (int frame = 0; frame < 600; ++frame) match.update(1.0f / 60, {}, guard);
+    const auto turtle = cornerAdvice(match, 0, 20);
+    CHECK(std::find(turtle.begin(), turtle.end(), "He holds his guard - work the body or clinch") != turtle.end());
+    match.restart();
+    for (int frame = 0; frame < 900; ++frame) {
+        FighterCommand jab; jab.hasAttack = frame % 25 == 0;
+        match.update(1.0f / 60, jab, {});
+    }
+    const auto misses = cornerAdvice(match, 0, 20);
+    CHECK(std::any_of(misses.begin(), misses.end(), [](const std::string& s) { return s.find("Accuracy ") == 0; }));
+    CHECK(std::find(misses.begin(), misses.end(), "You are predictable - mix your targets and timing") != misses.end());
+}
+
+void achievementConditions() {
+    CHECK(achievementList().size() == 20);
+    std::set<std::string> ids;
+    for (const auto& def : achievementList()) {
+        CHECK(ids.insert(def.id).second);
+        CHECK(std::string(def.id).find_first_not_of("abcdefghijklmnopqrstuvwxyz_") == std::string::npos);
+        CHECK(std::string(def.title).find_first_of("abcdefghijklmnopqrstuvwxyz") == std::string::npos);
+        PlayerProfile empty; CHECK(empty.evaluateAchievements({}).empty()); CHECK(!empty.isUnlocked(def.id));
+    }
+    // Each row isolates a boundary; evaluation is idempotent and never mutates records.
+    for (const auto& def : achievementList()) for (bool pass : {false, true}) {
+        PlayerProfile p; FightStatistics stats; FightReport report;
+        report.fighter = 0; report.opponent = 1; report.outcome = -1; report.stats = &stats;
+        AchievementContext c; c.report = &report; c.own = &stats;
+        const std::string id = def.id;
+        if (id == "first_win") report.outcome = pass ? 1 : 0;
+        else if (id == "ko_artist") {
+            FightReport r = report; r.outcome = 1; r.method = FinishMethod::KO;
+            for (int i = 0; i < (pass ? 10 : 9); ++i) p.recordFight(r);
+            r.method = FinishMethod::Submission; for (int i = 0; i < 15; ++i) p.recordFight(r);
+        } else if (id == "flawless") { report.outcome = 1; stats.recordDamageTaken(pass ? 9.99f : 10); }
+        else if (id == "comeback") { report.outcome = 1; c.knockdownsSuffered = pass ? 1 : 0; }
+        else if (id == "combo_master") stats.recordCombo(pass ? 5 : 4);
+        else if (id == "untouchable") for (int i = 0; i < (pass ? 3 : 2); ++i) stats.recordPerfectDodge();
+        else if (id == "counter_puncher") for (int i = 0; i < (pass ? 5 : 4); ++i) stats.recordCounterHit();
+        else if (id == "go_the_distance") { report.outcome = 1; report.method = pass ? FinishMethod::Decision : FinishMethod::KO; }
+        else if (id == "five_round_war") {
+            report.outcome = 1; report.method = FinishMethod::Decision; report.titleFight = true; report.round = pass ? 5 : 3;
+        } else if (id == "champion") c.championshipWon = pass;
+        else if (id == "tournament_winner") c.tournamentWon = pass;
+        else if (id == "globetrotter") {
+            FightReport r = report; r.outcome = 1;
+            for (int i = 0; i < (pass ? 8 : 7); ++i) { r.fighter = i; r.opponent = (i + 1) % 8; p.recordFight(r); }
+        } else if (id == "legend") {
+            CHECK(p.deserialize("version=1\ncareer.0=0 0 0 0 0 0 " + std::to_string(pass ? 6750 : 6749) + " 0 0 0 0\n"));
+        } else if (id == "giant_killer") { report.outcome = 1; report.difficulty = pass ? Difficulty::Champion : Difficulty::Hard; }
+        else if (id == "outsmart") { report.outcome = 1; report.difficulty = Difficulty::Hard; c.adaptiveOpponent = pass; }
+        else if (id == "rival_night") for (int i = 0; i < (pass ? 10 : 9); ++i) p.recordVersusMatch();
+        else if (id == "sharpshooter") {
+            for (int i = 0; i < 20; ++i) { stats.recordAttempt(); if (i < (pass ? 14 : 13)) stats.recordLanded(Target::Head, 1); }
+        } else if (id == "leg_kicker") for (int i = 0; i < (pass ? 15 : 14); ++i) stats.recordLanded(Target::Leg, 1);
+        else if (id == "specialist") { report.outcome = 1; for (int i = 0; i < (pass ? 3 : 2); ++i) stats.recordSpecial(); }
+        else if (id == "spectator") { c.spectated = pass; c.report = nullptr; c.own = nullptr; }
+        const int fights = p.totalFights();
+        p.evaluateAchievements(c); CHECK(p.isUnlocked(id) == pass); CHECK(p.totalFights() == fights);
+        CHECK(p.evaluateAchievements(c).empty());
+        if (pass) {
+            const auto date = p.unlockedAchievements().at(id); CHECK(date.size() == 10); CHECK(date[4] == '-' && date[7] == '-');
+            PlayerProfile restored; CHECK(restored.deserialize(p.serialize())); CHECK(restored.isUnlocked(id));
+            CHECK(restored.serialize() == p.serialize());
+        }
+    }
+    // Additional necessary predicates, independent of the numerical boundary above.
+    for (int variant = 0; variant < 5; ++variant) {
+        PlayerProfile p; FightStatistics s; FightReport r; r.opponent = 1; r.outcome = 1;
+        r.method = FinishMethod::Decision; r.titleFight = true; r.round = 5; r.difficulty = Difficulty::Champion;
+        for (int i = 0; i < 3; ++i) s.recordSpecial();
+        AchievementContext c; c.report = &r; c.own = &s; c.knockdownsSuffered = 1; c.adaptiveOpponent = true;
+        if (variant == 0) r.outcome = -1;
+        if (variant == 1) c.spectated = true;
+        if (variant == 2) c.versus = true;
+        if (variant == 3) c.report = nullptr;
+        if (variant == 4) r.outcome = 0;
+        p.evaluateAchievements(c);
+        for (const char* id : {"flawless", "comeback", "specialist", "go_the_distance", "five_round_war", "giant_killer", "outsmart"})
+            CHECK(!p.isUnlocked(id));
+    }
+    PlayerProfile lowVolume; FightStatistics s;
+    for (int i = 0; i < 19; ++i) { s.recordAttempt(); s.recordLanded(Target::Head, 1); }
+    AchievementContext c; c.own = &s; lowVolume.evaluateAchievements(c); CHECK(!lowVolume.isUnlocked("sharpshooter"));
+    PlayerProfile noStats; FightReport r; r.opponent = 1; r.outcome = 1; c = {}; c.report = &r;
+    noStats.evaluateAchievements(c); CHECK(!noStats.isUnlocked("flawless"));
+    r.difficulty = Difficulty::Normal; c.adaptiveOpponent = true;
+    noStats.evaluateAchievements(c); CHECK(!noStats.isUnlocked("outsmart"));
+    r.method = FinishMethod::Decision; r.round = 5; r.titleFight = false;
+    noStats.evaluateAchievements(c); CHECK(!noStats.isUnlocked("five_round_war"));
+}
+
+void contentPersistence() {
+    PlayerProfile p; p.controls = ControlScheme::Pro; p.adaptiveAI = false;
+    p.keyBindings = {{"p1.jab", 74}, {"p2_guard", -1}};
+    p.tournament = Tournament(0, Difficulty::Champion, 2100);
+    const auto first = p.tournament.bouts()[0]; CHECK(p.tournament.record(0, first.a, FinishMethod::KO, 1, true));
+    p.recordTournamentWin(-1); p.recordTournamentWin(8); CHECK(p.tournamentWins() == 0);
+    p.recordTournamentWin(0); p.recordTitle(0); p.evaluateAchievements({});
+    CHECK(p.isUnlocked("tournament_winner")); CHECK(p.isUnlocked("champion"));
+    PlayerProfile copy; CHECK(copy.deserialize(p.serialize())); CHECK(copy.serialize() == p.serialize());
+    CHECK(copy.tournament.serialize() == p.tournament.serialize()); CHECK(copy.keyBindings == p.keyBindings); CHECK(copy.tournamentWins() == 1);
+    CHECK(!copy.adaptiveAI);
+    p.resetRecords(); CHECK(p.controls == ControlScheme::Pro); CHECK(!p.adaptiveAI); CHECK(p.keyBindings == copy.keyBindings);
+    CHECK(p.unlockedCount() == 0); CHECK(p.tournamentWins() == 0); CHECK(!p.tournament.active());
+    CHECK(p.deserialize("version=1\ncontrols=pro\nversus=9\n")); CHECK(p.keyBindings.empty()); CHECK(p.tournamentWins() == 0);
+    CHECK(p.adaptiveAI);
+    for (const auto& bad : {"tournament=garbage", "tournament_wins=-1", "knockout_wins=-1", "adaptive_ai=2", "bind.=4", "bind.jab=abc",
+                            "achievement.first_win=2026-02-30", "achievement.first_win=2026-1-01", "achievement.=2026-01-01"})
+        CHECK(!p.deserialize(std::string("version=1\n") + bad + "\n"));
+    FightReport report; report.opponent = 1; report.outcome = 1; report.method = FinishMethod::TKO;
+    p = PlayerProfile{}; for (int i = 0; i < 9; ++i) p.recordFight(report);
+    CHECK(copy.deserialize(p.serialize())); copy.recordFight(report); copy.evaluateAchievements({}); CHECK(copy.isUnlocked("ko_artist"));
+    CHECK(!p.isUnlocked("ko_artist"));
+    // A forged later result cannot bypass bracket propagation or ordered play.
+    Tournament t(0, Difficulty::Hard, 4); auto text = t.serialize();
+    text.replace(text.size() - 10, 10, "0 1 1 1 1"); CHECK(!t.deserialize(text)); CHECK(!t.active());
+}
+
 void run(const char* name, void (*test)()) {
     const int before = failures;
     try { test(); } catch (const std::exception& e) { ++failures; std::cerr << "  EXCEPTION: " << e.what() << '\n'; }
@@ -1214,6 +1641,14 @@ void run(const char* name, void (*test)()) {
 }
 }
 int main() {
+    run("opponent habits, half-life, passive reads and special chains", opponentHabits);
+    run("adaptive scaling, deterministic commands and masher counters", adaptiveControllers);
+    run("research observations, reset, terminal state and manual simulation", researchEnvironment);
+    run("spectator precedence, restart and event statistics", spectatorAndStats);
+    run("tournament brackets, validation and serialization", tournamentBrackets);
+    run("corner advice priorities, habits and limits", cornerRules);
+    run("all achievement conditions and boundaries", achievementConditions);
+    run("content profile persistence and legacy loading", contentPersistence);
     run("attack data and polymorphic roster", dataAndRoster);
     run("statistics and zero-attempt accuracy", statistics);
     run("resource clamps, regen and exhaustion", resourceClampsAndExhaustion);

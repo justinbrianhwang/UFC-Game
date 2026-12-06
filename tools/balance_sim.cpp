@@ -2,6 +2,8 @@
 #include "FighterFactory.h"
 #include "Match.h"
 #include "SimpleControls.h"
+#include "FightEnv.h"
+#include "ScriptedBots.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -36,6 +38,7 @@ struct Telemetry {
     double firstKD = 0;
     int kdFights = 0, fights = 0, finalBell = 0, capped = 0;
     double humanExposure = 0, humanGuard = 0, humanStamina = 0, humanAttacks = 0;
+    int aiCounters = 0;
     std::array<int, 5> methods{};
     std::array<int, 5> rounds{};
     void add(const Telemetry& t) {
@@ -45,6 +48,7 @@ struct Telemetry {
         finalBell += t.finalBell; capped += t.capped;
         humanExposure += t.humanExposure; humanGuard += t.humanGuard;
         humanStamina += t.humanStamina; humanAttacks += t.humanAttacks;
+        aiCounters += t.aiCounters;
         for (std::size_t i = 0; i < methods.size(); ++i) methods[i] += t.methods[i];
         for (std::size_t i = 0; i < rounds.size(); ++i) rounds[i] += t.rounds[i];
     }
@@ -128,7 +132,16 @@ private:
 
 
 Fight play(int a, int b, Difficulty da, Difficulty db, unsigned seed, bool reverseSeeds,
-           int humanSide = -1, bool survivor = false) {
+           int humanSide = -1, bool survivor = false, bool adaptiveA = false, bool adaptiveB = false,
+           int habitBot = -1, bool collectTelemetry = false) {
+    // The public API preserves the forward-order controller/contact seed mapping.
+    // Swapped streams, mixed adaptation and frame telemetry require the explicit loop.
+    if (humanSide < 0 && !reverseSeeds && !collectTelemetry && adaptiveA == adaptiveB) {
+        const auto bout = simulateBout(a, b, da, db, seed, adaptiveA, 3, 240);
+        MatchResult r; r.over = !bout.capped; r.winner = bout.winnerSide; r.method = bout.method;
+        r.endRound = bout.round; r.totalSeconds = bout.seconds;
+        return {r, bout.seconds, {}};
+    }
     // The statistical corner experiment uses independent contact streams in the
     // two orders, while controller seeds follow their fighters. Exact common-roll
     // reflection is tested separately by logic_tests, not used as a zero-width CI.
@@ -136,6 +149,7 @@ Fight play(int a, int b, Difficulty da, Difficulty db, unsigned seed, bool rever
     Match match(FighterFactory::create(a), FighterFactory::create(b), config);
     AIController first(match.fighter(0).profile().style, da, seed * 2 + (reverseSeeds ? 2u : 1u));
     AIController second(match.fighter(1).profile().style, db, seed * 2 + (reverseSeeds ? 1u : 2u));
+    first.setAdaptive(adaptiveA); second.setAdaptive(adaptiveB);
     HumanBot human(survivor, seed);
     Telemetry telemetry;
     double firstKD = -1;
@@ -145,6 +159,10 @@ Fight play(int a, int b, Difficulty da, Difficulty db, unsigned seed, bool rever
         if (fighting) {
             ca = humanSide == 0 ? human.update(match.fighter(0), match.fighter(1)) : first.update(match.fighter(0), match.fighter(1), dt);
             cb = humanSide == 1 ? human.update(match.fighter(1), match.fighter(0)) : second.update(match.fighter(1), match.fighter(0), dt);
+            if (humanSide >= 0 && habitBot >= 0) {
+                auto command = habitCommand(static_cast<HabitBot>(habitBot), match.fighter(humanSide), match.fighter(1 - humanSide), frame);
+                (humanSide == 0 ? ca : cb) = command;
+            }
         }
         const double before = match.fightSeconds();
         match.update(dt, ca, cb);
@@ -171,6 +189,7 @@ Fight play(int a, int b, Difficulty da, Difficulty db, unsigned seed, bool rever
         telemetry.damage += match.stats(side).damageDealt();
     }
     if (humanSide >= 0) telemetry.humanAttacks = match.stats(humanSide).totalStrikes();
+    if (humanSide >= 0) telemetry.aiCounters = match.stats(1 - humanSide).counterHits();
     const auto& r = match.result();
     telemetry.fights = 1; telemetry.capped = !r.over;
     if (r.over) {
@@ -321,12 +340,59 @@ int main(int argc, char** argv) {
                 const int b = (a + 1 + sample % 7) % count;
                 const auto level = static_cast<Difficulty>(d);
                 const auto f = play(side ? b : a, side ? a : b, level, level,
-                    391001u + static_cast<unsigned>(a * 1000 + sample), side != 0, survivor ? side : -1, survivor);
+                    391001u + static_cast<unsigned>(a * 1000 + sample), side != 0, survivor ? side : -1, survivor,
+                    false, false, -1, true);
                 aggregate.add(f.telemetry);
             }
             showTelemetry(levels[d], aggregate); capped += aggregate.capped;
             std::cout << std::flush;
         }
+    }
+    std::cout << "adaptive vs fixed (Hard, both corners)\n";
+    Summary mixed;
+    std::array<Summary, 8> adaptiveRoster{};
+    for (int a = 0; a < count; ++a) for (int b = a + 1; b < count; ++b)
+        for (int sample = 0; sample < samples; ++sample) for (int order = 0; order < 2; ++order) {
+            const unsigned seed = 17001u + static_cast<unsigned>((a * 8 + b) * 1000 + sample);
+            const auto equal = play(order ? b : a, order ? a : b, Difficulty::Hard, Difficulty::Hard,
+                seed, order != 0, -1, false, true, true);
+            adaptiveRoster[a].add(equal.result, order, equal.seconds);
+            adaptiveRoster[b].add(equal.result, 1 - order, equal.seconds); capped += !equal.result.over;
+            // Cross each pairing with both adaptive assignments, so roster identity
+            // and corner cannot masquerade as an adaptation benefit.
+            for (int adaptiveSide = 0; adaptiveSide < 2; ++adaptiveSide) {
+                const auto f = play(order ? b : a, order ? a : b, Difficulty::Hard, Difficulty::Hard,
+                    seed, order != 0, -1, false, adaptiveSide == 0, adaptiveSide == 1);
+                mixed.add(f.result, adaptiveSide, f.seconds); capped += !f.result.over;
+            }
+        }
+    std::cout << "Adaptive Hard vs fixed Hard n=" << mixed.fights << " win="; showRate(mixed); std::cout << '\n';
+    std::cout << "Equal Hard roster: fixed -> adaptive (delta pp)\n";
+    for (int a = 0; a < count; ++a)
+        std::cout << FighterFactory::roster()[a].shortName << ' ' << overall[a].rate() << " -> "
+            << adaptiveRoster[a].rate() << " (" << adaptiveRoster[a].rate() - overall[a].rate() << ")\n";
+    const char* bots[]{"masher", "turtle", "high-kicker"};
+    for (int bot = 0; bot < 3; ++bot) {
+        Summary rows[2]; int counters[2]{}; Paired difference;
+        for (int a = 0; a < count; ++a) for (int sample = 0; sample < samples; ++sample) {
+            double points[2]{};
+            for (int side = 0; side < 2; ++side) for (int adaptive = 0; adaptive < 2; ++adaptive) {
+                const auto f = play(a, a, Difficulty::Hard, Difficulty::Hard,
+                    491001u + static_cast<unsigned>(a * 1000 + sample), side != 0, side, false,
+                    adaptive != 0 && side == 1, adaptive != 0 && side == 0, bot, true);
+                rows[adaptive].add(f.result, 1 - side, f.seconds);
+                counters[adaptive] += f.telemetry.aiCounters;
+                points[adaptive] += resultPoint(f.result, 1 - side) * .5;
+                capped += !f.result.over;
+            }
+            difference.add(points[1] - points[0]);
+        }
+        std::cout << bots[bot] << " n/variant=" << rows[0].fights << " fixed=" << rows[0].rate()
+            << "% adaptive=" << rows[1].rate() << "% delta=" << difference.mean()
+            << "pp paired CI=[" << difference.mean() - difference.half() << ", " << difference.mean() + difference.half()
+            << "] counters=" << counters[0] << " -> " << counters[1]
+            << " duration=" << rows[0].seconds / rows[0].fights << "s -> "
+            << rows[1].seconds / rows[1].fights << "s\n" << std::flush;
     }
     if (capped) std::cerr << "ERROR: " << capped << " fights reached the 240s cap.\n";
     return capped ? 1 : 0;

@@ -46,6 +46,11 @@ struct MatchConfig {
     unsigned seed = 0;                            // 0 = random
     // Mastery growth (Fighter::setStaminaRegenBonus) per side; applied again on restart().
     std::array<float, 2> staminaRegenBonus{0.0f, 0.0f};
+    bool adaptiveAI = false;                      // the computer side(s) use the adaptive layer
+    // Spectator / exhibition: BOTH sides are driven by their own AIController (side 0 uses
+    // spectatorDifficulty, side 1 uses difficulty); commands passed to update() are ignored.
+    bool spectate = false;
+    Difficulty spectatorDifficulty = Difficulty::Hard;
 };
 
 // Match owns the two fighters (composition, std::unique_ptr) and every combat subsystem.
@@ -74,6 +79,11 @@ public:
     bool isOver() const { return result_.over; }
     bool isTraining() const { return training_; }
     bool isVersus() const { return config_.versus; }
+    bool isSpectate() const { return config_.spectate; }
+    // The AI driving `side`, or nullptr when that side is human-controlled.
+    const AIController* ai(int side) const;
+    // Habits of the fighter on `side`, observed during this match (always tracked, both sides).
+    const OpponentModel& habits(int side) const { return habits_[side]; }
     const MatchConfig& config() const { return config_; }
     Difficulty difficulty() const { return difficulty_; }
     // Seconds since the fight ended (lets the battle screen linger on the KO before results).
@@ -96,7 +106,9 @@ private:
     std::array<ComboSystem, 2> combos_;
     CombatSystem combat_;
     RoundManager rounds_;
-    AIController ai_;
+    AIController ai_;                    // side 1 (and spectate)
+    std::unique_ptr<AIController> ai0_;  // side 0 in spectate mode
+    std::array<OpponentModel, 2> habits_;
     MatchConfig config_;
     Difficulty difficulty_;
     bool training_;

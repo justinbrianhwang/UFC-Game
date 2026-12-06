@@ -16,5 +16,8 @@ void FightStatistics::recordBlockedDamage(float damage) {
 }
 void FightStatistics::recordKnockdown() { ++knockdowns_; ++roundKnockdowns_; }
 void FightStatistics::recordSpecial() { ++specials_; }
+void FightStatistics::recordCounterHit() { ++counters_; }
+void FightStatistics::recordPerfectDodge() { ++perfectDodges_; }
+void FightStatistics::recordDamageTaken(float damage) { damageTaken_ += std::max(0.0f, damage); }
 void FightStatistics::recordCombo(int length) { longestCombo_ = std::max(longestCombo_, length); }
 double FightStatistics::accuracy() const { return total_ == 0 ? 0.0 : 100.0 * landed_ / total_; }

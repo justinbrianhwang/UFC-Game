@@ -1,5 +1,6 @@
 #include "BattleScreen.h"
 #include "Game.h"
+#include "CornerAdvisor.h"
 #include "PlaytestLog.h"
 #include "UI.h"
 #include <algorithm>
@@ -57,13 +58,17 @@ void BattleScreen::resetPresentation() {
     camX_ = kVirtualWidth * 0.5f;
     paused_ = leaving_ = false;
     pauseSel_ = 0;
+    lastReadText_.clear();
+    readFlash_ = 0.0f;
+    adviceRound_ = -1;
+    advice_ = {};
     cam_.offset = {kVirtualWidth * 0.5f, 600};
     cam_.target = {kVirtualWidth * 0.5f, 600};
     cam_.zoom = 1.0f;
     if (match_) {
         hpGhost_ = {match_->fighter(0).getHealth(), match_->fighter(1).getHealth()};
         camX_ = (match_->fighter(0).getX() + match_->fighter(1).getX()) * 0.5f;
-        if (game_.options().demo) {
+        if (game_.options().demo && !match_->isSpectate()) {
             demoAI_ = std::make_unique<AIController>(match_->fighter(0).profile().style, Difficulty::Hard, 99u);
             if (match_->isVersus())
                 demoAI2_ = std::make_unique<AIController>(match_->fighter(1).profile().style, Difficulty::Hard, 77u);
@@ -75,6 +80,16 @@ void BattleScreen::resetPresentation() {
 FighterCommand BattleScreen::playerCommand(int side, float dt) {
     const Fighter& self = match_->fighter(side);
     const Fighter& other = match_->fighter(1 - side);
+    if (side == 0 && game_.options().capture && game_.captureTag() == "masher") {
+        // capture only: a predictable jab-masher so the adaptive AI has a habit to read
+        static float t = 0.0f;
+        t += dt;
+        PadState pad;
+        const float dist = std::abs(other.getX() - self.getX());
+        if (dist > 120.0f) (self.getFacing() > 0 ? pad.right : pad.left) = true;
+        if (std::fmod(t, 0.22f) < dt) pad.punch = true;
+        return simple_[0].translate(pad, self.getFacing(), dt);
+    }
     if (side == 0 && demoAI_) return demoAI_->update(self, other, dt);
     if (side == 1 && demoAI2_) return demoAI2_->update(self, other, dt);
     InputManager& in = game_.input();
@@ -100,9 +115,17 @@ FighterCommand BattleScreen::playerCommand(int side, float dt) {
     return c;
 }
 
-const char* BattleScreen::specialKey(int side) const {
-    if (match_->isVersus()) return side == 0 ? "T" : ";";
-    return "O";
+std::string BattleScreen::specialKey(int side) const {
+    const InputManager& in = game_.input();
+    if (match_->isVersus()) return in.keyLabel(side == 0 ? KeyLayout::VersusP1 : KeyLayout::VersusP2, PadAction::Special);
+    if (game_.profile().controls == ControlScheme::Pro) return "O";
+    return in.keyLabel(KeyLayout::Solo, PadAction::Special);
+}
+
+void BattleScreen::cycleSpeed() {
+    spectateSpeed_ = spectateSpeed_ >= 4.0f ? 1.0f : spectateSpeed_ * 2.0f;
+    notify("SPEED x" + std::to_string(static_cast<int>(spectateSpeed_)), ui::kGold);
+    game_.audio().play("ui_move", 0.6f);
 }
 
 void BattleScreen::onExit() {
@@ -301,6 +324,10 @@ void BattleScreen::update(float dt) {
         timeScale_ = std::min(1.0f, timeScale_ + dt * 3.0f);
     }
     float sim = dt * timeScale_;
+    if (match_->isSpectate()) {
+        if (in.pressed(KEY_TAB) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_1)) cycleSpeed();
+        sim *= spectateSpeed_;
+    }
     if (hitstop_ > 0) {
         hitstop_ -= dt;
         sim *= 0.1f;
@@ -337,6 +364,28 @@ void BattleScreen::update(float dt) {
                   popups_.end());
     banner_.t += dt;
     noticeTimer_ = std::max(0.0f, noticeTimer_ - dt);
+    readFlash_ = std::max(0.0f, readFlash_ - dt);
+
+    // adaptive AI: announce a new strongest read once
+    for (int side = 0; side < 2; ++side) {
+        const AIController* ai = match_->ai(side);
+        if (!ai || !ai->adaptive() || match_->isSpectate()) continue;
+        auto reads = ai->activeReads();
+        std::string top = reads.empty() ? "" : reads.front().text;
+        if (!top.empty() && top != lastReadText_) {
+            notify("CPU READS: " + top, ui::kBlue);
+            readFlash_ = 1.2f;
+            game_.audio().play("ui_move", 0.5f, 0.8f);
+        }
+        lastReadText_ = top;
+    }
+
+    // corner advice, computed once per break
+    const RoundManager& rmb = match_->rounds();
+    if (rmb.phase() == RoundManager::Phase::Break && !match_->isOver() && adviceRound_ != rmb.round()) {
+        adviceRound_ = rmb.round();
+        for (int i = 0; i < 2; ++i) advice_[i] = cornerAdvice(*match_, i, 2);
+    }
 
     shake_ = std::max(0.0f, shake_ - dt * 60.0f);
     shakeOffset_ = {frand(-1, 1) * shake_, frand(-1, 1) * shake_ * 0.6f};
@@ -376,7 +425,8 @@ void BattleScreen::drawWorld() {
             float hx = f.getX(), hy = kFloorY - kFighterHeight - 46;
             Color c = i == 0 ? ui::kRed : ui::kBlue;
             DrawTriangle({hx - 12, hy}, {hx, hy + 14}, {hx + 12, hy}, c);
-            ui::text(i == 0 ? "P1" : match_->isVersus() ? "P2" : "CPU", hx, hy - 30, 24, c, ui::Align::Center, true);
+            const char* tag = match_->isSpectate() ? "AI" : i == 0 ? "P1" : match_->isVersus() ? "P2" : "CPU";
+            ui::text(tag, hx, hy - 30, 24, c, ui::Align::Center, true);
         }
     }
 
@@ -461,7 +511,7 @@ void BattleScreen::drawFighterPanel(int i) {
     DrawRectangle((int)mx, 146, 300, 8, Color{40, 40, 46, 255});
     DrawRectangle(left ? (int)mx : (int)(mx + 300 * (1 - ready)), 146, (int)(300 * ready), 8,
                   ready >= 1 ? ui::kGold : ui::fade(ui::kGold, 0.45f));
-    const bool human = i == 0 || match_->isVersus();
+    const bool human = !match_->isSpectate() && (i == 0 || match_->isVersus());
     std::string sp = ready >= 1 && human ? f.profile().specialName + "  [" + specialKey(i) + "] READY"
                      : ready >= 1        ? f.profile().specialName + "  READY"
                                          : f.profile().specialName;
@@ -499,6 +549,8 @@ void BattleScreen::drawClock() {
     const GameSession& s = game_.session();
     const ChampionshipLadder& lad = game_.profile().championship;
     std::string tag = match_->isVersus() ? "VERSUS" : "";
+    if (s.exhibition()) tag = "EXHIBITION";
+    if (s.tournament() && s.tournamentBout >= 0) tag = std::string("TOURNAMENT ") + Tournament::stageName(s.tournamentBout);
     if (s.championship() && lad.active() && !lad.isChampion()) tag = lad.currentBout().billing;
     if (!tag.empty()) {
         bool title = tag == "TITLE FIGHT";
@@ -511,20 +563,38 @@ void BattleScreen::drawClock() {
 void BattleScreen::drawBottomBar() {
     float W = kVirtualWidth, H = kVirtualHeight;
     DrawRectangleGradientV(0, (int)H - 86, (int)W, 86, ui::fade(BLACK, 0.0f), ui::fade(BLACK, 0.9f));
-    if (match_->isVersus()) {
-        static const KeyHint p1[] = {{"WASD", "MOVE"}, {"F", "PUNCH"}, {"G", "KICK"}, {"H", "GRAB"},
-                                     {"T", "SPECIAL"}, {"SPACE", "GUARD"}};
-        static const KeyHint p2[] = {{"ARROWS", "MOVE"}, {",", "PUNCH"}, {".", "KICK"}, {"/", "GRAB"},
-                                     {";", "SPECIAL"}, {"R-SHIFT", "GUARD"}};
-        drawKeyStrip(p1, 6, 40, H - 52, false);
-        drawKeyStrip(p2, 6, W - 40, H - 52, true);
+    const InputManager& in = game_.input();
+    auto hints = [&](KeyLayout l, bool full) {
+        std::vector<KeyHint> k;
+        k.push_back({in.keyLabel(l, PadAction::Left) + "/" + in.keyLabel(l, PadAction::Right), "MOVE"});
+        k.push_back({in.keyLabel(l, PadAction::Punch), "PUNCH"});
+        k.push_back({in.keyLabel(l, PadAction::Kick), "KICK"});
+        k.push_back({in.keyLabel(l, PadAction::Grapple), "GRAB"});
+        k.push_back({in.keyLabel(l, PadAction::Special), "SPECIAL"});
+        k.push_back({in.keyLabel(l, PadAction::Guard), "GUARD"});
+        if (full) {
+            k.push_back({in.keyLabel(l, PadAction::Up), "SLIP"});
+            k.push_back({in.keyLabel(l, PadAction::Down), "DUCK"});
+            k.push_back({in.keyLabel(l, PadAction::Dash), "DASH"});
+            k.push_back({"ESC", "PAUSE"});
+        }
+        return k;
+    };
+    if (match_->isSpectate()) {
+        std::vector<KeyHint> k{{"TAB", "SPEED x" + std::to_string(static_cast<int>(spectateSpeed_))}, {"ESC", "PAUSE"}};
+        drawKeyStrip(k.data(), (int)k.size(), 40, H - 52, false);
+        ui::text("EXHIBITION  |  AI VS AI", W - 40, H - 46, 20, ui::kGold, ui::Align::Right, true, 3.0f);
+    } else if (match_->isVersus()) {
+        auto p1 = hints(KeyLayout::VersusP1, false);
+        auto p2 = hints(KeyLayout::VersusP2, false);
+        drawKeyStrip(p1.data(), (int)p1.size(), 40, H - 52, false);
+        drawKeyStrip(p2.data(), (int)p2.size(), W - 40, H - 52, true);
     } else if (game_.profile().controls == ControlScheme::Simple) {
-        static const KeyHint keys[] = {{"A/D", "MOVE"}, {"J", "PUNCH"}, {"K", "KICK"}, {"L", "GRAB"},
-                                       {"O", "SPECIAL"}, {"SPACE", "GUARD"}, {"W", "SLIP"}, {"S", "DUCK"},
-                                       {"SHIFT", "DASH"}, {"ESC", "PAUSE"}};
-        drawKeyStrip(keys, 10, 40, H - 52, false);
-        ui::text("HOLD W / S / FORWARD / BACK WHILE PUNCHING OR KICKING FOR OTHER STRIKES", W - 40, H - 46, 20,
-                 ui::kDim, ui::Align::Right, true);
+        auto k = hints(KeyLayout::Solo, true);
+        float end = drawKeyStrip(k.data(), (int)k.size(), 40, H - 52, false);
+        const char* tip = "HOLD A DIRECTION FOR OTHER STRIKES";
+        if (end + ui::measure(tip, 18, true).x + 20 < W - 40)
+            ui::text(tip, W - 40, H - 46, 18, ui::kDim, ui::Align::Right, true);
     } else {
         static const KeyHint keys[] = {{"A/D", "MOVE"}, {"J", "JAB"},  {"K", "CROSS"},  {"L", "HOOK"},   {"U", "UPPER"},
                                        {"H", "BODY"},   {"N", "LOW"},  {"B", "MID"},    {"M", "HIGH"},   {"SPACE", "GUARD"},
@@ -541,8 +611,8 @@ void BattleScreen::drawBottomBar() {
     }
 }
 
-void BattleScreen::drawKeyStrip(const KeyHint* keys, int n, float x, float y, bool alignRight) {
-    auto capW = [](const char* k) { return std::max(34.0f, ui::measure(k, 20, true).x + 18); };
+float BattleScreen::drawKeyStrip(const KeyHint* keys, int n, float x, float y, bool alignRight) {
+    auto capW = [](const std::string& k) { return std::max(34.0f, ui::measure(k, 20, true).x + 18); };
     if (alignRight) {
         float total = 0;
         for (int i = 0; i < n; ++i) total += capW(keys[i].key) + 8 + ui::measure(keys[i].action, 20, true).x + 22;
@@ -554,6 +624,7 @@ void BattleScreen::drawKeyStrip(const KeyHint* keys, int n, float x, float y, bo
         ui::text(keys[i].action, x, y + 6, 20, ui::kGray, ui::Align::Left, true);
         x += ui::measure(keys[i].action, 20, true).x + 22;
     }
+    return x;
 }
 
 void BattleScreen::drawBanner() {
@@ -581,7 +652,7 @@ void BattleScreen::drawRoundBreak() {
     if (rm.phaseTime() < 1.2f) return;   // let the "TIME!" banner play first
     float W = kVirtualWidth;
     float a = std::min(1.0f, (rm.phaseTime() - 1.2f) / 0.3f);
-    float w = 980, h = 420, x = (W - w) / 2, y = 300;
+    float w = 1100, h = 600, x = (W - w) / 2, y = 250;
     ui::slantRect(x, y, w, h, 0, ui::fade(ui::kPanel, 0.95f * a));
     DrawRectangle((int)x, (int)y, (int)w, 6, ui::fade(ui::kRed, a));
     char buf[48];
@@ -606,9 +677,58 @@ void BattleScreen::drawRoundBreak() {
         ui::text(rows[i].a, x + 60, ry - 6, 40, ui::fade(ui::kWhite, a), ui::Align::Left, true);
         ui::text(rows[i].b, x + w - 60, ry - 6, 40, ui::fade(ui::kWhite, a), ui::Align::Right, true);
     }
+    drawCornerAdvice(x, y + 380, w, a);
     int next = static_cast<int>(std::ceil(rm.breakTimeLeft()));
     std::snprintf(buf, sizeof(buf), "ROUND %d STARTS IN %d", rm.round() + 1, std::max(0, next));
     ui::text(buf, W / 2, y + h - 56, 28, ui::fade(ui::kGold, a), ui::Align::Center, true, 3.0f);
+}
+
+void BattleScreen::drawCornerAdvice(float x, float y, float w, float a) {
+    const bool both = match_->isVersus() || match_->isSpectate();
+    DrawRectangle((int)x + 40, (int)y, (int)w - 80, 2, ui::fade(ui::kWhite, 0.12f * a));
+    ui::text("FROM THE CORNER", x + w / 2, y + 12, 22, ui::fade(ui::kGold, a), ui::Align::Center, true, 4.0f);
+    auto column = [&](int side, float cx, float cw, ui::Align al) {
+        float lx = al == ui::Align::Left ? cx : cx + cw;
+        float ly = y + 50;
+        for (const std::string& line : advice_[side]) {
+            ui::text("\"" + line + "\"", lx, ly, 24, ui::fade(ui::kWhite, a), al);
+            ly += 36;
+        }
+    };
+    if (both) {
+        column(0, x + 60, (w - 120) / 2 - 20, ui::Align::Left);
+        column(1, x + w / 2 + 20, (w - 120) / 2 - 20, ui::Align::Right);
+    } else {
+        column(0, x + 60, w - 120, ui::Align::Left);
+    }
+}
+
+void BattleScreen::drawAdaptiveReads() {
+    if (match_->isSpectate() || match_->isTraining()) return;
+    for (int side = 0; side < 2; ++side) {
+        const AIController* ai = match_->ai(side);
+        if (!ai || !ai->adaptive()) continue;
+        auto reads = ai->activeReads();
+        const bool right = side == 1;
+        float pw = 470, px = right ? kVirtualWidth - 140 - pw : 140, py = 200;
+        float glow = std::min(1.0f, readFlash_);
+        ui::slantRect(px, py, pw, 30 + 30.0f * std::min<size_t>(reads.size(), 2), 0,
+                      ui::fade(ui::kBlack, 0.55f + 0.25f * glow));
+        DrawRectangle(right ? (int)(px + pw - 4) : (int)px, (int)py, 4, (int)(30 + 30 * std::min<size_t>(reads.size(), 2)),
+                      ui::kBlue);
+        float tx = right ? px + pw - 16 : px + 16;
+        ui::Align al = right ? ui::Align::Right : ui::Align::Left;
+        ui::text(reads.empty() ? "CPU IS STUDYING YOU..." : "CPU READS", tx, py + 6, 18,
+                 ui::fade(ui::kBlue, 0.9f), al, true, 3.0f);
+        for (size_t i = 0; i < reads.size() && i < 2; ++i) {
+            float ly = py + 32 + 30.0f * i;
+            ui::text(reads[i].text, tx, ly, 20, ui::kWhite, al, true);
+            float bw = 60 * std::clamp(reads[i].strength, 0.0f, 1.0f);
+            float bx = right ? px + 14 : px + pw - 74;
+            DrawRectangle((int)bx, (int)ly + 8, 60, 6, Color{45, 45, 52, 255});
+            DrawRectangle((int)bx, (int)ly + 8, (int)bw, 6, ui::kBlue);
+        }
+    }
 }
 
 void BattleScreen::drawPause() {
@@ -629,6 +749,7 @@ void BattleScreen::draw() {
     drawFighterPanel(1);
     drawClock();
     drawBottomBar();
+    drawAdaptiveReads();
     drawRoundBreak();
     drawBanner();
     if (match_->isTraining()) {

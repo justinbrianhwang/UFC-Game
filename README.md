@@ -4,7 +4,9 @@
 
 # UFC: Octagon Championship
 
-**A 2D real-time MMA fighting game written in modern C++17 with raylib**
+**A 2D real-time MMA fighting game and fighting-simulation research platform, written in modern C++17 with raylib**
+
+*Non-commercial research and educational project. Not affiliated with or endorsed by the UFC or any athlete — see [Purpose, license and third-party rights](#purpose-license-and-third-party-rights).*
 
 Eight fighters with their own styles and signature moves · real-time striking with stamina, guard, dodges and counters · combinations · body-part damage · style-based AI with four difficulty levels · **championship mode** · **local 2-player versus** · **career records and fighter mastery** · beginner-friendly **4-button controls** and gamepad support
 
@@ -15,9 +17,9 @@ Eight fighters with their own styles and signature moves · real-time striking w
 ![Ubuntu](https://img.shields.io/badge/Ubuntu-22.04%2B-E95420?logo=ubuntu&logoColor=white)
 ![License](https://img.shields.io/badge/license-Apache--2.0-D20A0A)
 
-<a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.0.2"><img src="https://img.shields.io/badge/Download-v2.0.2-D20A0A?style=for-the-badge&logo=github&logoColor=white" alt="Download v2.0.2"></a>
+<a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.1.0"><img src="https://img.shields.io/badge/Download-v2.1.0-D20A0A?style=for-the-badge&logo=github&logoColor=white" alt="Download v2.1.0"></a>
 
-**Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.0.2)** — `.zip` for Windows, `.tar.gz` (with a one-step `run.sh`) for Ubuntu.
+**Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.1.0)** — `.zip` for Windows, `.tar.gz` (with a one-step `run.sh`) for Ubuntu.
 
 <img src="assets/figure/screenshots/battle.png" width="100%" alt="In-fight screenshot">
 
@@ -38,6 +40,10 @@ Eight fighters with their own styles and signature moves · real-time striking w
 | **Game modes** | **Fight Now** (vs the computer), **Championship** (four bouts up the rankings, ending in a five-round title fight against the champion; the run is saved), **Versus** (two players on one keyboard or two gamepads), **Training** (stationary opponent). |
 | **Controls** | **Simple** scheme by default: Punch / Kick / Grab / Special + a direction (mash Punch for Jab → Cross → Hook). The original one-key-per-technique **Pro** scheme is one switch away in Settings. Xbox-style gamepads work everywhere. |
 | **Progression** | Every fight against the computer is saved: career record, finishes, titles, a 12-fight history and per-fighter **mastery levels** (Rookie → Legend). Each level gives +1 % stamina recovery against the computer. |
+| **Adaptive AI** | The computer models your habits while you fight (`OpponentModel`) and adapts on top of its style strategy: mash punches and it counters more, turtle up and it shoots takedowns, spam high kicks and it keeps range. The HUD shows what it has read (*"CPU READS: YOU MASH PUNCHES - MORE COUNTERS"*). Behaviour only — never extra damage. |
+| **Tournament & exhibition** | Eight-man single-elimination **tournament** (enter with a fighter or spectate; watch or simulate the other bouts) and **exhibition** AI-vs-AI fights with 1× / 2× / 4× speed. |
+| **Corner & achievements** | Between rounds your corner gives advice based on the round's numbers and the opponent's habits. 20 achievements, rebindable keys for solo / player 1 / player 2. |
+| **Research API** | Headless, deterministic `FightEnv` (observations, commands, events) and AI-vs-AI simulator — identical traces on Windows and Linux. See [Research use](#research-use). |
 | **Presentation** | Broadcast-style HUD, painted fighter sprites, fight-night arena, hit sparks, screen shake, KO slow motion, dynamic camera zoom, crowd ambience and an original soundtrack. |
 
 ## Screenshots
@@ -45,8 +51,14 @@ Eight fighters with their own styles and signature moves · real-time striking w
 | Main menu | Championship: road to the title |
 |---|---|
 | ![Main menu](assets/figure/screenshots/main_menu.png) | ![Championship](assets/figure/screenshots/championship.png) |
+| **Adaptive AI reading the player** | **Tournament bracket** |
+| ![Adaptive AI](assets/figure/screenshots/adaptive_ai.png) | ![Tournament](assets/figure/screenshots/tournament.png) |
+| **Achievements** | **Exhibition (AI vs AI)** |
+| ![Achievements](assets/figure/screenshots/achievements.png) | ![Exhibition](assets/figure/screenshots/exhibition.png) |
 | **Local versus (2 players)** | **Records & fighter mastery** |
 | ![Versus](assets/figure/screenshots/versus.png) | ![Records](assets/figure/screenshots/records.png) |
+| **Corner advice between rounds** | **Tournament: watch, fight or simulate** |
+| ![Corner advice](assets/figure/screenshots/corner_advice.png) | ![Tournament progress](assets/figure/screenshots/tournament_progress.png) |
 | **Fighter select** | **Result, statistics & mastery XP** |
 | ![Fighter select](assets/figure/screenshots/fighter_select.png) | ![Result](assets/figure/screenshots/result.png) |
 
@@ -90,6 +102,7 @@ Ratings are game-balance values, not official statistics.
 | **Gamepad** | stick / d-pad | `X` | `A` | `B` | `Y` | `RB` / `RT` | `LB` |
 
 Gamepad 1 controls player 1 (and the single-player fighter), gamepad 2 controls player 2. `Start` pauses.
+All SIMPLE keys can be rebound for solo, player 1 and player 2 in *Settings → Key bindings*. In exhibition fights `Tab` changes the speed (1× / 2× / 4×).
 
 <details>
 <summary><b>Pro controls</b> (one key per technique, Settings → Controls → PRO)</summary>
@@ -125,11 +138,11 @@ The code is split into a **game-logic core** (`ufc_core`, no raylib dependency, 
 | Concept | Where |
 |---|---|
 | **Abstraction** | `Fighter` (pure virtual `specialAttack()`), `Screen`, `AIStrategy` |
-| **Inheritance & polymorphism** | 8 fighter classes override `specialAttack()`; 9 screens override `update()` / `draw()`; 8 AI strategies |
+| **Inheritance & polymorphism** | 8 fighter classes override `specialAttack()`; 11 screens override `update()` / `draw()`; 8 AI strategies |
 | **Encapsulation** | HP, stamina and head/body/leg damage are private to `Fighter` and only change through `takeDamage()`, `spendStamina()`, `recoverStamina()` (clamped 0–100) |
 | **Composition** | `Match` owns two `std::unique_ptr<Fighter>`, `CombatSystem`, `ComboSystem`s, `RoundManager`, `FightStatistics`, `AIController` |
 | **Factory pattern** | `FighterFactory::create()` builds the concrete fighter from a roster index |
-| **Strategy pattern** | `AIController` delegates decisions to the style's `AIStrategy` |
+| **Strategy pattern** | `AIController` delegates decisions to the style's `AIStrategy`; the adaptive layer modifies the strategy's choices without replacing it |
 | **Command abstraction** | Player keys (`SimpleControls` turns a `PadState` into a `FighterCommand`), player 2 and the AI all produce the same `FighterCommand`, so every rule applies equally to all of them |
 | **Persistence** | `PlayerProfile` / `ChampionshipLadder` serialize to a small text file (records, mastery, settings, the championship run) |
 | **State machine** | `FighterState` (Idle, Walking, Attacking, Guarding, Dodging, HitStun, Knockdown, Knockout, Victory) + attack phases |
@@ -137,12 +150,12 @@ The code is split into a **game-logic core** (`ufc_core`, no raylib dependency, 
 
 ## Play
 
-Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.0.2)** is the recommended way to play — no build tools needed.
+Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.1.0)** is the recommended way to play — no build tools needed.
 
 | Platform | File | Run |
 |---|---|---|
-| **Windows 10/11** (64-bit) | `UFC_Championship_v2.0.2_Windows_x64.zip` | extract, double-click `UFC_Championship.exe` |
-| **Ubuntu 22.04+** | `UFC_Championship_v2.0.2_Ubuntu.tar.gz` | `tar -xzf UFC_Championship_v2.0.2_Ubuntu.tar.gz && cd UFC_Championship && ./run.sh` |
+| **Windows 10/11** (64-bit) | `UFC_Championship_v2.1.0_Windows_x64.zip` | extract, double-click `UFC_Championship.exe` |
+| **Ubuntu 22.04+** | `UFC_Championship_v2.1.0_Ubuntu.tar.gz` | `tar -xzf UFC_Championship_v2.1.0_Ubuntu.tar.gz && cd UFC_Championship && ./run.sh` |
 
 On Windows, keep the `assets/` folder next to the executable.
 
@@ -205,22 +218,46 @@ assets/fighters/<id>/    painted sprites: key poses (idle, jab, cross, hook, kic
 assets/backgrounds/      arena background
 assets/sounds/           music and sound effects
 assets/figure/           README figures and screenshots
-tools/                   balance simulator, sprite-sheet slicer, sound-effect synthesiser
+tools/                   balance simulator, FightEnv trace demo, sprite-sheet slicer, sound-effect synthesiser
 docs/                    UML, balance report, playtest guide
 ```
+
+## Research use
+
+The game is the first stage of a **fighting-simulation research platform**. The logic core (`ufc_core`) has no graphics dependency, runs headless and is deterministic for a given seed:
+
+- `FightEnv` — gym-style environment: `reset(seed)`, `step(commandA, commandB)` → `Observation` (positions, HP, stamina, body-part damage, states, attack phases, round clock) + `MatchEvent`s.
+- `simulateBout()` — complete AI-vs-AI fights at any speed (used by the tournament simulator).
+- `OpponentModel` — decayed habit statistics of a fighter (attack mix, repetition, guard time, dodges, range, retreating); the basis of the adaptive AI and a natural feature set for learning agents.
+- `tools/balance_sim` — thousands of fights for balance, difficulty, corner-bias and adaptive-vs-fixed experiments ([docs/BALANCE.md](docs/BALANCE.md)).
+- `tools/fight_env_demo trace.csv` — writes a per-step CSV trace (both observations, both commands, events). The same seed gives **byte-identical traces on Windows (MSVC) and Linux (GCC)**.
+
+Details, data formats and the planned reinforcement-learning interface: [docs/RESEARCH.md](docs/RESEARCH.md).
 
 ## Assets & credits
 
 - **Fighter sprites and arena background** are painted 2D art, post-processed with `tools/slice_sprites.py` (chroma key, slicing, baseline alignment).
-- **Music** (`menu_music`, `battle_music`, `victory_music`) made with Suno (Pro plan, commercial use). Prompts are in [docs/MUSIC.md](docs/MUSIC.md).
+- **Music** (`menu_music`, `battle_music`, `victory_music`) was generated by the author with Suno on a paid (Pro) plan. Prompts are in [docs/MUSIC.md](docs/MUSIC.md).
 - **Sound effects** are synthesised from scratch by `tools/gen_sounds.py`.
 - **Fonts**: [Barlow](https://github.com/jpt/barlow) (SIL Open Font License, `assets/fonts/OFL.txt`) is bundled for Linux; on Windows the system Segoe UI is used.
 - **Fighter photos** are *not* included in this repository. Put `<id>.png` files (e.g. `topuria.png`) into `assets/portraits/` to show photos on the menus; otherwise portraits are rendered from the sprites.
 
-## Disclaimer
+## Purpose, license and third-party rights
 
-This is a non-commercial university project (Object-Oriented Programming, 2026). It is not affiliated with, endorsed by or connected to the UFC, Zuffa LLC, Electronic Arts or any athlete. Fighter names are used for educational purposes only; all trademarks belong to their respective owners.
+**Purpose.** This is a **non-commercial** research and educational project. It is developed as a fighting-simulation research platform (adaptive and learning fighter AI) and as a programming reference. It is not sold, has no advertising, in-app purchases or other monetization, and will not be commercialized.
 
-## License
+**What the Apache License 2.0 covers.** The [Apache License 2.0](LICENSE) applies only to the **original work of the author**: the source code, build scripts, tools, tests and documentation written for this project. See also [NOTICE](NOTICE).
 
-Code is released under the [Apache License 2.0](LICENSE).
+**What it does not cover — third-party rights.** The license grants **no rights** to anything owned by third parties, in particular:
+
+- **Trademarks** — "UFC", "Ultimate Fighting Championship", the octagon presentation and related names and logos are trademarks of their respective owners (Zuffa, LLC / TKO Group Holdings). Any other product names mentioned are trademarks of their owners.
+- **Names and likenesses of real athletes** — the fighter names, nicknames and the painted characters that depict them refer to real people. Their names, likenesses and publicity rights belong to those individuals. Fighter ratings are fictional game values, not real assessments.
+- **Bundled third-party material** — the Barlow fonts are licensed under the SIL Open Font License (`assets/fonts/OFL.txt`); raylib is licensed under the zlib license.
+
+These references are used **only descriptively, for non-commercial research and education**. This project is **not affiliated with, sponsored or endorsed by** the UFC, Zuffa, LLC, TKO Group Holdings, Electronic Arts or any athlete. No photographs of real people are included in this repository or in the release packages.
+
+**If you reuse this project**, you are responsible for the third-party rights above: remove or replace the trademarks, names and character art before any use that is not non-commercial research or education, and never use them to imply endorsement.
+
+**Rights holders.** If you own rights in any of this material and object to its use, please open an issue on this repository; the material will be removed or replaced promptly.
+
+This section describes the intent and scope of the project; it is not legal advice.

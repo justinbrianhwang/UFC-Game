@@ -1,12 +1,13 @@
 #include "HowToPlayScreen.h"
 #include "Game.h"
 #include "UI.h"
+#include <string>
 
 namespace {
 constexpr int kPages = 4;
 const char* kTabs[kPages] = {"SIMPLE", "2 PLAYERS", "PRO", "COMBOS & RULES"};
 
-struct K { const char* key; const char* action; };
+struct K { std::string key; std::string action; };
 
 void panel(float x, float y, float w, float h, const char* title) {
     ui::slantRect(x, y, w, h, 0, ui::fade(ui::kPanel, 0.92f));
@@ -48,9 +49,13 @@ void HowToPlayScreen::draw() {
     if (page_ == 0) {
         // ---- SIMPLE controls (default)
         panel(120, 170, 780, 780, "FOUR BUTTONS");
+        const InputManager& in = game_.input();
+        auto sk = [&](PadAction a) { return in.keyLabel(KeyLayout::Solo, a); };
         const K buttons[] = {
-            {"J", "PUNCH"}, {"K", "KICK"}, {"L", "GRAB"}, {"O", "SIGNATURE SPECIAL"},
-            {"SPACE", "GUARD (hold)"}, {"A / D", "MOVE"}, {"W / S", "SLIP / DUCK (tap)"}, {"SHIFT", "DASH (hold)"},
+            {sk(PadAction::Punch), "PUNCH"}, {sk(PadAction::Kick), "KICK"}, {sk(PadAction::Grapple), "GRAB"},
+            {sk(PadAction::Special), "SIGNATURE SPECIAL"}, {sk(PadAction::Guard), "GUARD (hold)"},
+            {sk(PadAction::Left) + " / " + sk(PadAction::Right), "MOVE"},
+            {sk(PadAction::Up) + " / " + sk(PadAction::Down), "SLIP / DUCK (tap)"}, {sk(PadAction::Dash), "DASH (hold)"},
         };
         keyList(buttons, 8, 160, 262, 78, 330);
         ui::text("Mash PUNCH for an automatic Jab - Cross - Hook.", 160, 900, 24, ui::kGold);
@@ -61,13 +66,13 @@ void HowToPlayScreen::draw() {
             {"PUNCH", "Jab > Cross > Hook (repeat)"},
             {"FORWARD + PUNCH", "Cross"},
             {"BACK + PUNCH", "Hook"},
-            {"W + PUNCH", "Uppercut"},
-            {"S + PUNCH", "Body punch"},
+            {"UP + PUNCH", "Uppercut"},
+            {"DOWN + PUNCH", "Body punch"},
             {"KICK", "Middle kick"},
-            {"W + KICK", "High kick"},
-            {"S + KICK", "Low kick"},
+            {"UP + KICK", "High kick"},
+            {"DOWN + KICK", "Low kick"},
             {"GRAB", "Takedown"},
-            {"BACK / S + GRAB", "Clinch knee"},
+            {"BACK / DOWN + GRAB", "Clinch knee"},
         };
         for (int i = 0; i < 10; ++i) {
             float y = 262 + i * 66.0f;
@@ -78,17 +83,27 @@ void HowToPlayScreen::draw() {
     } else if (page_ == 1) {
         // ---- local versus + gamepad
         panel(120, 170, 540, 780, "PLAYER 1");
+        const InputManager& in = game_.input();
+        auto key = [&](KeyLayout l, PadAction a) { return in.keyLabel(l, a); };
+        auto dirs = [&](KeyLayout l) {
+            return key(l, PadAction::Up) + key(l, PadAction::Left) + key(l, PadAction::Down) + key(l, PadAction::Right);
+        };
+        const KeyLayout L1 = KeyLayout::VersusP1, L2 = KeyLayout::VersusP2;
         const K p1[] = {
-            {"W A S D", "MOVE / SLIP / DUCK"}, {"F", "PUNCH"}, {"G", "KICK"}, {"H", "GRAB"},
-            {"T", "SPECIAL"}, {"SPACE", "GUARD"}, {"L-SHIFT", "DASH"},
+            {dirs(L1).size() <= 4 ? dirs(L1) : "MOVE KEYS", "MOVE / SLIP / DUCK"}, {key(L1, PadAction::Punch), "PUNCH"},
+            {key(L1, PadAction::Kick), "KICK"}, {key(L1, PadAction::Grapple), "GRAB"}, {key(L1, PadAction::Special), "SPECIAL"},
+            {key(L1, PadAction::Guard), "GUARD"}, {key(L1, PadAction::Dash), "DASH"},
         };
         keyList(p1, 7, 160, 262, 82, 360, 44);
         ui::text("or GAMEPAD 1", 160, 880, 26, ui::kRed, ui::Align::Left, true, 2.0f);
 
         panel(690, 170, 540, 780, "PLAYER 2");
+        const bool arrows = key(L2, PadAction::Left) == "LEFT" && key(L2, PadAction::Up) == "UP";
         const K p2[] = {
-            {"ARROWS", "MOVE / SLIP / DUCK"}, {",  NUM1", "PUNCH"}, {".  NUM2", "KICK"}, {"/  NUM3", "GRAB"},
-            {";  NUM4", "SPECIAL"}, {"R-SHIFT", "GUARD"}, {"R-CTRL", "DASH"},
+            {arrows ? "ARROWS" : "MOVE KEYS", "MOVE / SLIP / DUCK"}, {key(L2, PadAction::Punch) + "  NUM1", "PUNCH"},
+            {key(L2, PadAction::Kick) + "  NUM2", "KICK"}, {key(L2, PadAction::Grapple) + "  NUM3", "GRAB"},
+            {key(L2, PadAction::Special) + "  NUM4", "SPECIAL"}, {key(L2, PadAction::Guard), "GUARD"},
+            {key(L2, PadAction::Dash), "DASH"},
         };
         keyList(p2, 7, 730, 262, 82, 950, 44);
         ui::text("or GAMEPAD 2   (NUM0 guard, NUM ENTER dash)", 730, 880, 22, ui::kBlue, ui::Align::Left, true, 1.5f);

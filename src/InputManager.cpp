@@ -97,50 +97,27 @@ bool InputManager::pausePressed() const {
 // ------------------------------------------------------------------ fight controls
 PadState InputManager::pad(KeyLayout layout, int g) const {
     PadState p;
-    switch (layout) {
-        case KeyLayout::None: break;
-        case KeyLayout::Solo:
-            p.left = anyDown({KEY_A, KEY_LEFT});
-            p.right = anyDown({KEY_D, KEY_RIGHT});
-            p.up = anyDown({KEY_W, KEY_UP});
-            p.down = anyDown({KEY_S, KEY_DOWN});
-            p.upPressed = anyPressed({KEY_W, KEY_UP});
-            p.downPressed = anyPressed({KEY_S, KEY_DOWN});
-            p.punch = IsKeyPressed(KEY_J);
-            p.kick = IsKeyPressed(KEY_K);
-            p.grapple = IsKeyPressed(KEY_L);
-            p.special = IsKeyPressed(KEY_O);
-            p.guard = IsKeyDown(KEY_SPACE);
-            p.dash = anyDown({KEY_LEFT_SHIFT, KEY_RIGHT_SHIFT});
-            break;
-        case KeyLayout::VersusP1:
-            p.left = IsKeyDown(KEY_A);
-            p.right = IsKeyDown(KEY_D);
-            p.up = IsKeyDown(KEY_W);
-            p.down = IsKeyDown(KEY_S);
-            p.upPressed = IsKeyPressed(KEY_W);
-            p.downPressed = IsKeyPressed(KEY_S);
-            p.punch = IsKeyPressed(KEY_F);
-            p.kick = IsKeyPressed(KEY_G);
-            p.grapple = IsKeyPressed(KEY_H);
-            p.special = IsKeyPressed(KEY_T);
-            p.guard = IsKeyDown(KEY_SPACE);
-            p.dash = IsKeyDown(KEY_LEFT_SHIFT);
-            break;
-        case KeyLayout::VersusP2:
-            p.left = IsKeyDown(KEY_LEFT);
-            p.right = IsKeyDown(KEY_RIGHT);
-            p.up = IsKeyDown(KEY_UP);
-            p.down = IsKeyDown(KEY_DOWN);
-            p.upPressed = IsKeyPressed(KEY_UP);
-            p.downPressed = IsKeyPressed(KEY_DOWN);
-            p.punch = anyPressed({KEY_COMMA, KEY_KP_1});
-            p.kick = anyPressed({KEY_PERIOD, KEY_KP_2});
-            p.grapple = anyPressed({KEY_SLASH, KEY_KP_3});
-            p.special = anyPressed({KEY_SEMICOLON, KEY_KP_4});
-            p.guard = anyDown({KEY_RIGHT_SHIFT, KEY_KP_0});
-            p.dash = anyDown({KEY_RIGHT_CONTROL, KEY_KP_ENTER});
-            break;
+    if (layout != KeyLayout::None) {
+        auto keyDown = [&](PadAction act) {
+            int k = boundKey(layout, act), k2 = secondaryKey(layout, act);
+            return (k > 0 && IsKeyDown(k)) || (k2 > 0 && IsKeyDown(k2));
+        };
+        auto keyPressed = [&](PadAction act) {
+            int k = boundKey(layout, act), k2 = secondaryKey(layout, act);
+            return (k > 0 && IsKeyPressed(k)) || (k2 > 0 && IsKeyPressed(k2));
+        };
+        p.left = keyDown(PadAction::Left);
+        p.right = keyDown(PadAction::Right);
+        p.up = keyDown(PadAction::Up);
+        p.down = keyDown(PadAction::Down);
+        p.upPressed = keyPressed(PadAction::Up);
+        p.downPressed = keyPressed(PadAction::Down);
+        p.punch = keyPressed(PadAction::Punch);
+        p.kick = keyPressed(PadAction::Kick);
+        p.grapple = keyPressed(PadAction::Grapple);
+        p.special = keyPressed(PadAction::Special);
+        p.guard = keyDown(PadAction::Guard);
+        p.dash = keyDown(PadAction::Dash);
     }
     if (g >= 0 && g < 2 && IsGamepadAvailable(g)) {
         const StickDirs& s = curStick_[g];
@@ -188,4 +165,120 @@ FighterCommand InputManager::proCommand() const {
         }
     }
     return c;
+}
+
+// ------------------------------------------------------------------ key bindings
+int InputManager::defaultKey(KeyLayout layout, PadAction a) {
+    static const int solo[] = {KEY_A, KEY_D, KEY_W, KEY_S, KEY_J, KEY_K, KEY_L, KEY_O, KEY_SPACE, KEY_LEFT_SHIFT};
+    static const int p1[] = {KEY_A, KEY_D, KEY_W, KEY_S, KEY_F, KEY_G, KEY_H, KEY_T, KEY_SPACE, KEY_LEFT_SHIFT};
+    static const int p2[] = {KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_COMMA, KEY_PERIOD, KEY_SLASH, KEY_SEMICOLON,
+                             KEY_RIGHT_SHIFT, KEY_RIGHT_CONTROL};
+    const int i = static_cast<int>(a);
+    if (i < 0 || i >= static_cast<int>(PadAction::Count)) return 0;
+    switch (layout) {
+        case KeyLayout::Solo: return solo[i];
+        case KeyLayout::VersusP1: return p1[i];
+        case KeyLayout::VersusP2: return p2[i];
+        case KeyLayout::None: break;
+    }
+    return 0;
+}
+
+int InputManager::secondaryKey(KeyLayout layout, PadAction a) {
+    if (layout == KeyLayout::Solo) {
+        switch (a) {
+            case PadAction::Left: return KEY_LEFT;
+            case PadAction::Right: return KEY_RIGHT;
+            case PadAction::Up: return KEY_UP;
+            case PadAction::Down: return KEY_DOWN;
+            case PadAction::Dash: return KEY_RIGHT_SHIFT;
+            default: return 0;
+        }
+    }
+    if (layout == KeyLayout::VersusP2) {
+        switch (a) {
+            case PadAction::Punch: return KEY_KP_1;
+            case PadAction::Kick: return KEY_KP_2;
+            case PadAction::Grapple: return KEY_KP_3;
+            case PadAction::Special: return KEY_KP_4;
+            case PadAction::Guard: return KEY_KP_0;
+            case PadAction::Dash: return KEY_KP_ENTER;
+            default: return 0;
+        }
+    }
+    return 0;
+}
+
+std::string InputManager::bindingName(KeyLayout layout, PadAction a) {
+    static const char* names[] = {"left", "right", "up", "down", "punch", "kick", "grab", "special", "guard", "dash"};
+    const char* prefix = layout == KeyLayout::Solo ? "solo" : layout == KeyLayout::VersusP1 ? "p1" : "p2";
+    int i = static_cast<int>(a);
+    return std::string(prefix) + "." + (i >= 0 && i < 10 ? names[i] : "?");
+}
+
+const char* InputManager::actionLabel(PadAction a) {
+    static const char* labels[] = {"LEFT", "RIGHT", "UP / SLIP", "DOWN / DUCK", "PUNCH", "KICK", "GRAB", "SPECIAL",
+                                   "GUARD", "DASH"};
+    int i = static_cast<int>(a);
+    return i >= 0 && i < 10 ? labels[i] : "?";
+}
+
+int InputManager::boundKey(KeyLayout layout, PadAction a) const {
+    if (bindings_) {
+        auto it = bindings_->find(bindingName(layout, a));
+        if (it != bindings_->end() && isBindable(it->second)) return it->second;
+    }
+    return defaultKey(layout, a);
+}
+
+bool InputManager::isBindable(int key) {
+    if (key <= 0 || key > 400) return false;
+    return key != KEY_ESCAPE && key != KEY_F2 && key != KEY_F11 && key != KEY_ENTER && key != KEY_BACKSPACE;
+}
+
+std::string InputManager::keyName(int key) {
+    if (key >= KEY_A && key <= KEY_Z) return std::string(1, static_cast<char>('A' + (key - KEY_A)));
+    if (key >= KEY_ZERO && key <= KEY_NINE) return std::string(1, static_cast<char>('0' + (key - KEY_ZERO)));
+    if (key >= KEY_KP_0 && key <= KEY_KP_9) return "NUM" + std::to_string(key - KEY_KP_0);
+    if (key >= KEY_F1 && key <= KEY_F12) return "F" + std::to_string(key - KEY_F1 + 1);
+    switch (key) {
+        case KEY_SPACE: return "SPACE";
+        case KEY_LEFT_SHIFT: return "L-SHIFT";
+        case KEY_RIGHT_SHIFT: return "R-SHIFT";
+        case KEY_LEFT_CONTROL: return "L-CTRL";
+        case KEY_RIGHT_CONTROL: return "R-CTRL";
+        case KEY_LEFT_ALT: return "L-ALT";
+        case KEY_RIGHT_ALT: return "R-ALT";
+        case KEY_LEFT: return "LEFT";
+        case KEY_RIGHT: return "RIGHT";
+        case KEY_UP: return "UP";
+        case KEY_DOWN: return "DOWN";
+        case KEY_TAB: return "TAB";
+        case KEY_CAPS_LOCK: return "CAPS";
+        case KEY_COMMA: return ",";
+        case KEY_PERIOD: return ".";
+        case KEY_SLASH: return "/";
+        case KEY_SEMICOLON: return ";";
+        case KEY_APOSTROPHE: return "'";
+        case KEY_LEFT_BRACKET: return "[";
+        case KEY_RIGHT_BRACKET: return "]";
+        case KEY_BACKSLASH: return "\\";
+        case KEY_MINUS: return "-";
+        case KEY_EQUAL: return "=";
+        case KEY_GRAVE: return "`";
+        case KEY_INSERT: return "INS";
+        case KEY_DELETE: return "DEL";
+        case KEY_HOME: return "HOME";
+        case KEY_END: return "END";
+        case KEY_PAGE_UP: return "PG UP";
+        case KEY_PAGE_DOWN: return "PG DN";
+        case KEY_KP_ENTER: return "NUM ENTER";
+        case KEY_KP_DECIMAL: return "NUM .";
+        case KEY_KP_ADD: return "NUM +";
+        case KEY_KP_SUBTRACT: return "NUM -";
+        case KEY_KP_MULTIPLY: return "NUM *";
+        case KEY_KP_DIVIDE: return "NUM /";
+        default: break;
+    }
+    return "KEY " + std::to_string(key);
 }

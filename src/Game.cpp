@@ -57,6 +57,7 @@ Game::Game(GameOptions options) : options_(std::move(options)) {
     } else {
         seedCaptureProfile();
     }
+    input_.setBindings(&profile_.keyBindings);
     applySettings();
     screens_ = std::make_unique<ScreenManager>(*this);
 }
@@ -169,6 +170,25 @@ void Game::seedCaptureProfile() {
     profile_.championship = ChampionshipLadder(0, Difficulty::Hard, 2026u);
     profile_.championship.recordWin();
     profile_.championship.recordWin();
+    // achievements from the sample fights
+    for (const F& f : fights) {
+        FightReport r;
+        r.fighter = f.fighter; r.opponent = f.opponent; r.outcome = f.outcome; r.method = f.m;
+        r.round = f.round; r.difficulty = f.d; r.stats = &st;
+        AchievementContext ctx;
+        ctx.report = &r;
+        ctx.own = &st;
+        ctx.opponent = &st;
+        ctx.adaptiveOpponent = true;
+        profile_.evaluateAchievements(ctx);
+    }
+    // a tournament in progress: quarter-finals decided
+    profile_.tournament = Tournament(0, Difficulty::Hard, 2026u);
+    for (int b = 0; b < 4; ++b) {
+        const TournamentMatch& m = profile_.tournament.bouts()[b];
+        int winner = m.a == 0 || m.b == 0 ? 0 : (b % 2 ? m.b : m.a);
+        profile_.tournament.record(b, winner, b % 2 ? FinishMethod::KO : FinishMethod::Decision, b % 3 + 1, b != 0);
+    }
 }
 
 // Scripted tour used to produce README screenshots and to smoke-test every screen.
@@ -182,69 +202,149 @@ void Game::runCaptureScript() {
     auto shotOn = [&](ScreenId id, const char* name, float wait) {
         if (cur == id && idle && stepTimer_ > wait) { pendingShot_ = name; next(); }
     };
+    auto go = [&](ScreenId id, const char* tag = "") {
+        if (!idle) return;   // ScreenManager ignores changes during a fade
+        captureTag_ = tag;
+        screens_->change(id);
+        next();
+    };
     static int shot = 0;
     static float battleTime = 0.0f;
+    auto battleShots = [&](const char* prefix, float every, int maxShots) {
+        if (cur == ScreenId::Battle && idle) {
+            battleTime += frame;
+            if (battleTime > every * (shot + 1) && shot < maxShots) {
+                char name[40];
+                std::snprintf(name, sizeof(name), "%s_%02d", prefix, ++shot);
+                pendingShot_ = name;
+            }
+        }
+    };
+    auto startFight = [&](GameMode mode, int a, int b, bool spectate) {
+        session_.mode = mode;
+        session_.playerIndex = a;
+        session_.cpuIndex = b;
+        session_.difficulty = Difficulty::Hard;
+        session_.spectating = spectate;
+        session_.tournamentBout = -1;
+        shot = 0;
+        battleTime = 0.0f;
+        go(ScreenId::Loading);
+    };
 
     switch (captureStep_) {
         case 0: if (stepTimer_ > 2.5f && idle) { pendingShot_ = "01_main_menu"; next(); } break;
-        case 1: screens_->change(ScreenId::HowToPlay); next(); break;
+        case 1: go(ScreenId::HowToPlay); break;
         case 2: shotOn(ScreenId::HowToPlay, "02_how_to_play", 1.0f); break;
-        case 3: screens_->change(ScreenId::Settings); next(); break;
+        case 3: go(ScreenId::Settings); break;
         case 4: shotOn(ScreenId::Settings, "03_settings", 1.0f); break;
-        case 5: screens_->change(ScreenId::Records); next(); break;
+        case 5: go(ScreenId::Records); break;
         case 6: shotOn(ScreenId::Records, "04_records", 1.2f); break;
-        case 7: session_.mode = GameMode::Championship; screens_->change(ScreenId::Championship); next(); break;
-        case 8: shotOn(ScreenId::Championship, "05_championship", 1.5f); break;
-        case 9:
+        case 7: go(ScreenId::Records, "achievements"); break;
+        case 8: shotOn(ScreenId::Records, "04b_achievements", 1.2f); break;
+        case 9: session_.mode = GameMode::Championship; go(ScreenId::Championship); break;
+        case 10: shotOn(ScreenId::Championship, "05_championship", 1.5f); break;
+        case 11: session_.mode = GameMode::Tournament; go(ScreenId::Tournament); break;
+        case 12: shotOn(ScreenId::Tournament, "05b_tournament", 1.5f); break;
+        case 13: go(ScreenId::KeyBindings); break;
+        case 14: shotOn(ScreenId::KeyBindings, "05c_key_bindings", 1.0f); break;
+        case 15:
             session_.mode = GameMode::VsCpu;
             session_.playerIndex = 0;
             session_.cpuIndex = 1;
             session_.difficulty = Difficulty::Hard;
-            screens_->change(ScreenId::FighterSelect);
-            next();
+            go(ScreenId::FighterSelect);
             break;
-        case 10: shotOn(ScreenId::FighterSelect, "06_fighter_select", 1.2f); break;
-        case 11: screens_->change(ScreenId::Loading); next(); break;
-        case 12: shotOn(ScreenId::Loading, "07_loading", 1.0f); break;
-        case 13:
-            // single-player fight until the result screen
-            if (cur == ScreenId::Battle && idle) {
-                battleTime += frame;
-                if (battleTime > 1.5f * (shot + 1) && shot < 40) {
-                    char name[32];
-                    std::snprintf(name, sizeof(name), "08_battle_%02d", ++shot);
-                    pendingShot_ = name;
-                }
+        case 16: shotOn(ScreenId::FighterSelect, "06_fighter_select", 1.2f); break;
+        case 17: startFight(GameMode::VsCpu, 0, 1, false); break;
+        case 18: shotOn(ScreenId::Loading, "07_loading", 1.0f); break;
+        case 19: {
+            static bool adviceShot = false;
+            const Match* m = session_.match.get();
+            if (!adviceShot && m && cur == ScreenId::Battle && m->rounds().phase() == RoundManager::Phase::Break &&
+                m->rounds().phaseTime() > 2.2f) {
+                adviceShot = true;
+                pendingShot_ = "13_corner_advice";
+                break;
             }
-            if (cur == ScreenId::Result && idle) {
-                static float resultTime = 0.0f;
-                resultTime += frame;
-                if (resultTime > 2.2f) { pendingShot_ = "09_result"; next(); }
-            }
+            battleShots("08_battle", 1.5f, 40);
+            if (cur == ScreenId::Result && idle && stepTimer_ > 2.6f) { pendingShot_ = "09_result"; next(); }
             break;
-        case 14:
-            session_.mode = GameMode::Versus;
-            session_.playerIndex = 5;
+        }
+        case 20: startFight(GameMode::Versus, 5, 3, false); break;
+        case 21:
+            battleShots("10_versus", 2.0f, 6);
+            if (stepTimer_ > 2.0f && (shot >= 6 || cur == ScreenId::Result)) next();
+            break;
+        case 22: startFight(GameMode::Exhibition, 4, 7, true); break;
+        case 23:
+            battleShots("11_exhibition", 2.0f, 4);
+            if (stepTimer_ > 2.0f && (shot >= 4 || cur == ScreenId::Result)) next();
+            break;
+        case 24:
+            if (!idle) break;
+            captureTag_ = "masher";
+            session_.mode = GameMode::VsCpu;
+            session_.playerIndex = 2;
             session_.cpuIndex = 3;
+            session_.difficulty = Difficulty::Easy;
+            session_.spectating = false;
             screens_->change(ScreenId::Loading);
-            shot = 0;
-            battleTime = 0.0f;
             next();
             break;
-        case 15:
-            // A quick finish can beat the sixth screenshot. Do not wait on a battle that ended.
-            if (cur == ScreenId::Result && idle) { requestExit(); break; }
-            if (cur == ScreenId::Battle && idle) {
-                battleTime += frame;
-                if (battleTime > 2.0f * (shot + 1) && shot < 6) {
-                    char name[32];
-                    std::snprintf(name, sizeof(name), "10_versus_%02d", ++shot);
-                    pendingShot_ = name;
-                }
-                if (shot >= 6) requestExit();
+        case 25:
+        case 26: {
+            // 25: adaptive read visible, 26: corner advice during the first break
+            const Match* m = session_.match.get();
+            if (cur != ScreenId::Battle || !idle || !m) {
+                if (cur == ScreenId::Result || stepTimer_ > 240.0f) requestExit();
+                break;
+            }
+            const AIController* ai = m->ai(1);
+            if (captureStep_ == 25 && ai && !ai->activeReads().empty() && stepTimer_ > 4.0f) {
+                pendingShot_ = "12_cpu_reads";
+                next();
+            } else if (captureStep_ == 26) {
+                next();   // corner advice is captured in the first fight (step 19)
+            }
+            break;
+        }
+        case 27: {
+            // tournament flow end to end: watch the current bout, then check the bracket advanced
+            if (!idle) break;
+            captureTag_.clear();
+            Tournament& t = profile_.tournament;
+            int cb = t.currentBout();
+            if (cb < 0) { requestExit(); break; }
+            const TournamentMatch& m = t.bouts()[cb];
+            session_.mode = GameMode::Tournament;
+            session_.tournamentBout = cb;
+            session_.playerIndex = m.a;
+            session_.cpuIndex = m.b;
+            session_.difficulty = t.difficulty();
+            session_.spectating = true;
+            captureBout_ = cb;
+            screens_->change(ScreenId::Loading);
+            next();
+            break;
+        }
+        case 28:
+            if (cur == ScreenId::Result && idle && stepTimer_ > 2.0f) {
+                pendingShot_ = "14_tournament_result";
+                next();
+            }
+            if (stepTimer_ > 400.0f) requestExit();
+            break;
+        case 29: session_.mode = GameMode::Tournament; go(ScreenId::Tournament); break;
+        case 30:
+            if (cur == ScreenId::Tournament && idle && stepTimer_ > 1.2f) {
+                pendingShot_ = "15_tournament_after";
+                TraceLog(LOG_INFO, "CAPTURE: tournament bout %d recorded=%d, current bout now %d", captureBout_,
+                         profile_.tournament.bouts()[captureBout_].played ? 1 : 0, profile_.tournament.currentBout());
+                next();
             }
             break;
         default: requestExit(); break;
     }
-    if (captureClock_ > 900.0f) requestExit();   // safety net
+    if (captureClock_ > 1200.0f) requestExit();   // safety net
 }

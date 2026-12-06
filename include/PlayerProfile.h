@@ -1,5 +1,7 @@
 #pragma once
 #include "Championship.h"
+#include "Tournament.h"
+#include <map>
 #include "FightStatistics.h"
 #include "Types.h"
 #include <array>
@@ -42,6 +44,28 @@ struct FightReport {
     const FightStatistics* stats = nullptr;   // the human player's statistics (may be null)
 };
 
+// Achievements ------------------------------------------------------------------------------
+struct AchievementDef {
+    const char* id;            // stable key saved in the profile, e.g. "first_win"
+    const char* title;         // "FIRST BLOOD"
+    const char* description;   // "Win your first fight"
+};
+// The fixed list (about 20), in display order.
+const std::vector<AchievementDef>& achievementList();
+
+// Everything evaluateAchievements() may look at after a fight. Pointers may be null.
+struct AchievementContext {
+    const FightReport* report = nullptr;        // fights vs the computer (null for versus/spectate)
+    const FightStatistics* own = nullptr;       // the human's statistics
+    const FightStatistics* opponent = nullptr;
+    int knockdownsSuffered = 0;                 // by the human in this fight
+    bool versus = false;                        // local 2-player fight
+    bool adaptiveOpponent = false;              // the computer used the adaptive layer
+    bool championshipWon = false;               // this fight won the title
+    bool tournamentWon = false;                 // this fight won a tournament final
+    bool spectated = false;                     // an exhibition / spectated bout was watched to the end
+};
+
 // Outcome of the last load() call.
 enum class ProfileLoadStatus {
     NotLoaded,           // load() not called yet
@@ -77,6 +101,7 @@ public:
     // ---- settings
     ControlScheme controls = ControlScheme::Simple;
     bool musicMuted = false;
+    bool adaptiveAI = true;     // the computer learns the player's habits during a fight (saved as adaptive_ai=0/1)
 
     // ---- records
     ProgressGain recordFight(const FightReport& report);   // updates career, totals and history
@@ -104,6 +129,21 @@ public:
 
     // ---- championship run in progress (saved with the profile)
     ChampionshipLadder championship;
+    // ---- tournament in progress (saved with the profile)
+    Tournament tournament;
+    void recordTournamentWin(int fighter);      // ++tournamentWins (total)
+    int tournamentWins() const { return tournamentWins_; }
+
+    // ---- achievements
+    // Unlocks every achievement whose condition holds now (context + accumulated profile data) and
+    // returns the ids unlocked by THIS call (for the result-screen toast).
+    std::vector<std::string> evaluateAchievements(const AchievementContext& context);
+    bool isUnlocked(const std::string& id) const { return achievements_.count(id) != 0; }
+    int unlockedCount() const { return static_cast<int>(achievements_.size()); }
+    const std::map<std::string, std::string>& unlockedAchievements() const { return achievements_; }  // id -> date "YYYY-MM-DD"
+
+    // ---- key bindings (front-end action name -> key code; empty = defaults). Saved as bind.<name>=<code>.
+    std::map<std::string, int> keyBindings;
 
     // ---- persistence
     std::string serialize() const;
@@ -134,6 +174,9 @@ private:
     std::array<FighterCareer, kRosterSize> careers_{};
     std::deque<FightHistoryEntry> history_;
     int versusMatches_ = 0;
+    int tournamentWins_ = 0;
+    int knockoutWins_ = 0; // Lifetime KO/TKO wins; submissions remain in career.finishes.
+    std::map<std::string, std::string> achievements_;
     bool loadedFromBackup_ = false;
     ProfileLoadStatus loadStatus_ = ProfileLoadStatus::NotLoaded;
     std::vector<std::string> quarantined_;

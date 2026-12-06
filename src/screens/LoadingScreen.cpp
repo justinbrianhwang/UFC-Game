@@ -31,6 +31,9 @@ void LoadingScreen::onEnter() {
     cfg.difficulty = s.difficulty;
     cfg.training = s.training();
     cfg.versus = s.versus();
+    cfg.spectate = s.spectating;
+    cfg.spectatorDifficulty = s.difficulty;
+    cfg.adaptiveAI = game_.profile().adaptiveAI;
     if (s.championship() && game_.profile().championship.active() && !game_.profile().championship.isChampion()) {
         const ChampionshipBout& bout = game_.profile().championship.currentBout();
         s.cpuIndex = bout.opponent;
@@ -39,7 +42,7 @@ void LoadingScreen::onEnter() {
         cfg.rounds = bout.rounds;
     }
     // mastery growth applies to the human player against the computer only
-    if (!s.versus()) cfg.staminaRegenBonus[0] = game_.profile().staminaRegenBonus(s.playerIndex);
+    if (!s.versus() && !s.spectating) cfg.staminaRegenBonus[0] = game_.profile().staminaRegenBonus(s.playerIndex);
     s.match = std::make_unique<Match>(FighterFactory::create(s.playerIndex), FighterFactory::create(s.cpuIndex), cfg);
     std::random_device rd;
     tip_ = static_cast<int>(rd() % (sizeof(kTips) / sizeof(kTips[0])));
@@ -87,7 +90,9 @@ void LoadingScreen::draw() {
 
     // centre banner
     ui::slantRect(W / 2 - 300, 120, 600, 70, 20, ui::kRed);
-    std::string billing = s.training() ? "TRAINING SESSION" : s.versus() ? "VERSUS" : "MAIN EVENT";
+    std::string billing = s.training() ? "TRAINING SESSION" : s.versus() ? "VERSUS"
+                          : s.exhibition() ? "EXHIBITION" : "MAIN EVENT";
+    if (s.tournament() && s.tournamentBout >= 0) billing = std::string("TOURNAMENT ") + Tournament::stageName(s.tournamentBout);
     const ChampionshipLadder& lad = game_.profile().championship;
     const bool champBout = s.championship() && lad.active() && !lad.isChampion();
     if (champBout) billing = lad.currentBout().billing;
@@ -102,7 +107,9 @@ void LoadingScreen::draw() {
 
     std::string info = s.training() ? "UNTIMED  |  STATIONARY OPPONENT"
                        : s.versus() ? "3 ROUNDS  |  PLAYER 1 VS PLAYER 2"
-                                    : std::string("3 ROUNDS  |  ") + toString(s.difficulty);
+                       : s.spectating ? std::string("3 ROUNDS  |  AI VS AI  |  ") + toString(s.difficulty)
+                                    : std::string("3 ROUNDS  |  ") + toString(s.difficulty) +
+                                          (game_.profile().adaptiveAI ? "  |  ADAPTIVE AI" : "");
     if (champBout) {
         const ChampionshipBout& b = lad.currentBout();
         info = std::to_string(b.rounds) + " ROUNDS  |  " + toString(b.difficulty) + "  |  " +
@@ -112,7 +119,7 @@ void LoadingScreen::draw() {
 
     // tip (or scouting report vs the computer) + progress bar
     float p = std::min(1.0f, time_ / kDuration);
-    const bool scout = !s.versus() && !s.training();
+    const bool scout = !s.versus() && !s.training() && !s.spectating;
     ui::text(scout ? "SCOUTING" : "TIP", 120, H - 120, 24, ui::kRed, ui::Align::Left, true, 4.0f);
     ui::text(scout ? B.shortName + ": " + scoutingReport(B.style) : std::string(kTips[tip_]), scout ? 280.0f : 190.0f,
              H - 120, 26, ui::kWhite);

@@ -28,7 +28,8 @@ Match::Match(std::unique_ptr<Fighter> p1, std::unique_ptr<Fighter> p2, const Mat
       rng_(config.seed == 0 ? std::random_device{}() : config.seed) {
     if (!fighters_[0]) throw std::invalid_argument("Match requires two fighters");
     config_.rounds = rounds_.maxRounds();
-    if (training_) config_.versus = false;
+    if (training_) { config_.versus = false; config_.spectate = false; }
+    else if (config_.spectate) config_.versus = false;
     restart();
 }
 float Match::rand01() { return std::uniform_real_distribution<float>(0, 1)(rng_); }
@@ -36,14 +37,24 @@ void Match::restart() {
     for (int i = 0; i < 2; ++i) {
         fighters_[i]->resetForMatch(i == 0 ? 760.0f : 1160.0f, i == 0 ? 1 : -1);
         fighters_[i]->setStaminaRegenBonus(config_.staminaRegenBonus[i]);
-        stats_[i].reset(); combos_[i].reset();
+        stats_[i].reset(); combos_[i].reset(); habits_[i].reset();
     }
     rounds_.reset(); result_ = {}; endTimer_ = fightSeconds_ = 0; roundKnockdowns_ = {0, 0}; events_.clear();
     if (!isVersus()) {
         ai_ = AIController(fighters_[1]->profile().style, difficulty_, rng_());
         ai_.setStationary(training_);
+        ai_.setAdaptive(config_.adaptiveAI);
+    }
+    ai0_.reset();
+    if (isSpectate()) {
+        ai0_ = std::make_unique<AIController>(fighters_[0]->profile().style, config_.spectatorDifficulty, rng_());
+        ai0_->setAdaptive(config_.adaptiveAI);
     }
     push({MatchEvent::Type::RoundStart, 0, "ROUND 1", 960, 400});
+}
+const AIController* Match::ai(int side) const {
+    if (side == 0) return ai0_.get();
+    return side == 1 && !isVersus() ? &ai_ : nullptr;
 }
 std::vector<MatchEvent> Match::drainEvents() {
     std::vector<MatchEvent> result;
@@ -91,12 +102,16 @@ void Match::handleHit(int attacker, const HitReport& report) {
     switch (hit.outcome) {
     case HitOutcome::Miss: event.type = MatchEvent::Type::Missed; event.text = "MISS"; break;
     case HitOutcome::Dodged: event.type = MatchEvent::Type::Dodged; event.text = "DODGE"; break;
-    case HitOutcome::PerfectDodge: event.type = MatchEvent::Type::PerfectDodge; event.text = "PERFECT DODGE"; break;
+    case HitOutcome::PerfectDodge:
+        event.type = MatchEvent::Type::PerfectDodge; event.text = "PERFECT DODGE";
+        stats_[defender].recordPerfectDodge(); break;
     case HitOutcome::Blocked:
         event.type = MatchEvent::Type::Blocked; event.text = "BLOCKED";
         stats_[attacker].recordBlockedDamage(hit.hpDamage);
         break;
-    case HitOutcome::CounterHit: event.type = MatchEvent::Type::CounterHit; event.text = "COUNTER HIT"; break;
+    case HitOutcome::CounterHit:
+        event.type = MatchEvent::Type::CounterHit; event.text = "COUNTER HIT";
+        stats_[attacker].recordCounterHit(); break;
     case HitOutcome::Hit: break;
     }
     push(event);
@@ -170,19 +185,21 @@ void Match::update(float dt, const FighterCommand& playerCommand, const FighterC
         for (auto& combo : combos_) combo.update(step);
         if (fighting) {
             fightSeconds_ += training_ ? step : std::min(step, rounds_.timeLeft());
-            FighterCommand cmd = playerCommand;
-            if (!first) { cmd.slip = cmd.duck = cmd.hasAttack = cmd.special = false; }
+            FighterCommand cmd = ai0_ ? ai0_->update(*fighters_[0], *fighters_[1], step) : playerCommand;
+            if (!ai0_ && !first) { cmd.slip = cmd.duck = cmd.hasAttack = cmd.special = false; }
             // Both controllers observe the same state before either command is applied.
             FighterCommand other = isVersus() ? p2Command : ai_.update(*fighters_[1], *fighters_[0], step);
             if (isVersus() && !first) { other.slip = other.duck = other.hasAttack = other.special = false; }
             applyCommand(0, cmd, step);
             applyCommand(1, other, step);
+            for (int i = 0; i < 2; ++i) habits_[i].observe(*fighters_[i], *fighters_[1 - i], step);
         }
         first = false;
         for (auto& f : fighters_) f->update(step);
         processStartedAttacks(0); processStartedAttacks(1);
         HitReport hits[2];
         if (fighting) {
+            const float healthBefore[]{fighters_[0]->getHealth(), fighters_[1]->getHealth()};
             // One shared contact roll preserves each move's probability and makes
             // reflected identical exchanges exact, including knockdowns/submissions.
             const float roll = rand01();
@@ -223,6 +240,7 @@ void Match::update(float dt, const FighterCommand& playerCommand, const FighterC
                     combos_[1 - i].breakChain();
             handleHit(0, hits[0]);
             handleHit(1, hits[1]);
+            for (int i = 0; i < 2; ++i) stats_[i].recordDamageTaken(healthBefore[i] - fighters_[i]->getHealth());
         }
         CombatSystem::separate(*fighters_[0], *fighters_[1]);
         CombatSystem::updateFacing(*fighters_[0], *fighters_[1]);

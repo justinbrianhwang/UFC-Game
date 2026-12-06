@@ -1,4 +1,79 @@
-# v2.0.2 core verification and balance
+# v2.1.0 content update: adaptive vs fixed
+
+Measured with MSVC 2022 Release, core only, at 60 Hz with explicit nonzero seeds.
+Damage, attack data, fighter stats, and specials are unchanged. The old baseline
+experiments remain below for comparison: **all 65 printed baseline lines match
+the v2.0.2 full-run output exactly** after routing eligible forward-order bouts
+through `simulateBout`. Swapped seed streams and telemetry retain their original loops.
+
+The full v2.1.0 run has **24,320 fights**: the original 13,760 plus 2,240 adaptive
+roster bouts, 4,480 mixed adaptive/fixed bouts, and 3,840 habit-bot bouts. Quick mode
+has 2,176 fights. No fight reached the 240-second cap. Full standard experiments use
+40 seeds per roster pairing and corner order; quick mode uses four. Both adaptive
+assignments are tested in mixed bouts, so roster identity and corner are balanced.
+Both variants use identical seed streams against each bot. Bot comparisons use
+320 seed-pair clusters, averaging the two corners before computing the paired CI.
+
+| Hard AI experiment | Fixed win-equivalent | Adaptive win-equivalent | Change |
+| --- | ---: | ---: | ---: |
+| Adaptive versus fixed, 4,480 bouts | 49.6% | 50.4% | Adaptive descriptive Wilson interval: 48.9-51.8% |
+| Versus jab masher, 640 bouts/variant | 89.5% | 98.3% | +8.8 pp; paired 95% CI +5.6 to +11.9 |
+| Versus turtle, 640 bouts/variant | 100.0% | 100.0% | 0.0 pp; ceiling in this probe |
+| Versus high-kicker, 640 bouts/variant | 40.0% | 70.6% | +30.6 pp; paired 95% CI +25.1 to +36.1 |
+
+Masher counter hits increased **1,469 -> 4,190**; high-kicker counter hits increased
+**1,137 -> 2,556**. Mean fighting durations, fixed -> adaptive: masher 52.3 -> 58.2 s,
+turtle 116.4 -> 108.4 s, high-kicker 37.3 -> 42.5 s. The masher regression test also
+uses 16 matched seeds and records **57 -> 124** counters. The turtle probe holds
+guard without throwing attacks; zero counter hits and a saturated win rate are
+expected. Its duration gives useful additional evidence about guard punishment.
+
+Equal Hard versus equal Hard, with adaptation off on both sides versus on on both
+sides (560 bouts per fighter per variant, 2,240 distinct bouts per variant):
+
+| Fighter | Fixed | Adaptive | Delta, percentage points |
+| --- | ---: | ---: | ---: |
+| Topuria | 46.4% | 50.8% | +4.4 |
+| McGregor | 62.1% | 56.4% | -5.7 |
+| Poirier | 52.9% | 52.1% | -0.7 |
+| Volkanovski | 44.1% | 49.6% | +5.5 |
+| Holloway | 58.9% | 57.9% | -1.1 |
+| Gaethje | 48.8% | 53.0% | +4.3 |
+| Oliveira | 42.1% | 37.1% | -5.0 |
+| Makhachev | 44.6% | 42.9% | -1.7 |
+
+Deltas are computed before rounding. The maximum absolute shift is **5.7 pp**;
+mean absolute shift is about **3.5 pp**. Adaptation causes modest roster shifts,
+not identical matchup outcomes; this sample does not prove statistical equivalence.
+The old fixed roster itself is not perfectly balanced. Mixed-bout Wilson intervals
+are descriptive because repeated roster/seed combinations are correlated. Results
+against repetitive probes do not establish superiority against diverse humans or
+learned agents. Use the full run for roster interpretation, not the four-seed smoke run.
+
+The final quick smoke run also passed with no caps: adaptive versus fixed 52.7%;
+fixed -> adaptive wins against masher 90.6 -> 100.0%, turtle 100.0 -> 100.0%, and
+high-kicker 34.4 -> 65.6%. Its roster estimates use only 56 bouts per fighter and
+include a -25.0 pp McGregor shift, versus -5.7 pp in the full sample; this is why
+the full run is the reported roster comparison.
+
+The probes in `tools/ScriptedBots.h` use the v2.0.2 human bot's 18-frame input cadence.
+The checked-in v2.0.2 source contained mixed SIMPLE and survivor bots, not separate
+masher/turtle/high-kicker implementations; these three probes are explicit new
+policies rather than undocumented changes to the historical bots.
+
+Adaptation uses six reads with a 20-second half-life, six seconds of observation,
+and four starts for attack-based reads. Linear strength ramps are repeat .45-.85
+(at least 15 attacks/min), guard .35-.80, high kicks .25-.65, retreat .55-.95,
+dodges 12-30/min, grapples .30-.70. Difficulty factors are .25/.55/.80/1.00;
+only scaled reads >= .15 are active. See [RESEARCH.md](RESEARCH.md) for the full
+behavior rules, confidence decay, event/stat mapping, and reproducibility limits.
+
+Validation: MSVC `/W3` build succeeded without warnings; the logic suite and CSV
+demo passed. GCC was not available in this environment and WSL access was denied,
+so a GCC execution is not claimed. No raylib, game build, `build/`, or `build-linux/`
+was needed for these checks.
+
+## Historical v2.0.2 core verification and balance
 
 Measured with MSVC 2022 Release, without raylib. No damage formulas, attack data,
 fighter stats, special numbers, or AI policy/parameters changed. This pass fixes

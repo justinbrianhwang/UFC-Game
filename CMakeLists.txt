@@ -48,6 +48,10 @@ file(GLOB CORE_SOURCES CONFIGURE_DEPENDS
     src/SimpleControls.cpp
     src/Championship.cpp
     src/PlayerProfile.cpp
+    src/OpponentModel.cpp
+    src/Tournament.cpp
+    src/FightEnv.cpp
+    src/CornerAdvisor.cpp
     src/fighters/*.cpp
 )
 add_library(ufc_core STATIC ${CORE_SOURCES})
@@ -101,5 +105,8 @@ target_link_libraries(logic_tests PRIVATE ufc_core)
 
 add_executable(balance_sim tools/balance_sim.cpp)
 target_link_libraries(balance_sim PRIVATE ufc_core)
+
+add_executable(fight_env_demo tools/fight_env_demo.cpp)
+target_link_libraries(fight_env_demo PRIVATE ufc_core)
 enable_testing()
 add_test(NAME logic_tests COMMAND logic_tests)

@@ -52,8 +52,8 @@ void FighterSelectScreen::confirm() {
     switch (step_) {
         case Step::Player:
             player_ = cursor_;
-            if (s.championship()) {
-                step_ = Step::Difficulty;     // opponents come from the championship ladder
+            if (s.championship() || s.tournament()) {
+                step_ = Step::Difficulty;     // opponents come from the ladder / bracket
             } else {
                 step_ = Step::Opponent;
                 cursor_ = opponent_;
@@ -77,8 +77,14 @@ void FighterSelectScreen::confirm() {
                 game_.profile().championship = ChampionshipLadder(player_, s.difficulty, rd());
                 game_.saveProfile();
                 game_.screens().change(ScreenId::Championship);
+            } else if (s.tournament()) {
+                std::random_device rd;
+                game_.profile().tournament = Tournament(player_, s.difficulty, rd());
+                game_.saveProfile();
+                game_.screens().change(ScreenId::Tournament);
             } else {
                 s.cpuIndex = opponent_;
+                s.spectating = s.exhibition();
                 game_.screens().change(ScreenId::Loading);
             }
             break;
@@ -96,7 +102,7 @@ void FighterSelectScreen::back() {
             cursor_ = player_;
             break;
         case Step::Difficulty:
-            if (game_.session().championship()) {
+            if (game_.session().championship() || game_.session().tournament()) {
                 step_ = Step::Player;
                 cursor_ = player_;
             } else {
@@ -157,11 +163,12 @@ void FighterSelectScreen::drawCorner(int idx, bool left, bool locked, float appe
     float ax = left ? x + 24 : x + w - 24;
     ui::Align al = left ? ui::Align::Left : ui::Align::Right;
     const bool vs = game_.session().versus();
-    const char* cornerLabel = left ? (vs ? "PLAYER 1  |  RED CORNER" : "RED CORNER")
-                                   : (vs ? "PLAYER 2  |  BLUE CORNER" : "BLUE CORNER");
+    const bool exh = game_.session().exhibition();
+    const char* cornerLabel = left ? (vs ? "PLAYER 1  |  RED CORNER" : exh ? "AI  |  RED CORNER" : "RED CORNER")
+                                   : (vs ? "PLAYER 2  |  BLUE CORNER" : exh ? "AI  |  BLUE CORNER" : "BLUE CORNER");
     ui::text(cornerLabel, ax, ny, 22, corner, al, true, 5.0f);
     // fighter mastery (single-player modes only)
-    if (left && !vs && !game_.session().training()) {
+    if (left && !vs && !exh && !game_.session().training()) {
         const PlayerProfile& pr = game_.profile();
         std::string lv = "LV " + std::to_string(pr.level(idx)) + "  " + PlayerProfile::rankName(pr.level(idx));
         ui::text(lv, ax, ny - 34, 22, ui::kGold, al, true, 3.0f);
@@ -263,7 +270,7 @@ void FighterSelectScreen::drawCards() {
         }
         // mastery level badge
         const GameSession& gs = game_.session();
-        if (!gs.versus() && !gs.training()) {
+        if (!gs.versus() && !gs.training() && !gs.exhibition()) {
             int lv = game_.profile().level(i);
             if (lv > 1) {
                 std::string t = "LV" + std::to_string(lv);
@@ -311,7 +318,7 @@ void FighterSelectScreen::draw() {
     int left = step_ == Step::Player ? cursor_ : player_;
     int right = step_ == Step::Opponent ? cursor_ : opponent_;
     const GameSession& gs = game_.session();
-    const bool champ = gs.championship();
+    const bool champ = gs.championship() || gs.tournament();
     drawCorner(left, true, step_ != Step::Player, 1.0f);
     if (step_ != Step::Player && !champ) drawCorner(right, false, step_ == Step::Difficulty, stepAnim_);
     else {
@@ -319,7 +326,7 @@ void FighterSelectScreen::draw() {
         float x = kVirtualWidth - 600.0f, y = 150;
         ui::slantRect(x, y, 560, 600, 0, ui::fade(ui::kPanel, 0.6f));
         ui::text("?", x + 280, y + 180, 220, ui::fade(ui::kWhite, 0.12f), ui::Align::Center, true);
-        ui::text(champ ? "4 OPPONENTS AWAIT" : gs.versus() ? "PLAYER 2" : "OPPONENT", x + 280, y + 470, 30,
+        ui::text(gs.tournament() ? "7 RIVALS AWAIT" : champ ? "4 OPPONENTS AWAIT" : gs.versus() ? "PLAYER 2" : "OPPONENT", x + 280, y + 470, 30,
                  ui::kDim, ui::Align::Center, true, 6.0f);
     }
     drawTaleOfTheTape(left, step_ == Step::Player || champ ? left : right);
@@ -327,25 +334,32 @@ void FighterSelectScreen::draw() {
     // header bar
     DrawRectangle(0, 0, kVirtualWidth, 120, ui::fade(BLACK, 0.85f));
     DrawRectangle(0, 118, kVirtualWidth, 3, ui::kRed);
-    const char* title = step_ == Step::Player ? (gs.versus() ? "PLAYER 1  -  SELECT FIGHTER" : "SELECT YOUR FIGHTER")
-                        : step_ == Step::Opponent ? (gs.versus() ? "PLAYER 2  -  SELECT FIGHTER" : "SELECT YOUR OPPONENT")
-                                                  : "SELECT DIFFICULTY";
+    const bool exh = gs.exhibition();
+    const char* title = step_ == Step::Player ? (gs.versus() ? "PLAYER 1  -  SELECT FIGHTER"
+                                                 : exh       ? "RED CORNER  -  SELECT FIGHTER"
+                                                             : "SELECT YOUR FIGHTER")
+                        : step_ == Step::Opponent ? (gs.versus() ? "PLAYER 2  -  SELECT FIGHTER"
+                                                     : exh       ? "BLUE CORNER  -  SELECT FIGHTER"
+                                                                 : "SELECT YOUR OPPONENT")
+                                                  : exh ? "SELECT AI LEVEL" : "SELECT DIFFICULTY";
     ui::textShadow(title, 60, 28, 64, ui::kWhite);
     const char* modeTag = gs.training() ? "TRAINING MODE" : gs.versus() ? "VERSUS  |  LOCAL 2 PLAYERS"
+                        : gs.tournament() ? "TOURNAMENT  |  8-MAN BRACKET"
+                        : exh ? "EXHIBITION  |  AI VS AI"
                         : champ ? "CHAMPIONSHIP MODE" : nullptr;
     if (modeTag) ui::text(modeTag, 64, 92, 20, ui::kGold, ui::Align::Left, true, 4.0f);
     // step indicator (the steps that exist in this mode)
     const char* labels[3];
     Step ids[3];
     int stepCount = 0;
-    labels[stepCount] = gs.versus() ? "PLAYER 1" : "FIGHTER";
+    labels[stepCount] = gs.versus() ? "PLAYER 1" : exh ? "RED" : "FIGHTER";
     ids[stepCount++] = Step::Player;
     if (!champ) {
-        labels[stepCount] = gs.versus() ? "PLAYER 2" : "OPPONENT";
+        labels[stepCount] = gs.versus() ? "PLAYER 2" : exh ? "BLUE" : "OPPONENT";
         ids[stepCount++] = Step::Opponent;
     }
     if (!gs.versus() && !gs.training()) {
-        labels[stepCount] = "DIFFICULTY";
+        labels[stepCount] = exh ? "AI LEVEL" : "DIFFICULTY";
         ids[stepCount++] = Step::Difficulty;
     }
     const char* const* steps = labels;

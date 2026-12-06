@@ -43,8 +43,50 @@ void ResultScreen::recordFight() {
     playtest::logFight(game_, *m, "finished");
     PlayerProfile& pr = game_.profile();
     const MatchResult& r = m->result();
+    bool tournamentWon = false;
+
+    // ---- tournament bracket (fought or watched bout)
+    Tournament& tour = pr.tournament;
+    if (s.tournament() && tour.active() && s.tournamentBout >= 0 && s.tournamentBout == tour.currentBout()) {
+        int winSide = r.winner;
+        FinishMethod method = r.method;
+        if (winSide < 0) {   // a bracket needs a winner: judges' tiebreak on landed strikes
+            winSide = m->stats(0).landedStrikes() >= m->stats(1).landedStrikes() ? 0 : 1;
+            method = FinishMethod::Decision;
+        }
+        const int winner = winSide == 0 ? s.playerIndex : s.cpuIndex;
+        const int bout = s.tournamentBout;
+        tour.record(bout, winner, method, r.endRound, false);
+        const auto& R = FighterFactory::roster();
+        if (bout == Tournament::kBouts - 1) {
+            const bool mine = winner == tour.playerFighter();
+            champMessage_ = mine ? "TOURNAMENT CHAMPION!" : R[winner].shortName + " WINS THE TOURNAMENT";
+            if (mine) {
+                pr.recordTournamentWin(winner);
+                tournamentWon = becameChampion_ = true;
+            }
+        } else if (!s.spectating) {
+            champMessage_ = winner == tour.playerFighter() ? std::string("ADVANCES TO THE ") +
+                                                                 (bout >= 4 ? "FINAL" : "SEMI-FINALS")
+                                                           : "ELIMINATED";
+        } else {
+            champMessage_ = R[winner].shortName + " ADVANCES";
+        }
+        s.tournamentBout = -1;
+    }
+
+    AchievementContext ctx;
+    ctx.spectated = s.spectating;
+    ctx.versus = s.versus();
+    ctx.tournamentWon = tournamentWon;
+    if (s.spectating) {   // exhibition / watched bout: no personal record
+        newAchievements_ = pr.evaluateAchievements(ctx);
+        game_.saveProfile();
+        return;
+    }
     if (s.versus()) {
         pr.recordVersusMatch();
+        newAchievements_ = pr.evaluateAchievements(ctx);
         game_.saveProfile();
         return;
     }
@@ -85,13 +127,21 @@ void ResultScreen::recordFight() {
             champMessage_ = rep.outcome < 0 ? "LOST  |  RETRY THE BOUT" : "DRAW  |  RETRY THE BOUT";
         }
     }
+    ctx.report = &rep;
+    ctx.own = &m->stats(0);
+    ctx.opponent = &m->stats(1);
+    ctx.knockdownsSuffered = m->fighter(0).knockdownsSuffered();
+    ctx.adaptiveOpponent = m->config().adaptiveAI;
+    ctx.championshipWon = champBout && becameChampion_;
+    newAchievements_ = pr.evaluateAchievements(ctx);
     game_.saveProfile();
 }
 
 const char* ResultScreen::buttonLabel(int i) const {
     static const char* normal[] = {"REMATCH", "FIGHTER SELECT", "MAIN MENU"};
     static const char* champ[] = {"CONTINUE", "RECORDS", "MAIN MENU"};
-    return (game_.session().championship() ? champ : normal)[i];
+    const GameSession& gs = game_.session();
+    return (gs.championship() || gs.tournament() ? champ : normal)[i];
 }
 
 void ResultScreen::onExit() {
@@ -108,9 +158,11 @@ void ResultScreen::onExit() {
 void ResultScreen::activate(int i) {
     if (game_.screens().isTransitioning()) return;
     game_.audio().play("ui_select", 0.8f);
-    if (game_.session().championship()) {
+    if (game_.session().championship() || game_.session().tournament()) {
         switch (i) {
-            case 0: game_.screens().change(ScreenId::Championship); break;
+            case 0:
+                game_.screens().change(game_.session().tournament() ? ScreenId::Tournament : ScreenId::Championship);
+                break;
             case 1: game_.screens().change(ScreenId::Records); break;
             case 2: game_.screens().change(ScreenId::MainMenu); break;
             default: break;
@@ -132,6 +184,7 @@ void ResultScreen::update(float dt) {
     time_ += dt;
     InputManager& in = game_.input();
     if (gain_.leveledUp() && time_ > 1.6f && time_ - dt <= 1.6f) game_.audio().play("special", 0.8f);
+    if (!newAchievements_.empty() && time_ > 1.0f && time_ - dt <= 1.0f) game_.audio().play("crowd_cheer", 0.6f);
     if (in.navRight() || in.navDown()) {
         selected_ = (selected_ + 1) % 3;
         game_.audio().play("ui_move", 0.6f);
@@ -239,7 +292,31 @@ void ResultScreen::draw() {
         if (game_.input().hover(br) && game_.input().mouseMoved()) selected_ = i;
         if (ui::menuButton(game_, br, buttonLabel(i), selected_ == i)) activate(i);
     }
+    drawAchievementToasts();
     (void)W;
+}
+
+// "ACHIEVEMENT UNLOCKED" cards sliding in from the right, one after another.
+void ResultScreen::drawAchievementToasts() {
+    if (newAchievements_.empty()) return;
+    const auto& list = achievementList();
+    for (size_t i = 0; i < newAchievements_.size() && i < 4; ++i) {
+        const AchievementDef* def = nullptr;
+        for (const auto& d : list)
+            if (newAchievements_[i] == d.id) def = &d;
+        if (!def) continue;
+        float t0 = 1.0f + 0.6f * i;
+        float k = std::clamp((time_ - t0) / 0.35f, 0.0f, 1.0f);
+        k = 1.0f - std::pow(1.0f - k, 3.0f);
+        if (k <= 0) continue;
+        float w = 560, h = 86;
+        float x = kVirtualWidth - (w + 40) * k, y = 70 + i * (h + 12.0f);
+        DrawRectangle((int)x, (int)y, (int)w, (int)h, ui::fade(BLACK, 0.92f));
+        DrawRectangle((int)x, (int)y, 8, (int)h, ui::kGold);
+        ui::text("ACHIEVEMENT UNLOCKED", x + 28, y + 10, 18, ui::kGold, ui::Align::Left, true, 3.0f);
+        ui::text(def->title, x + 28, y + 32, 30, ui::kWhite, ui::Align::Left, true);
+        ui::text(def->description, x + w - 20, y + 62, 18, ui::kGray, ui::Align::Right);
+    }
 }
 
 void ResultScreen::drawProgressStrip(float x, float y, float w) {
@@ -255,7 +332,13 @@ void ResultScreen::drawProgressStrip(float x, float y, float w) {
         ui::text("VERSUS RESULTS DO NOT AFFECT MASTERY", x + w - 30, y + 24, 22, ui::kGray, ui::Align::Right, true);
         return;
     }
-    if (!showXp_) return;
+    if (!showXp_) {   // spectated bout (exhibition / tournament)
+        ui::text(m->isSpectate() ? "AI VS AI" : "", x + 34, y + 20, 30, ui::kWhite, ui::Align::Left, true, 2.0f);
+        if (!champMessage_.empty())
+            ui::text(champMessage_, x + w - 30, y + 22, 26, becameChampion_ ? ui::kGold : ui::kWhite, ui::Align::Right,
+                     true, 1.5f);
+        return;
+    }
     const PlayerProfile& pr = game_.profile();
     // animated XP count-up (starts after the panels slid in)
     float k = std::clamp((time_ - 0.5f) / 1.1f, 0.0f, 1.0f);

@@ -10,14 +10,16 @@ struct Item { const char* label; const char* sub; };
 const Item kItems[] = {
     {"FIGHT NOW", "Player vs Computer  |  3 rounds"},
     {"CHAMPIONSHIP", "Fight your way up the rankings to the title"},
+    {"TOURNAMENT", "Eight fighters, one night: enter or just watch"},
     {"VERSUS", "Local 2 players on one keyboard or two gamepads"},
+    {"EXHIBITION", "Watch the computer fight itself (AI vs AI)"},
     {"TRAINING", "Practice on a stationary opponent"},
-    {"RECORDS", "Career record, fighter mastery and history"},
-    {"SETTINGS", "Control scheme, music, display"},
+    {"RECORDS", "Career record, mastery, achievements, history"},
+    {"SETTINGS", "Controls, key bindings, adaptive AI, music"},
     {"HOW TO PLAY", "Controls, combinations and rules"},
     {"EXIT", "Leave the octagon"},
 };
-constexpr int kCount = 8;
+constexpr int kCount = 10;
 
 void drawPosterFighter(Game& g, const FighterProfile& p, float x, float y, float w, float h,
                        bool mirror, float alpha) {
@@ -40,6 +42,8 @@ void MainMenuScreen::onEnter() {
 
 void MainMenuScreen::activate(int index) {
     GameSession& s = game_.session();
+    s.spectating = false;
+    s.tournamentBout = -1;
     switch (index) {
         case 0:
             s.mode = GameMode::VsCpu;
@@ -52,17 +56,25 @@ void MainMenuScreen::activate(int index) {
                                                                          : ScreenId::FighterSelect);
             break;
         case 2:
+            s.mode = GameMode::Tournament;
+            game_.screens().change(ScreenId::Tournament);   // setup or the bracket in progress
+            break;
+        case 3:
             s.mode = GameMode::Versus;
             game_.screens().change(ScreenId::FighterSelect);
             break;
-        case 3:
+        case 4:
+            s.mode = GameMode::Exhibition;
+            game_.screens().change(ScreenId::FighterSelect);
+            break;
+        case 5:
             s.mode = GameMode::Training;
             game_.screens().change(ScreenId::FighterSelect);
             break;
-        case 4: game_.screens().change(ScreenId::Records); break;
-        case 5: game_.screens().change(ScreenId::Settings); break;
-        case 6: game_.screens().change(ScreenId::HowToPlay); break;
-        case 7: game_.requestExit(); break;
+        case 6: game_.screens().change(ScreenId::Records); break;
+        case 7: game_.screens().change(ScreenId::Settings); break;
+        case 8: game_.screens().change(ScreenId::HowToPlay); break;
+        case 9: game_.requestExit(); break;
         default: break;
     }
 }
@@ -75,7 +87,7 @@ void MainMenuScreen::drawProfileNotice() {
     if (profileNoticeDismissed() || (st != ProfileLoadStatus::RestoredFromBackup && st != ProfileLoadStatus::Corrupt))
         return;
     const bool corrupt = st == ProfileLoadStatus::Corrupt;
-    const float w = 860, x = kVirtualWidth - 120 - w, y = corrupt ? 790 : 880, h = corrupt ? 200 : 64;
+    const float w = 860.0f, x = kVirtualWidth - 120.0f - w, y = corrupt ? 790.0f : 880.0f, h = corrupt ? 200.0f : 64.0f;
     DrawRectangle((int)x, (int)y, (int)w, (int)h, ui::fade(BLACK, 0.92f));
     DrawRectangle((int)x, (int)y, 8, (int)h, corrupt ? ui::kRed : ui::kGold);
     if (!corrupt) {
@@ -171,9 +183,9 @@ void MainMenuScreen::draw() {
              ui::Align::Left, false, 6.0f);
 
     // ---- menu (compact rows; the selected row shows its description)
-    float my = 352;
+    float my = 344;
     for (int i = 0; i < kCount; ++i) {
-        Rectangle r{tx + 10, my + i * 78.0f, 600, 66};
+        Rectangle r{tx + 10, my + i * 63.0f, 600, 54};
         bool hovered = game_.input().hover(r);
         if (hovered && game_.input().mouseMoved() && selected_ != i) {
             selected_ = i;
@@ -183,11 +195,18 @@ void MainMenuScreen::draw() {
         if (i == 1 && game_.profile().championship.active()) {
             const auto& lad = game_.profile().championship;
             std::string tag = lad.isChampion() ? "CHAMPION" : "BOUT " + std::to_string(lad.stage() + 1) + "/4";
-            ui::slantRect(r.x + r.width - 190, r.y + 16, 140, 34, 10, ui::kGold);
-            ui::text(tag, r.x + r.width - 118, r.y + 20, 24, ui::kBlack, ui::Align::Center, true);
+            ui::slantRect(r.x + r.width - 190, r.y + 10, 140, 34, 10, ui::kGold);
+            ui::text(tag, r.x + r.width - 118, r.y + 14, 24, ui::kBlack, ui::Align::Center, true);
+        }
+        if (i == 2 && game_.profile().tournament.active()) {
+            const Tournament& t = game_.profile().tournament;
+            int cb = t.currentBout();
+            std::string tag = cb < 0 ? "FINISHED" : Tournament::stageName(cb);
+            ui::slantRect(r.x + r.width - 250, r.y + 10, 200, 34, 10, ui::kGold);
+            ui::text(tag, r.x + r.width - 148, r.y + 14, 22, ui::kBlack, ui::Align::Center, true);
         }
     }
-    ui::text(kItems[selected_].sub, tx + 12, my + kCount * 78.0f + 4, 24, ui::kGray);
+    ui::text(kItems[selected_].sub, tx + 12, my + kCount * 63.0f + 2, 24, ui::kGray);
 
     // ---- footer
     DrawRectangle(0, kVirtualHeight - 64, kVirtualWidth, 64, ui::fade(BLACK, 0.8f));
@@ -204,6 +223,8 @@ void MainMenuScreen::draw() {
     hint("F11", "FULLSCREEN");
     hint("F2", "MUTE");
     drawProfileNotice();
+    ui::text("NON-COMMERCIAL RESEARCH PROJECT  |  NOT AFFILIATED WITH OR ENDORSED BY THE UFC OR ANY ATHLETE",
+             kVirtualWidth - 120, kVirtualHeight - 92, 18, ui::kDim, ui::Align::Right, true, 1.5f);
     ui::text("SUNJUN HWANG  |  WWW.SJHWANG.COM", kVirtualWidth - 120, kVirtualHeight - 46, 24,
              ui::kDim, ui::Align::Right);
 }

@@ -122,7 +122,21 @@ AIController::AIController(FightStyle style, Difficulty difficulty, unsigned see
 
 FighterCommand AIController::update(const Fighter& self, const Fighter& opponent, float dt) {
     FighterCommand cmd;
+    model_.observe(opponent, self, dt);
     if (stationary_ || !std::isfinite(dt) || dt <= 0 || self.isDown() || self.getState() == FighterState::Victory) return cmd;
+    float mash = 0, turtle = 0, kicks = 0, retreat = 0, dodges = 0, shots = 0;
+    for (const auto& read : activeReads()) {
+        switch (read.kind) {
+        case Adaptation::CounterMashing: mash = read.strength; break;
+        case Adaptation::PunishGuard: turtle = read.strength; break;
+        case Adaptation::RangeVsKicks: kicks = read.strength; break;
+        case Adaptation::PressureRetreat: retreat = read.strength; break;
+        case Adaptation::BaitDodges: dodges = read.strength; break;
+        case Adaptation::StuffTakedowns: shots = read.strength; break;
+        }
+    }
+    const float counterChance = params_.counterChance + (1 - params_.counterChance) * mash;
+    const float preferredRange = strategy_->preferredRange() + 35 * kicks + 20 * shots - 18 * retreat - 15 * turtle;
     decisionTimer_ = std::max(0.0f, decisionTimer_ - dt);
     guardHold_ = std::max(0.0f, guardHold_ - dt);
     retreatTimer_ = std::max(0.0f, retreatTimer_ - dt);
@@ -132,16 +146,35 @@ FighterCommand AIController::update(const Fighter& self, const Fighter& opponent
     const float toward = opponent.getX() >= self.getX() ? 1.0f : -1.0f;
     const AIContext ctx{self, opponent, distance, dt, params_, rng_};
 
+    // Predict the next repeated strike at the end of recovery. Reactively jabbing
+    // into a jab already in startup is too late; this intercept uses observed rhythm.
+    if (mash > 0 && self.canAct() && self.getStamina() >= 25 && distance <= 155 &&
+        opponent.attackPhase() == AttackPhase::Recovery && opponent.attackPhaseProgress() > .55f &&
+        roll(rng_) < .75f * mash) {
+        cmd.hasAttack = true; cmd.attack = AttackType::Jab; guardHold_ = 0;
+        decisionTimer_ = .35f; return cmd;
+    }
+
     if (!opponent.isCounterable()) { reactTimer_ = -1; reactedThisAttack_ = false; }
     else {
         reactTimer_ = reactTimer_ < 0 ? dt : reactTimer_ + dt;
-        if (!reactedThisAttack_ && reactTimer_ >= params_.reactionTime) {
+        if (!reactedThisAttack_ && reactTimer_ >= params_.reactionTime * (1 - .4f * mash)) {
             reactedThisAttack_ = true;
-            if (self.canAct() && distance <= opponent.currentAttack().range + 65 && roll(rng_) < params_.defendChance) {
-                if ((opponent.currentAttack().target == Target::Head || opponent.currentAttack().grapple) &&
-                    self.getStamina() >= 6 && roll(rng_) < (opponent.currentAttack().grapple ? .45f : .20f)) {
+            const float defendChance = std::min(1.0f, params_.defendChance + .2f * std::max(kicks, shots));
+            if (self.canAct() && distance <= opponent.currentAttack().range + 65 && roll(rng_) < defendChance) {
+                // A slip lasts .35 s: starting one at the first sight of a .40 s
+                // high kick can end before contact. Read the kick, guard through
+                // its remaining startup, and intercept at punching distance.
+                if (kicks > 0 && opponent.currentAttack().type == AttackType::HighKick && roll(rng_) < kicks) {
+                    if (distance <= 155 && self.getStamina() >= 25 && roll(rng_) < kicks) {
+                        cmd.hasAttack = true; cmd.attack = AttackType::Jab; guardHold_ = 0;
+                        decisionTimer_ = .35f; return cmd;
+                    }
+                    guardHold_ = std::max(.45f, opponent.currentAttack().startupTime + .15f);
+                } else if ((opponent.currentAttack().target == Target::Head || opponent.currentAttack().grapple) &&
+                    self.getStamina() >= 6 && roll(rng_) < (opponent.currentAttack().grapple ? .45f + .3f * shots : .20f + .35f * std::max(mash, kicks))) {
                     cmd.slip = true;
-                    decisionTimer_ = roll(rng_) < params_.counterChance ? .35f : .65f;
+                    decisionTimer_ = roll(rng_) < counterChance ? .35f : .65f;
                 } else guardHold_ = .45f;
             }
         }
@@ -152,10 +185,10 @@ FighterCommand AIController::update(const Fighter& self, const Fighter& opponent
     if (!self.canAct()) return cmd;
     if (opponent.isDown()) { cmd.guard = true; return cmd; }
     if (retreatTimer_ > 0) cmd.moveDir = -toward;
-    else if (distance > strategy_->preferredRange() + 18) {
+    else if (distance > preferredRange + 18) {
         cmd.moveDir = toward;
-        cmd.fastStep = distance > 320 && self.getStamina() > 65;
-    } else if (distance < strategy_->preferredRange() - 22) cmd.moveDir = -toward;
+        cmd.fastStep = distance > 320 - 160 * retreat && self.getStamina() > 65;
+    } else if (distance < preferredRange - 22) cmd.moveDir = -toward;
     else {
         if (intentTimer_ <= 0) {
             moveIntent_ = roll(rng_) < .3f ? -toward : 0;
@@ -165,7 +198,11 @@ FighterCommand AIController::update(const Fighter& self, const Fighter& opponent
     }
     if (cmd.guard || feintTimer_ > 0 || distance > 190 || decisionTimer_ > 0) return cmd;
     decisionTimer_ = (2.5f + roll(rng_) * 1.5f) / (params_.aggression * strategy_->tempo());
-    if (roll(rng_) < .12f) { feintTimer_ = .18f; cmd.moveDir = toward; return cmd; }
+    if (roll(rng_) < .12f + .35f * dodges) {
+        feintTimer_ = .18f + .2f * dodges; cmd.moveDir = toward;
+        if (dodges > 0) decisionTimer_ = feintTimer_ + .12f;
+        return cmd;
+    }
     const SpecialMove special = self.specialAttack();
     if (self.specialCooldownLeft() <= 0 && self.getStamina() >= special.staminaCost &&
         !special.steps.empty() && distance <= special.steps.front().range + 35 && roll(rng_) < strategy_->specialWillingness()) {
@@ -176,7 +213,13 @@ FighterCommand AIController::update(const Fighter& self, const Fighter& opponent
     if (distance < 100 && roll(rng_) < .25f) {
         cmd.attack = pick(ctx, {AttackType::Hook, AttackType::Uppercut}); retreatTimer_ = .25f;
     }
-    if (opponent.attackPhase() == AttackPhase::Recovery && roll(rng_) < params_.counterChance) cmd.attack = AttackType::Cross;
+    if (opponent.attackPhase() == AttackPhase::Recovery && roll(rng_) < counterChance) cmd.attack = AttackType::Cross;
+    // Reweight the chosen style attack only when a sufficiently strong habit exists.
+    if (turtle > 0 && roll(rng_) < .65f * turtle)
+        cmd.attack = pick(ctx, {AttackType::Takedown, AttackType::Clinch, AttackType::BodyPunch});
+    if (shots > 0 && opponent.attackPhase() == AttackPhase::Recovery && roll(rng_) < .5f * shots)
+        cmd.attack = AttackType::Uppercut;
+    if (kicks > 0 && distance > 140 && roll(rng_) < .4f * kicks) cmd.attack = AttackType::LowKick;
     const auto& attack = AttackData::get(cmd.attack);
     if (distance <= attack.range + 40 && self.getStamina() >= attack.staminaCost && (!attack.heavy || self.getStamina() >= 20)) {
         cmd.hasAttack = true; cmd.moveDir = 0;
@@ -187,4 +230,13 @@ FighterCommand AIController::update(const Fighter& self, const Fighter& opponent
         decisionTimer_ = .15f;
     }
     return cmd;
+}
+
+std::vector<AdaptationRead> AIController::activeReads() const {
+    if (!adaptive_) return {};
+    constexpr float factors[]{.25f, .55f, .8f, 1.0f};
+    auto reads = model_.reads();
+    for (auto& read : reads) read.strength *= factors[std::clamp(static_cast<int>(difficulty_), 0, 3)];
+    reads.erase(std::remove_if(reads.begin(), reads.end(), [](const AdaptationRead& r) { return r.strength < .15f; }), reads.end());
+    return reads;
 }

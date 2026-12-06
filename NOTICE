@@ -1,0 +1,21 @@
+UFC: Octagon Championship
+Copyright 2026 Sunjun Hwang
+
+This product is a non-commercial research and educational project.
+
+The Apache License, Version 2.0 (see LICENSE) applies only to the original work of
+the author: source code, build scripts, tools, tests and documentation written for
+this project.
+
+The license does NOT grant any rights to third-party material, including:
+  * trademarks such as "UFC" and "Ultimate Fighting Championship" and related names
+    and logos, which belong to their respective owners (Zuffa, LLC / TKO Group Holdings);
+  * the names, nicknames, likenesses and publicity rights of real athletes referenced
+    by the fighter roster and depicted by the character art;
+  * bundled third-party components under their own licenses: raylib (zlib license),
+    Barlow fonts (SIL Open Font License, assets/fonts/OFL.txt).
+
+This project is not affiliated with, sponsored or endorsed by the UFC, Zuffa, LLC,
+TKO Group Holdings or any athlete. Third-party references are used descriptively for
+non-commercial research and education only. Anyone reusing this project is responsible
+for clearing or removing such material.

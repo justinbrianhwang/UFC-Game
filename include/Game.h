@@ -12,7 +12,7 @@
 #include <memory>
 #include <string>
 
-constexpr const char* kGameVersion = "2.0.2";
+constexpr const char* kGameVersion = "2.1.0";
 
 // Command-line options (see main.cpp).
 struct GameOptions {
@@ -24,7 +24,7 @@ struct GameOptions {
 };
 
 // What kind of fight the player picked on the main menu.
-enum class GameMode { VsCpu, Championship, Versus, Training };
+enum class GameMode { VsCpu, Championship, Versus, Training, Tournament, Exhibition };
 
 // Choices carried between screens (select -> loading -> battle -> result).
 struct GameSession {
@@ -35,6 +35,11 @@ struct GameSession {
     bool training() const { return mode == GameMode::Training; }
     bool versus() const { return mode == GameMode::Versus; }
     bool championship() const { return mode == GameMode::Championship; }
+    bool tournament() const { return mode == GameMode::Tournament; }
+    bool exhibition() const { return mode == GameMode::Exhibition; }   // AI vs AI, watched
+    // spectating = nobody human in the fight (exhibition, or an AI-vs-AI tournament bout)
+    bool spectating = false;
+    int tournamentBout = -1;            // bracket bout being fought / watched (tournament mode)
     std::unique_ptr<Match> match;       // created by LoadingScreen, kept for the result screen
     GameSession();
     ~GameSession();
@@ -66,6 +71,8 @@ public:
     void applySettings();                // pushes profile settings (music mute) to the managers
     float time() const { return time_; }
     const GameOptions& options() const { return options_; }
+    // capture mode only: a hint for the screen being captured (e.g. "achievements")
+    const std::string& captureTag() const { return captureTag_; }
 
 private:
     void runCaptureScript();
@@ -77,6 +84,8 @@ private:
     int captureStep_ = 0;
     float stepTimer_ = 0.0f;
     std::string pendingShot_;
+    std::string captureTag_;
+    int captureBout_ = -1;
 
     RenderTexture2D canvas_{};           // virtual 1920x1080 render target
     std::unique_ptr<ResourceManager> resources_;

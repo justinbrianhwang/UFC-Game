@@ -2,9 +2,12 @@
 #include "Game.h"
 #include "UI.h"
 #include <algorithm>
+#include <vector>
 
 namespace {
-constexpr int kItems = 5;   // controls, music, display, reset, back
+// rows: controls, adaptive AI, key bindings, music, display, reset, back
+constexpr int kItems = 7;
+bool isToggle(int i) { return i == 0 || i == 1 || i == 3 || i == 4; }
 }
 
 void SettingsScreen::onEnter() { game_.audio().playMusic("menu_music", 0.45f); }
@@ -18,12 +21,19 @@ void SettingsScreen::change(int item, int dir) {
             game_.saveProfile();
             break;
         case 1:
+            p.adaptiveAI = !p.adaptiveAI;
+            game_.saveProfile();
+            break;
+        case 2:
+            if (dir == 0) game_.screens().change(ScreenId::KeyBindings);
+            return;
+        case 3:
             p.musicMuted = !p.musicMuted;
             game_.applySettings();
             game_.saveProfile();
             break;
-        case 2: game_.toggleFullscreen(); break;
-        case 3:
+        case 4: game_.toggleFullscreen(); break;
+        case 5:
             if (dir != 0) return;
             if (!confirmReset_) {
                 confirmReset_ = true;
@@ -34,7 +44,7 @@ void SettingsScreen::change(int item, int dir) {
                 resetDone_ = 2.0f;
             }
             break;
-        case 4:
+        case 6:
             if (dir == 0) game_.screens().change(ScreenId::MainMenu);
             return;
         default: return;
@@ -56,7 +66,7 @@ void SettingsScreen::update(float dt) {
         confirmReset_ = false;
         game_.audio().play("ui_move", 0.6f);
     }
-    if (selected_ <= 2 && (in.navLeft() || in.navRight())) change(selected_, in.navLeft() ? -1 : 1);
+    if (isToggle(selected_) && (in.navLeft() || in.navRight())) change(selected_, in.navLeft() ? -1 : 1);
     if (time_ > 0.3f && in.confirm() && !game_.screens().isTransitioning()) change(selected_, 0);
     if (in.back()) {
         if (confirmReset_) confirmReset_ = false;
@@ -72,34 +82,30 @@ void SettingsScreen::drawPreview(float x, float y, float w, float h) {
     ui::text(simple ? "4 action buttons + directions. Recommended for new players."
                     : "One key per technique, as in v1. Gamepads still use the simple layout.",
              x + 30, y + 68, 22, ui::kGray);
-    struct K { const char* key; const char* action; };
-    static const K simpleKeys[] = {
-        {"J", "PUNCH  (repeat: Jab - Cross - Hook)"},
-        {"K", "KICK  (middle kick)"},
-        {"L", "GRAB  (takedown)"},
-        {"O", "SIGNATURE SPECIAL"},
-        {"W + J", "UPPERCUT     S + J   BODY PUNCH"},
-        {"W + K", "HIGH KICK     S + K   LOW KICK"},
-        {"BACK + L", "CLINCH KNEE"},
-        {"SPACE", "GUARD (hold)     SHIFT  DASH"},
-        {"W / S", "SLIP / DUCK (tap)"},
-    };
-    static const K proKeys[] = {
-        {"J K L", "JAB / CROSS / HOOK"},
-        {"U  H", "UPPERCUT / BODY PUNCH"},
-        {"N B M", "LOW / MIDDLE / HIGH KICK"},
-        {"T  G", "TAKEDOWN / CLINCH KNEE"},
-        {"O", "SIGNATURE SPECIAL"},
-        {"SPACE", "GUARD (hold)"},
-        {"W / S", "SLIP / DUCK"},
-        {"SHIFT", "FAST STEP"},
-        {"A / D", "MOVE"},
-    };
-    const K* keys = simple ? simpleKeys : proKeys;
-    for (int i = 0; i < 9; ++i) {
+    const InputManager& in = game_.input();
+    auto k = [&](PadAction a) { return in.keyLabel(KeyLayout::Solo, a); };
+    std::vector<std::pair<std::string, std::string>> keys;
+    if (simple) {
+        keys = {{k(PadAction::Punch), "PUNCH  (repeat: Jab - Cross - Hook)"},
+                {k(PadAction::Kick), "KICK  (middle kick)"},
+                {k(PadAction::Grapple), "GRAB  (takedown)"},
+                {k(PadAction::Special), "SIGNATURE SPECIAL"},
+                {k(PadAction::Up) + " + " + k(PadAction::Punch), "UPPERCUT     (DOWN: BODY PUNCH)"},
+                {k(PadAction::Up) + " + " + k(PadAction::Kick), "HIGH KICK     (DOWN: LOW KICK)"},
+                {"BACK + " + k(PadAction::Grapple), "CLINCH KNEE"},
+                {k(PadAction::Guard), "GUARD (hold)     " + k(PadAction::Dash) + "  DASH"},
+                {k(PadAction::Up) + " / " + k(PadAction::Down), "SLIP / DUCK (tap)"}};
+    } else {
+        keys = {{"J K L", "JAB / CROSS / HOOK"},      {"U  H", "UPPERCUT / BODY PUNCH"},
+                {"N B M", "LOW / MIDDLE / HIGH KICK"}, {"T  G", "TAKEDOWN / CLINCH KNEE"},
+                {"O", "SIGNATURE SPECIAL"},            {"SPACE", "GUARD (hold)"},
+                {"W / S", "SLIP / DUCK"},              {"SHIFT", "FAST STEP"},
+                {"A / D", "MOVE"}};
+    }
+    for (size_t i = 0; i < keys.size(); ++i) {
         float ky = y + 120 + i * 62.0f;
-        ui::keyCap(x + 30, ky, keys[i].key, 44);
-        ui::text(keys[i].action, x + 220, ky + 8, 26, ui::kWhite);
+        ui::keyCap(x + 30, ky, keys[i].first, 44);
+        ui::text(keys[i].second, x + 260, ky + 8, 26, ui::kWhite);
     }
     ui::text("VERSUS ALWAYS USES SIMPLE CONTROLS  |  SEE HOW TO PLAY", x + 30, y + h - 44, 20, ui::kGold,
              ui::Align::Left, true, 2.0f);
@@ -114,6 +120,8 @@ void SettingsScreen::draw() {
     struct Row { const char* label; std::string value; const char* sub; };
     Row rows[kItems] = {
         {"CONTROLS", p.controls == ControlScheme::Simple ? "SIMPLE" : "PRO", "How the fight keys work (single player)"},
+        {"ADAPTIVE AI", p.adaptiveAI ? "ON" : "OFF", "The computer learns your habits during a fight"},
+        {"KEY BINDINGS", "", "Rebind the SIMPLE keys for solo, player 1 and player 2"},
         {"MUSIC", p.musicMuted ? "OFF" : "ON", "Soundtrack on menus and fights (F2 mutes everything)"},
         {"DISPLAY", IsWindowFullscreen() ? "FULLSCREEN" : "WINDOW", "Also F11"},
         {"RESET RECORDS", confirmReset_ ? "CONFIRM?" : resetDone_ > 0 ? "DONE" : "", "Clears record, mastery, history and the championship run"},
@@ -121,17 +129,17 @@ void SettingsScreen::draw() {
     };
     float x = 120, y = 180;
     for (int i = 0; i < kItems; ++i) {
-        Rectangle r{x, y + i * 124.0f, 820, 100};
+        Rectangle r{x, y + i * 104.0f, 820, 88};
         if (in.hover(r) && in.mouseMoved() && selected_ != i) {
             selected_ = i;
             confirmReset_ = false;
         }
         if (ui::menuButton(game_, r, rows[i].label, selected_ == i, rows[i].sub)) change(i, 0);
         if (!rows[i].value.empty()) {
-            bool warn = i == 3;
+            bool warn = i == 5;
             Color c = warn ? ui::kGold : ui::kWhite;
             float vx = r.x + r.width - 70;
-            if (i <= 2) {
+            if (isToggle(i)) {
                 ui::text("<", vx - ui::measure(rows[i].value, 40, true).x - 40, r.y + 12, 40,
                          selected_ == i ? ui::kWhite : ui::kDim, ui::Align::Right, true);
                 ui::text(">", vx + 22, r.y + 12, 40, selected_ == i ? ui::kWhite : ui::kDim, ui::Align::Left, true);
