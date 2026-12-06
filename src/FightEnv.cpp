@@ -1,5 +1,7 @@
 #include "FightEnv.h"
 #include "FighterFactory.h"
+#include "ReplayTrace.h"
+#include "Version.h"
 #include <cmath>
 #include <stdexcept>
 
@@ -9,13 +11,53 @@ FightEnv::FightEnv(int fighterA, int fighterB, MatchConfig config)
     reset(config.seed);
 }
 Observation FightEnv::reset(unsigned seed) {
+    if (recording_ && seed == 0) throw std::invalid_argument("Recording requires a nonzero native seed");
     config_.seed = seed;
     match_ = std::make_unique<Match>(FighterFactory::create(fighterA_), FighterFactory::create(fighterB_), config_);
+    if (recording_) {
+        trace_->steps.clear();
+        auto& h = trace_->header;
+        h.engineVersion = kEngineVersion; h.buildId = buildId();
+        h.fighterA = fighterA_; h.fighterB = fighterB_; h.rounds = match_->rounds().maxRounds();
+        h.nativeSeed = seed; h.controlDt = 1.0f / 60.0f;
+    }
     return observe();
 }
 StepResult FightEnv::step(const FighterCommand& a, const FighterCommand& b, float dt) {
+    if (recording_) {
+        if (!std::isfinite(dt) || dt <= 0 || !std::isfinite(a.moveDir) || !std::isfinite(b.moveDir))
+            throw std::invalid_argument("Invalid recorded step");
+        if (!trace_->steps.empty() && dt != static_cast<float>(trace_->header.controlDt))
+            throw std::invalid_argument("A trace requires a fixed control dt");
+        trace_->header.controlDt = dt;
+    }
     if (!match_->isOver()) match_->update(dt, a, b);
+    if (recording_) trace_->steps.push_back({a, b, hashObservation(observe())});
     return {observe(), match_->drainEvents(), match_->isOver()};
+}
+FightEnv::~FightEnv() = default;
+FightEnv::FightEnv(FightEnv&&) noexcept = default;
+FightEnv& FightEnv::operator=(FightEnv&&) noexcept = default;
+std::uint32_t FightEnv::nativeSeedFor(std::uint64_t seed) {
+    // SplitMix64 finalizer after one increment; zero maps to 0x6d2b79f5.
+    seed += UINT64_C(0x9e3779b97f4a7c15);
+    seed = (seed ^ (seed >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+    seed = (seed ^ (seed >> 27)) * UINT64_C(0x94d049bb133111eb);
+    const auto result = static_cast<std::uint32_t>(seed ^ (seed >> 31));
+    return result ? result : UINT32_C(0x6d2b79f5);
+}
+void FightEnv::startRecording(std::string label, std::string metadataJson) {
+    if (config_.seed == 0) throw std::invalid_argument("Reset with a nonzero native seed before recording");
+    if (label.find_first_of("\r\n") != std::string::npos || metadataJson.find_first_of("\r\n") != std::string::npos)
+        throw std::invalid_argument("Trace label and metadata must be single-line");
+    trace_ = std::make_unique<FightTrace>();
+    trace_->header.label = std::move(label); trace_->header.metadataJson = std::move(metadataJson);
+    recording_ = true; reset(config_.seed);
+}
+void FightEnv::stopRecording() { recording_ = false; }
+const FightTrace& FightEnv::trace() const {
+    if (!trace_) throw std::logic_error("No trace: call startRecording first");
+    return *trace_;
 }
 Observation FightEnv::observe() const { return observe(*match_); }
 Observation FightEnv::observe(const Match& match) {

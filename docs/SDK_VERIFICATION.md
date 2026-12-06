@@ -1,0 +1,133 @@
+﻿# SDK 2.2.0 verification record
+
+This record separates test cases, C++ checks, simulation bouts, training timesteps,
+and replay steps. Commands were executed in the repository on Windows x64 with the
+prepared `.venv-sdk`; no network access was used. Viewer source changes visible in
+the shared working tree belong to the parallel front-end work, not this SDK task.
+
+## Milestone status
+
+| Milestone | Status | Principal files | Evidence |
+| --- | --- | --- | --- |
+| 1. Native layer | Done | include/Version.h, include/FightEnv.h, src/FightEnv.cpp, src/ReplayTrace.cpp, include/NativeController.h, src/NativeController.cpp, CMakeLists.txt, tests/logic_tests.cpp | MSVC Release; 40 groups, 562,504 checks, 0 failures; balance quick passed |
+| 2. Python SDK | Done | pyproject.toml, python/src/bindings.cpp, python/ufc_env/{schema,actions,core,rewards,gym_env,pettingzoo_env}.py | Editable build, source archive, wheel from source archive, regular wheel installation; native/Python hash equality, Gym/PettingZoo checks |
+| 3. Agents | Done | python/ufc_env/agents.py, python/tests/test_agents.py | Fixed/adaptive reset tests, loader and exception tests, 64-step PPO save/reload/frozen policy test |
+| 4. Evaluation | Done | python/ufc_env/evaluation.py, examples/eval_scripted_vs_native.toml, python/tests/test_evaluation.py | Four natural example bouts, summary rebuild, verified replay, scheduling/failure/interruption tests |
+| 5. Training | Done | examples/train_ppo.py, runs/ppo_easy_100k/{model.zip,model.manifest.json,training_report.json,evaluation/} | 100,000 actual timesteps, 218.796 s training, 13 completed natural training bouts plus one partial episode; reload checked; four held-out evaluation bouts |
+| 6. Tests/docs | Done | python/tests/, docs/SDK.md, docs/RESEARCH.md, CHANGELOG.md, python/ufc_env/watch.py, examples/{first_match,custom_agent}.py | Installed-wheel pytest: 43 passed, 0 failed, 0 skipped in 18.50 s; optional-training exclusion: 41 passed, 2 deselected in 4.29 s; mocked launcher test; standalone custom-agent match |
+
+The final native count includes exact command float round trips, native replay,
+corruption index detection, non-ASCII paths, truncated parsing, isolated environments,
+seed 0 mapping, native/adaptive resets and preservation of FightEnv move construction.
+The original test suite remains included in that count. Earlier development failures
+were corrected; the table records the final successful checks.
+
+## Exact build and test commands
+
+```powershell
+& 'C:/Program Files/Microsoft Visual Studio/2022/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe' -S . -B build-core -G 'Visual Studio 17 2022' -A x64 -DUFC_BUILD_GAME=OFF
+& 'C:/Program Files/Microsoft Visual Studio/2022/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe' --build build-core --config Release
+build-core/Release/logic_tests.exe
+build-core/Release/balance_sim.exe --quick
+# Incremental native rerun after the final test/API changes:
+& 'C:/Program Files/Microsoft Visual Studio/2022/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe' --build build-core --config Release --target logic_tests
+build-core/Release/logic_tests.exe
+
+$env:CMAKE_GENERATOR='Visual Studio 17 2022'
+$env:CMAKE_GENERATOR_PLATFORM='x64'
+$env:PATH='C:/Program Files/Microsoft Visual Studio/2022/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin;' + $env:PATH
+.venv-sdk/Scripts/python.exe -m pip install --no-build-isolation --no-deps -e .
+.venv-sdk/Scripts/python.exe -m build --no-isolation
+.venv-sdk/Scripts/python.exe -m build --no-isolation --wheel
+.venv-sdk/Scripts/python.exe -m pip install --no-deps --force-reinstall dist/ufc_env-2.2.0-cp311-cp311-win_amd64.whl
+.venv-sdk/Scripts/python.exe -m build --sdist --no-isolation
+.venv-sdk/Scripts/python.exe -m pytest python/tests -q
+.venv-sdk/Scripts/python.exe -m pytest python/tests -q -m 'not train'
+git diff --check -- CMakeLists.txt README.md docs/RESEARCH.md include/FightEnv.h src/FightEnv.cpp tests/logic_tests.cpp
+```
+
+The editable build needed a local ASCII-escaped `.pth` path workaround for Python
+3.11's CP949 decoder. The final regular-wheel installation does not need it. Tests
+use `build-sdk/pytest-tmp` because the existing external pytest temp directory was
+not writable in this sandbox. The source-wheel build emitted MSVC MSB8029 warnings
+about incremental builds in a temporary directory; compilation and wheel creation
+succeeded. No raylib, graphical or audio components were built.
+
+The clean archive-to-wheel build was followed by an incremental wheel build to
+preserve FightEnv's pre-existing move operations and expose copied trace snapshots.
+Both final source and wheel artifacts include these changes. Source contents were
+inspected for required fighter headers and absence of forbidden asset/build trees.
+The native trace fixture is MSVC-specific evidence; on another compiler/platform,
+regenerate it with the native logic tests before comparing cross-language hashes.
+
+Artifact inspection found 89 source-archive files and 18 wheel members. The installed
+package was confirmed to load from site-packages rather than the source checkout.
+LICENSE and NOTICE are included in the wheel. No new source/doc/example file contains
+Hangul characters; Unicode test paths use escapes.
+
+SHA-256:
+
+- `dist/ufc_env-2.2.0.tar.gz`: `bed60dedb47b472271e5a84552dacca5c66fcb62f25163981bb970ef40195c30`
+- `dist/ufc_env-2.2.0-cp311-cp311-win_amd64.whl`: `4d104bb3fdae4ccfd3e380544147abac6fd7618eac900346cb650f5eee6df538`
+
+## Executed evaluations, training and examples
+
+```powershell
+.venv-sdk/Scripts/ufc-eval.exe run examples/eval_scripted_vs_native.toml --out eval_runs/scripted_vs_native
+.venv-sdk/Scripts/ufc-eval.exe summarize eval_runs/scripted_vs_native
+.venv-sdk/Scripts/ufc-eval.exe replay eval_runs/scripted_vs_native/traces/m000000.ufctrace
+.venv-sdk/Scripts/python.exe examples/train_ppo.py --timesteps 100000 --seed 0 --out runs/ppo_easy_100k
+.venv-sdk/Scripts/ufc-eval.exe replay runs/ppo_easy_100k/evaluation/traces/m000000.ufctrace
+.venv-sdk/Scripts/python.exe examples/first_match.py
+.venv-sdk/Scripts/ufc-eval.exe replay runs/first_match.ufctrace
+```
+
+- `balance_sim --quick`: **2,176** bouts across its experiment loops, all uncapped.
+  Breakdown: 224 equal-Hard roster, 256 difficulty mirrors, 64 corner mirrors,
+  64 scripted-human, 256 equal-difficulty telemetry, 256 defensive-survivor,
+  224 adaptive roster, 448 adaptive-vs-fixed, and 384 habit-probe bouts.
+- Scripted-vs-Easy example: **4 natural bouts**, all KO, scripted W/D/L **4/0/0**,
+  zero truncations/failures; Wilson win interval **[0.5101, 1.0000]**.
+  Two complete side-swapped pairs; A-minus-B +1, bootstrap interval [+1,+1].
+- Main PPO run: **100,000 timesteps**, **218.795997 seconds** of training,
+  **13 completed natural training bouts**. Used episode seeds 0 through 13;
+  the fourteenth episode was partial at the training budget boundary.
+- Reloaded PPO evaluation: **4 natural bouts**, all KO, PPO W/D/L **0/0/4**,
+  zero truncations/failures; Wilson win interval **[0.0000, 0.4899]**.
+  Two complete pairs; A-minus-B -1, bootstrap interval [-1,-1]. Mean fight
+  duration 103.3371 simulated seconds; terminal-only mean return -1.
+- Standalone custom-agent example: **1 natural bout**, native side 1 won by KO
+  in round 1, 39.86794 fighting seconds, 2,512 control steps.
+- The full pytest suite's two optional training tests use **64 timesteps each**:
+  **128 per full suite invocation**, separate from the main 100,000-timestep run.
+  Repeated development test invocations are not combined into a training benchmark.
+  Summary-statistics tests use explicitly synthetic result rows; these are not bouts.
+- Replay checks apply already-recorded commands, not new independent match samples:
+  native fixture **2,000** steps; scripted trace **830**; PPO evaluation trace
+  **6,865**; first-match trace **2,512**. All checked hashes matched.
+
+Runtime versions: Python 3.11.6; NumPy 2.4.6; Gymnasium 1.4.0; PettingZoo 1.28.0;
+pytest 9.2.0; PyTorch 2.15.0+cpu; Stable-Baselines3 2.9.2; pybind11 3.1.0;
+scikit-build-core 1.1.2. Build ID for the measured runs and final installed wheel:
+`MSVC-1944/Windows/3934288-dirty`.
+
+## Limits and viewer handoff
+
+Ubuntu, GPU training, cross-platform bitwise replay, a second full optimization run,
+and the actual graphical viewer were not tested. Ctrl+C handling was tested through
+an injected KeyboardInterrupt, and the launcher was tested with a mocked subprocess.
+The sample policy is weak; four held-out matches on one fighter pairing are not a
+claim about general playing strength. The small bootstrap intervals can degenerate.
+
+`include/ReplayTrace.h` is unchanged. Trace schema 1 uses ten header fields, two
+8-field commands per step, a hexadecimal observation hash, and mandatory END/count.
+C-locale floats have nine significant digits, UTF-8 paths are supported, and the
+mismatch step is zero-based. Hashes include individual observation fields, no struct
+padding. startRecording restarts from the current explicit nonzero seed; it is not
+mid-fight capture. Variable recorded dt is rejected because the contract has one dt.
+
+To produce a viewer-ready trace from Python, run `examples/first_match.py`, or call
+`env.reset(native_seed_for(seed))`, `env.start_recording(...)`, synchronous step calls,
+then `env.save_trace(path)`. Claude's viewer can use TracePlayer::stepOnce unchanged.
+`ufc-watch TRACE --game PATH_TO_EXE` passes `--replay` and honors UFC_GAME. Front-end
+files and the pre-existing build/ and build-linux/ directories were not edited here.

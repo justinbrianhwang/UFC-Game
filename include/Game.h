@@ -9,10 +9,11 @@
 #include "raylib.h"
 #include "Match.h"
 #include "PlayerProfile.h"
+#include "ReplayTrace.h"
 #include <memory>
 #include <string>
 
-constexpr const char* kGameVersion = "2.1.0";
+constexpr const char* kGameVersion = "2.2.0";
 
 // Command-line options (see main.cpp).
 struct GameOptions {
@@ -21,10 +22,13 @@ struct GameOptions {
     bool noPhotos = false;       // --no-photos: ignore assets/portraits (use generated portraits)
     bool demo = false;           // player side is AI-controlled (implied by --capture)
     float speed = 1.0f;          // simulation speed multiplier (capture runs faster)
+    std::string replayPath;      // --replay <file.ufctrace>: watch a recorded SDK/benchmark match (UTF-8)
+    bool replayExit = false;     // --replay-exit: quit when the replay has finished (automation)
+    float replaySpeed = 1.0f;    // --replay-speed <x>: control steps per rendered 1/60 s
 };
 
 // What kind of fight the player picked on the main menu.
-enum class GameMode { VsCpu, Championship, Versus, Training, Tournament, Exhibition };
+enum class GameMode { VsCpu, Championship, Versus, Training, Tournament, Exhibition, Replay };
 
 // Choices carried between screens (select -> loading -> battle -> result).
 struct GameSession {
@@ -37,6 +41,10 @@ struct GameSession {
     bool championship() const { return mode == GameMode::Championship; }
     bool tournament() const { return mode == GameMode::Tournament; }
     bool exhibition() const { return mode == GameMode::Exhibition; }   // AI vs AI, watched
+    bool replaying() const { return mode == GameMode::Replay && replay != nullptr; }
+    // --replay: re-simulates a recorded trace through FightEnv (never touches the profile)
+    std::unique_ptr<TracePlayer> replay;
+    std::string replayError;            // why a requested replay could not be loaded
     // spectating = nobody human in the fight (exhibition, or an AI-vs-AI tournament bout)
     bool spectating = false;
     int tournamentBout = -1;            // bracket bout being fought / watched (tournament mode)
@@ -56,6 +64,8 @@ public:
 
     void run();
     void requestExit() { exitRequested_ = true; }
+    int exitCode() const { return exitCode_; }
+    void setExitCode(int code) { exitCode_ = code; }
     void toggleFullscreen();
 
     ResourceManager& resources() { return *resources_; }
@@ -98,5 +108,7 @@ private:
     std::string profilePath_;
     std::unique_ptr<ScreenManager> screens_;   // destroyed first (declared last)
     bool exitRequested_ = false;
+    int exitCode_ = 0;
+    bool replayPending_ = false;
     float time_ = 0.0f;
 };

@@ -232,18 +232,39 @@ against the computer. Persistent totals are updated by record methods before eva
 | specialist | SPECIALIST | Win with specialMoves >= 3 (specials started) |
 | spectator | SPECTATOR | Watch a bout to completion |
 
-## Future Python / reinforcement-learning adapter
+## Python SDK and automated evaluation
 
-A future pybind11 or C ABI layer can wrap reset/step and copy plain observations,
-commands and events without exposing rendering. Map continuous movement and discrete
-action edges into FighterCommand, then return observations, an experiment-defined
-reward, `terminated = done`, and a separate `truncated` flag for the step budget.
-Do not combine truncation with a terminal draw. Define reward from HP/statistic
-deltas and terminal outcomes; store the reward definition alongside the experiment.
+The v2.2.0 `ufc_env` package implements synchronous two-agent sessions, Gymnasium
+and PettingZoo adapters, resettable agents, evaluation reports and verified replay
+traces. See [SDK.md](SDK.md) for installation, the exact observation/action schemas,
+seed mapping, reward semantics, measured training results, and reproducibility limits.
+Python is optional (`UFC_BUILD_PYTHON=OFF` by default). SDK matches have zero mastery
+bonuses and never read or write the player's profile.
 
-Use one environment and external controller set per worker with explicit seeds.
-Store roster IDs, controller difficulty/adaptation, config, code/build version, seed,
-dt, action sequence and observation/event trace with each run. Include opponent
-policy identity and any mastery bonuses; set bonuses to zero for comparable balance
-experiments. A learned policy replaces a command producer, not the combat rules.
-No Python binding or training framework dependency is required by this update.
+## SDK information access (v2.2.0)
+
+The SDK's native AI is a **privileged reference policy**. AIController reads the
+opponent's current AttackData range, startup time, target and grapple flag. These
+can describe individual special-chain steps and are not in FighterObservation.
+The adaptive OpponentModel also reads isPerformingSpecial() and exact
+timeSinceDodgeStart(), neither of which is in the observation contract. Ordinary
+position, state, phase, progress, stamina and guarding reads overlap the public
+observation. The controller reads its own special definition and canAct state.
+It does not read the opponent's unsubmitted command or the combat RNG. Python
+user policies receive copied observations, with no mutable Fighter/Match access.
+The public observation omits hidden timers, buffers, combo state and habit models;
+it is not asserted to be Markov.
+
+In-game Exhibition calls AI inside Match::update at each 1/120-second substep.
+simulateBout and the SDK call controllers once per 1/60-second control step, only
+while Fighting. These control frequencies are different benchmark conditions.
+
+Trace schema 1 follows include/ReplayTrace.h. Numbers use the classic C locale;
+command floats have nine significant digits. Hashes are FNV-1a over individual
+observation fields (no struct padding), using the same build's scalar byte
+representations. END and both counts are mandatory. Paths are UTF-8. Recording
+starts a fresh match with the current nonzero native seed. Its first step sets
+the fixed control dt; changing dt during recording is rejected before stepping.
+reset clears a recording and refreshes its header. Legacy seed zero remains
+random; SDK explicit seeds use SplitMix64 (increment then finalizer), low 32 bits,
+with zero replaced by 0x6d2b79f5. No combat RNG algorithm is replaced.

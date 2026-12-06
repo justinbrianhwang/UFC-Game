@@ -36,6 +36,10 @@ void drawPosterFighter(Game& g, const FighterProfile& p, float x, float y, float
 void MainMenuScreen::onEnter() {
     game_.audio().playMusic("menu_music", 0.45f);
     game_.session().match.reset();
+    if (game_.session().mode == GameMode::Replay) {   // leaving a replay
+        game_.session().replay.reset();
+        game_.session().mode = GameMode::VsCpu;
+    }
     featureA_ = 0;
     featureB_ = 1;
 }
@@ -231,6 +235,12 @@ void MainMenuScreen::draw() {
     hint("F11", "FULLSCREEN");
     hint("F2", "MUTE");
     drawProfileNotice();
+    if (!game_.session().replayError.empty()) {
+        const std::string& e = game_.session().replayError;
+        float w = std::min(1000.0f, ui::measure(e, 22, true).x + 60);
+        DrawRectangle((int)(kVirtualWidth - 120 - w), 24, (int)w, 44, ui::fade(ui::kRed, 0.9f));
+        ui::text(e, kVirtualWidth - 120 - w / 2, 34, 22, ui::kWhite, ui::Align::Center, true);
+    }
     ui::text("NOT AFFILIATED WITH OR ENDORSED BY THE UFC, ZUFFA, LLC OR ANY ATHLETE",
              kVirtualWidth - 120, kVirtualHeight - 92, 18, ui::kDim, ui::Align::Right, true, 1.5f);
     ui::text("SUNJUN HWANG  |  WWW.SJHWANG.COM", kVirtualWidth - 120, kVirtualHeight - 46, 24,

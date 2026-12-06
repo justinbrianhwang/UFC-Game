@@ -33,7 +33,13 @@ Color damageColor(float d) {   // body part damage 0..100 -> green / yellow / re
 }  // namespace
 
 void BattleScreen::onEnter() {
-    match_ = game_.session().match.get();
+    GameSession& s = game_.session();
+    replay_ = s.replaying() ? s.replay.get() : nullptr;
+    spectateSpeed_ = replay_ ? std::max(0.25f, game_.options().replaySpeed) : 1.0f;
+    // Replay mode draws the TracePlayer's match. This screen never calls a mutating Match method in
+    // replay mode (no update/restart/drainEvents); the const_cast only lets the shared drawing code use
+    // the same pointer.
+    match_ = replay_ ? const_cast<Match*>(&replay_->match()) : s.match.get();
     resetPresentation();
     game_.audio().playMusic("battle_music", 0.28f);   // optional track (assets/sounds/battle_music.*)
     game_.audio().playAmbience("crowd", 0.4f);
@@ -58,6 +64,9 @@ void BattleScreen::resetPresentation() {
     camX_ = kVirtualWidth * 0.5f;
     paused_ = leaving_ = false;
     pauseSel_ = 0;
+    replayAcc_ = 0.0;
+    replayEndTimer_ = 0.0f;
+    replayReported_ = false;
     lastReadText_.clear();
     readFlash_ = 0.0f;
     adviceRound_ = -1;
@@ -270,16 +279,88 @@ void BattleScreen::updatePause() {
     switch (activate) {
         case 0: paused_ = false; break;
         case 1:
+            if (replay_) {   // restart the replay from step 0 with a fresh TracePlayer
+                GameSession& s = game_.session();
+                s.replay = std::make_unique<TracePlayer>(replay_->trace());
+                replay_ = s.replay.get();
+                match_ = const_cast<Match*>(&replay_->match());
+                resetPresentation();
+                break;
+            }
             if (!match_->isOver()) playtest::logFight(game_, *match_, "restarted");
             match_->restart();
             resetPresentation();
             break;
         case 2:
-            if (!match_->isOver()) playtest::logFight(game_, *match_, "abandoned");
+            if (!replay_ && !match_->isOver()) playtest::logFight(game_, *match_, "abandoned");
             leaving_ = true;
             game_.screens().change(ScreenId::MainMenu);
             break;
         default: break;
+    }
+}
+
+// Replay: advance the recorded trace in whole control steps (header.controlDt) using an accumulator
+// fed by real time x playback speed. Rendering, slow motion and hit-stop only change how fast steps
+// are consumed, never what a step does.
+void BattleScreen::updateReplay(float dt, float playbackScale) {
+    const double controlDt = replay_->trace().header.controlDt > 0 ? replay_->trace().header.controlDt : 1.0 / 60.0;
+    replayAcc_ += static_cast<double>(dt) * playbackScale * spectateSpeed_;
+    int steps = 0;
+    while (replayAcc_ >= controlDt && !replay_->done() && steps < 64) {
+        replayAcc_ -= controlDt;
+        replay_->stepOnce();
+        ++steps;
+        for (const MatchEvent& e : replay_->lastEvents()) handleEvent(e);
+    }
+    if (replay_->done()) replayAcc_ = 0.0;
+    const float simAdvanced = static_cast<float>(steps * controlDt);
+    for (int i = 0; i < 2; ++i) {
+        anim_[i].update(match_->fighter(i), simAdvanced, match_->isOver());
+        float hp = match_->fighter(i).getHealth();
+        if (hp > hpGhost_[i]) hpGhost_[i] = hp;
+        else hpGhost_[i] = std::max(hp, hpGhost_[i] - 22.0f * dt);
+        comboTimer_[i] = std::max(0.0f, comboTimer_[i] - dt);
+    }
+    // effects (same as live play)
+    for (auto& p : particles_) {
+        p.life -= dt;
+        p.p.x += p.v.x * dt;
+        p.p.y += p.v.y * dt;
+        p.v.y += 1400.0f * dt;
+    }
+    particles_.erase(std::remove_if(particles_.begin(), particles_.end(), [](const Particle& p) { return p.life <= 0; }),
+                     particles_.end());
+    for (auto& r : rings_) r.t += dt;
+    rings_.erase(std::remove_if(rings_.begin(), rings_.end(), [](const Ring& r) { return r.t >= r.life; }), rings_.end());
+    for (auto& p : popups_) p.t += dt;
+    popups_.erase(std::remove_if(popups_.begin(), popups_.end(), [](const Popup& p) { return p.t >= p.life; }),
+                  popups_.end());
+    banner_.t += dt;
+    noticeTimer_ = std::max(0.0f, noticeTimer_ - dt);
+    if (slowmoTimer_ > 0) slowmoTimer_ -= dt;
+    shake_ = std::max(0.0f, shake_ - dt * 60.0f);
+    shakeOffset_ = {frand(-1, 1) * shake_, frand(-1, 1) * shake_ * 0.6f};
+    updateCamera(dt);
+
+    if (replay_->done()) {
+        if (!replayReported_) {
+            replayReported_ = true;
+            const bool ok = replay_->verified() && replay_->stepIndex() == replay_->stepCount();
+            TraceLog(ok ? LOG_INFO : LOG_WARNING, "REPLAY: finished %d/%d steps, verified=%d, mismatch_at=%d, over=%d",
+                     replay_->stepIndex(), replay_->stepCount(), replay_->verified() ? 1 : 0, replay_->mismatchAt(),
+                     match_->isOver() ? 1 : 0);
+            game_.setExitCode(ok ? 0 : 3);
+        }
+        replayEndTimer_ += dt;
+        if (replayEndTimer_ > (match_->isOver() ? 4.2f : 2.0f)) {
+            if (game_.options().replayExit) {
+                game_.requestExit();
+            } else {
+                leaving_ = true;
+                game_.screens().change(match_->isOver() ? ScreenId::Result : ScreenId::MainMenu);
+            }
+        }
     }
 }
 
@@ -324,6 +405,12 @@ void BattleScreen::update(float dt) {
         timeScale_ = std::min(1.0f, timeScale_ + dt * 3.0f);
     }
     float sim = dt * timeScale_;
+    if (replay_) {
+        if (in.pressed(KEY_TAB) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_1)) cycleSpeed();
+        updateReplay(dt, timeScale_ * (hitstop_ > 0 ? 0.1f : 1.0f));
+        if (hitstop_ > 0) hitstop_ -= dt;
+        return;
+    }
     if (match_->isSpectate()) {
         if (in.pressed(KEY_TAB) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_1)) cycleSpeed();
         sim *= spectateSpeed_;
@@ -425,7 +512,8 @@ void BattleScreen::drawWorld() {
             float hx = f.getX(), hy = kFloorY - kFighterHeight - 46;
             Color c = i == 0 ? ui::kRed : ui::kBlue;
             DrawTriangle({hx - 12, hy}, {hx, hy + 14}, {hx + 12, hy}, c);
-            const char* tag = match_->isSpectate() ? "AI" : i == 0 ? "P1" : match_->isVersus() ? "P2" : "CPU";
+            const char* tag = replay_ ? (i == 0 ? "SIDE 0" : "SIDE 1")
+                              : match_->isSpectate() ? "AI" : i == 0 ? "P1" : match_->isVersus() ? "P2" : "CPU";
             ui::text(tag, hx, hy - 30, 24, c, ui::Align::Center, true);
         }
     }
@@ -511,7 +599,7 @@ void BattleScreen::drawFighterPanel(int i) {
     DrawRectangle((int)mx, 146, 300, 8, Color{40, 40, 46, 255});
     DrawRectangle(left ? (int)mx : (int)(mx + 300 * (1 - ready)), 146, (int)(300 * ready), 8,
                   ready >= 1 ? ui::kGold : ui::fade(ui::kGold, 0.45f));
-    const bool human = !match_->isSpectate() && (i == 0 || match_->isVersus());
+    const bool human = !replay_ && !match_->isSpectate() && (i == 0 || match_->isVersus());
     std::string sp = ready >= 1 && human ? f.profile().specialName + "  [" + specialKey(i) + "] READY"
                      : ready >= 1        ? f.profile().specialName + "  READY"
                                          : f.profile().specialName;
@@ -548,7 +636,7 @@ void BattleScreen::drawClock() {
     // billing under the clock
     const GameSession& s = game_.session();
     const ChampionshipLadder& lad = game_.profile().championship;
-    std::string tag = match_->isVersus() ? "VERSUS" : "";
+    std::string tag = match_->isVersus() && !replay_ ? "VERSUS" : "";
     if (s.exhibition()) tag = "EXHIBITION";
     if (s.tournament() && s.tournamentBout >= 0) tag = std::string("TOURNAMENT ") + Tournament::stageName(s.tournamentBout);
     if (s.championship() && lad.active() && !lad.isChampion()) tag = lad.currentBout().billing;
@@ -580,7 +668,15 @@ void BattleScreen::drawBottomBar() {
         }
         return k;
     };
-    if (match_->isSpectate()) {
+    if (replay_) {
+        char sp[32];
+        std::snprintf(sp, sizeof(sp), "SPEED x%g", spectateSpeed_);
+        std::vector<KeyHint> k{{"TAB", sp}, {"ESC", "PAUSE"}};
+        drawKeyStrip(k.data(), (int)k.size(), 40, H - 52, false);
+        std::string label = replay_->trace().header.label.empty() ? "SDK REPLAY" : "REPLAY  |  " + replay_->trace().header.label;
+        if (label.size() > 70) label = label.substr(0, 67) + "...";
+        ui::text(label, W - 40, H - 46, 20, ui::kGold, ui::Align::Right, true, 2.0f);
+    } else if (match_->isSpectate()) {
         std::vector<KeyHint> k{{"TAB", "SPEED x" + std::to_string(static_cast<int>(spectateSpeed_))}, {"ESC", "PAUSE"}};
         drawKeyStrip(k.data(), (int)k.size(), 40, H - 52, false);
         ui::text("EXHIBITION  |  AI VS AI", W - 40, H - 46, 20, ui::kGold, ui::Align::Right, true, 3.0f);
@@ -731,11 +827,25 @@ void BattleScreen::drawAdaptiveReads() {
     }
 }
 
+// Replay status under the clock: progress and whether every step reproduced the recorded state hash.
+void BattleScreen::drawReplayHud() {
+    const float cx = kVirtualWidth * 0.5f;
+    const bool ok = replay_->verified();
+    char buf[96];
+    if (ok)
+        std::snprintf(buf, sizeof(buf), "REPLAY  |  STEP %d / %d  |  VERIFIED", replay_->stepIndex(), replay_->stepCount());
+    else
+        std::snprintf(buf, sizeof(buf), "REPLAY  |  MISMATCH AT STEP %d", replay_->mismatchAt());
+    float w = ui::measure(buf, 22, true, 2.0f).x + 40;
+    ui::slantRect(cx - w / 2, 192, w, 32, 10, ok ? ui::fade(ui::kBlack, 0.85f) : ui::kRed);
+    ui::text(buf, cx, 196, 22, ok ? ui::kGreen : ui::kWhite, ui::Align::Center, true, 2.0f);
+}
+
 void BattleScreen::drawPause() {
     float W = kVirtualWidth, H = kVirtualHeight;
     DrawRectangle(0, 0, (int)W, (int)H, ui::fade(BLACK, 0.72f));
     ui::textShadow("PAUSED", W / 2, 260, 110, ui::kWhite, ui::Align::Center);
-    const char* items[] = {"RESUME", "RESTART FIGHT", "MAIN MENU"};
+    const char* items[] = {"RESUME", replay_ ? "RESTART REPLAY" : "RESTART FIGHT", "MAIN MENU"};
     for (int i = 0; i < 3; ++i) {
         Rectangle r{W * 0.5f - 300, 430 + i * 120.0f, 600, 96};
         ui::menuButton(game_, r, items[i], pauseSel_ == i);
@@ -749,8 +859,9 @@ void BattleScreen::draw() {
     drawFighterPanel(1);
     drawClock();
     drawBottomBar();
-    drawAdaptiveReads();
+    if (!replay_) drawAdaptiveReads();
     drawRoundBreak();
+    if (replay_) drawReplayHud();
     drawBanner();
     if (match_->isTraining()) {
         ui::text("TRAINING MODE  |  the opponent never goes down  |  ESC for menu", kVirtualWidth * 0.5f,

@@ -6,6 +6,10 @@
 #include <array>
 #include <memory>
 #include <vector>
+#include <cstdint>
+#include <string>
+
+struct FightTrace;
 
 // Research / headless simulation API. Everything here runs without raylib, is deterministic for a
 // given seed and works at any time step, so it can drive experiments, tournaments, balance runs and
@@ -49,6 +53,16 @@ class FightEnv {
 public:
     // fighterA / fighterB are roster indices; config.versus is forced on, config.training off.
     FightEnv(int fighterA, int fighterB, MatchConfig config = {});
+    ~FightEnv();
+    FightEnv(FightEnv&&) noexcept;
+    FightEnv& operator=(FightEnv&&) noexcept;
+
+    static std::uint32_t nativeSeedFor(std::uint64_t seed);
+    // Starts a fresh match; requires an explicit nonzero native seed. Recording uses fixed dt.
+    void startRecording(std::string label = {}, std::string metadataJson = {});
+    void stopRecording();
+    bool recording() const { return recording_; }
+    const FightTrace& trace() const;
 
     Observation reset(unsigned seed);        // new fight with this seed
     StepResult step(const FighterCommand& a, const FighterCommand& b, float dt = 1.0f / 60.0f);
@@ -61,6 +75,8 @@ private:
     int fighterA_, fighterB_;
     MatchConfig config_;
     std::unique_ptr<Match> match_;
+    std::unique_ptr<FightTrace> trace_;
+    bool recording_ = false;
 };
 
 // Result of a complete headless AI-vs-AI fight.

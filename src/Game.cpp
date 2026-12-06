@@ -60,6 +60,27 @@ Game::Game(GameOptions options) : options_(std::move(options)) {
     input_.setBindings(&profile_.keyBindings);
     applySettings();
     screens_ = std::make_unique<ScreenManager>(*this);
+
+    // --replay: watch a recorded externally controlled match (Python SDK / ufc-eval traces)
+    if (!options_.replayPath.empty()) {
+        FightTrace trace;
+        std::string error;
+        if (FightTrace::load(options_.replayPath, trace, &error)) {
+            TraceLog(LOG_INFO, "REPLAY: loaded %d steps (%s vs %s, seed %u)", (int)trace.steps.size(),
+                     FighterFactory::roster()[trace.header.fighterA].id.c_str(),
+                     FighterFactory::roster()[trace.header.fighterB].id.c_str(), trace.header.nativeSeed);
+            session_.mode = GameMode::Replay;
+            session_.playerIndex = trace.header.fighterA;
+            session_.cpuIndex = trace.header.fighterB;
+            session_.replay = std::make_unique<TracePlayer>(std::move(trace));
+            replayPending_ = true;   // switched to the battle screen once the start-up fade is over
+        } else {
+            session_.replayError = "REPLAY FAILED: " + error;
+            TraceLog(LOG_ERROR, "REPLAY: %s", error.c_str());
+            exitCode_ = 2;
+            if (options_.replayExit) exitRequested_ = true;
+        }
+    }
 }
 
 void Game::saveProfile() {
@@ -109,6 +130,10 @@ void Game::run() {
 
         input_.update();
         audio_->update();
+        if (replayPending_ && !screens_->isTransitioning()) {
+            replayPending_ = false;
+            screens_->change(ScreenId::Battle);
+        }
         screens_->update(dt);
 
         // 1) draw the frame at 1920x1080

@@ -1,0 +1,24 @@
+seeds = [101, 102]
+side_swap = true
+fighter_swap = false
+rounds = 3
+max_steps = 14000
+record_traces = ["m000000"]
+
+[agents.scripted]
+class = "ufc_env.agents:ScriptedAgent"
+
+[agents.native]
+class = "ufc_env.agents:NativeAIAgent"
+[agents.native.kwargs]
+difficulty = "Easy"
+adaptive = false
+
+[[matchups]]
+agent_a = "scripted"
+agent_b = "native"
+fighters_a = [0]
+fighters_b = [1]
+
+[reward]
+version = "reward_v1"

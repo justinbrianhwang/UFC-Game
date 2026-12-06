@@ -17,6 +17,7 @@ public:
 
 private:
     void recordFight();
+    const class Match* shownMatch() const;
     void activate(int i);
     void drawProgressStrip(float x, float y, float w);
     const char* buttonLabel(int i) const;

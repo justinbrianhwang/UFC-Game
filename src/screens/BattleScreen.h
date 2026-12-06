@@ -1,6 +1,7 @@
 #pragma once
 #include "AnimationController.h"
 #include "Match.h"
+#include "ReplayTrace.h"
 #include "Screen.h"
 #include "SimpleControls.h"
 #include "raylib.h"
@@ -63,6 +64,14 @@ private:
     std::array<std::vector<std::string>, 2> advice_;
     // spectator playback speed (1x / 2x / 4x)
     float spectateSpeed_ = 1.0f;
+    // --replay: playback of a recorded trace (TracePlayer); the simulation advances only in fixed
+    // control steps, so rendering speed can never change the trajectory
+    TracePlayer* replay_ = nullptr;
+    double replayAcc_ = 0.0;
+    float replayEndTimer_ = 0.0f;
+    bool replayReported_ = false;
+    void updateReplay(float dt, float playbackScale);
+    void drawReplayHud();
     std::array<AnimationController, 2> anim_;
     std::array<float, 2> hpGhost_{100, 100};
     std::array<std::string, 2> comboText_;

@@ -1,0 +1,73 @@
+# Generalization check for the example PPO policy (examples/train_ppo.py, 1M timesteps, trained as
+# fighter 0 against fighter 1 controlled by the Easy native AI). Uses held-out test seeds that were
+# not used during training or its built-in evaluation (20000-20019).
+seeds = [20020, 20021, 20022, 20023, 20024]
+side_swap = true
+fighter_swap = false
+rounds = 3
+max_steps = 14000
+record_traces = ["m000000"]
+
+[agents.ppo]
+class = "ufc_env.agents:SB3PolicyAgent"
+checkpoint = "../runs/ppo_shaped_1m/model.zip"   # relative to this config file
+
+[agents.easy]
+class = "ufc_env.agents:NativeAIAgent"
+[agents.easy.kwargs]
+difficulty = "Easy"
+
+[agents.normal]
+class = "ufc_env.agents:NativeAIAgent"
+[agents.normal.kwargs]
+difficulty = "Normal"
+
+[agents.hard]
+class = "ufc_env.agents:NativeAIAgent"
+[agents.hard.kwargs]
+difficulty = "Hard"
+
+[agents.scripted]
+class = "ufc_env.agents:ScriptedAgent"
+
+# 1) the training pairing (fighter 0 vs fighter 1) against harder opponents
+[[matchups]]
+agent_a = "ppo"
+agent_b = "easy"
+fighters_a = [0]
+fighters_b = [1]
+
+[[matchups]]
+agent_a = "ppo"
+agent_b = "normal"
+fighters_a = [0]
+fighters_b = [1]
+
+[[matchups]]
+agent_a = "ppo"
+agent_b = "hard"
+fighters_a = [0]
+fighters_b = [1]
+
+[[matchups]]
+agent_a = "ppo"
+agent_b = "scripted"
+fighters_a = [0]
+fighters_b = [1]
+
+# 2) unseen opponent fighters (Easy AI)
+[[matchups]]
+agent_a = "ppo"
+agent_b = "easy"
+fighters_a = [0]
+fighters_b = [2, 3, 4, 5, 6, 7]
+
+# 3) the policy controlling fighters it never trained with (Easy AI as fighter 1)
+[[matchups]]
+agent_a = "ppo"
+agent_b = "easy"
+fighters_a = [2, 3, 5, 7]
+fighters_b = [1]
+
+[reward]
+version = "reward_v1"

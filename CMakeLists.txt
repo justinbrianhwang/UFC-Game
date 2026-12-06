@@ -9,8 +9,21 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)   # single-config generators (Linux)
 endif()
 
+option(UFC_BUILD_PYTHON "Build the Python SDK" OFF)
+option(UFC_BUILD_TESTS "Build native tests" ON)
+option(UFC_BUILD_TOOLS "Build headless tools" ON)
+if(DEFINED SKBUILD)
+    set(UFC_BUILD_GAME OFF CACHE BOOL "" FORCE)
+    set(UFC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(UFC_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+    set(UFC_BUILD_PYTHON ON CACHE BOOL "" FORCE)
+endif()
+
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    if(UFC_BUILD_PYTHON)
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+    endif()
     add_compile_options(/utf-8 /W3)
 endif()
 
@@ -50,12 +63,36 @@ file(GLOB CORE_SOURCES CONFIGURE_DEPENDS
     src/PlayerProfile.cpp
     src/OpponentModel.cpp
     src/Tournament.cpp
+    src/ReplayTrace.cpp
+    src/NativeController.cpp
     src/FightEnv.cpp
     src/CornerAdvisor.cpp
     src/fighters/*.cpp
 )
 add_library(ufc_core STATIC ${CORE_SOURCES})
 target_include_directories(ufc_core PUBLIC include src/fighters)
+set_target_properties(ufc_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+find_package(Git QUIET)
+set(UFC_GIT_DESCRIBE "unknown")
+if(DEFINED ENV{UFC_GIT_DESCRIBE} AND NOT "$ENV{UFC_GIT_DESCRIBE}" STREQUAL "")
+    # release builds from the sdist (no .git) pass the commit explicitly
+    set(UFC_GIT_DESCRIBE "$ENV{UFC_GIT_DESCRIBE}")
+elseif(GIT_FOUND)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" describe --always --dirty
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE GIT_DESCRIPTION
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE GIT_STATUS)
+    if(GIT_STATUS EQUAL 0)
+        set(UFC_GIT_DESCRIBE "${GIT_DESCRIPTION}")
+    endif()
+endif()
+target_compile_definitions(ufc_core PUBLIC UFC_GIT_DESCRIBE="${UFC_GIT_DESCRIBE}")
+if(UFC_BUILD_PYTHON)
+    find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
+    find_package(pybind11 CONFIG REQUIRED)
+    pybind11_add_module(_core python/src/bindings.cpp)
+    target_link_libraries(_core PRIVATE ufc_core)
+    install(TARGETS _core LIBRARY DESTINATION ufc_env RUNTIME DESTINATION ufc_env)
+endif()
 
 # ---------------------------------------------------------------- game executable
 if(UFC_BUILD_GAME)
@@ -81,7 +118,7 @@ target_link_libraries(UFC_Championship PRIVATE ufc_core raylib)
 if(MSVC)
     # Windows GUI app (no console) in Release; keep console in Debug for logs.
     set_target_properties(UFC_Championship PROPERTIES
-        LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup")
 endif()
 if(UNIX AND NOT APPLE)
     # Portable Linux binary: bundle the C++ runtime; X11/GL/ALSA come from the system.
@@ -100,13 +137,18 @@ add_custom_command(TARGET UFC_Championship POST_BUILD
 endif()
 
 # ---------------------------------------------------------------- headless logic tests
+if(UFC_BUILD_TESTS)
 add_executable(logic_tests tests/logic_tests.cpp)
 target_link_libraries(logic_tests PRIVATE ufc_core)
 
+enable_testing()
+add_test(NAME logic_tests COMMAND logic_tests)
+endif()
+
+if(UFC_BUILD_TOOLS)
 add_executable(balance_sim tools/balance_sim.cpp)
 target_link_libraries(balance_sim PRIVATE ufc_core)
 
 add_executable(fight_env_demo tools/fight_env_demo.cpp)
 target_link_libraries(fight_env_demo PRIVATE ufc_core)
-enable_testing()
-add_test(NAME logic_tests COMMAND logic_tests)
+endif()

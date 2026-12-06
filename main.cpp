@@ -2,22 +2,49 @@
 // All game code lives in classes under include/ and src/; main only creates the Game object.
 #include "Game.h"
 
-#include <cstring>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <vector>
 
-int main(int argc, char** argv) {
+namespace {
+int runGame(const std::vector<std::string>& args) {
     GameOptions opt;
-    for (int i = 1; i < argc; ++i) {
-        if (!std::strcmp(argv[i], "--capture")) {
+    for (size_t i = 1; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        auto hasValue = [&] { return i + 1 < args.size() && !args[i + 1].empty() && args[i + 1][0] != '-'; };
+        if (a == "--capture") {
             opt.capture = opt.demo = true;
             opt.speed = 3.0f;
-            if (i + 1 < argc && argv[i + 1][0] != '-') opt.captureDir = argv[++i];
-        } else if (!std::strcmp(argv[i], "--no-photos")) {
+            if (hasValue()) opt.captureDir = args[++i];
+        } else if (a == "--no-photos") {
             opt.noPhotos = true;
-        } else if (!std::strcmp(argv[i], "--demo")) {
+        } else if (a == "--demo") {
             opt.demo = true;
+        } else if (a == "--replay" && i + 1 < args.size()) {
+            opt.replayPath = args[++i];               // UTF-8
+        } else if (a == "--replay-exit") {
+            opt.replayExit = true;                    // close the game when the replay has finished
+        } else if (a == "--replay-speed" && i + 1 < args.size()) {
+            opt.replaySpeed = static_cast<float>(std::atof(args[++i].c_str()));
         }
     }
     Game game(opt);   // RAII: window, audio and resources are opened here and released on exit
     game.run();
-    return 0;
+    return game.exitCode();
 }
+}  // namespace
+
+#ifdef _WIN32
+// Wide entry point: a char** argv would be converted to the ANSI code page and break paths with
+// non-Latin characters (e.g. a Korean user folder). Arguments are converted to UTF-8.
+int wmain(int argc, wchar_t** argv) {
+    std::vector<std::string> args;
+    for (int i = 0; i < argc; ++i) args.push_back(std::filesystem::path(argv[i]).u8string());
+    return runGame(args);
+}
+#else
+int main(int argc, char** argv) {
+    return runGame(std::vector<std::string>(argv, argv + argc));
+}
+#endif

@@ -1,0 +1,64 @@
+# Reference benchmark: the built-in scripted agent against the native AI at every difficulty,
+# fixed and adaptive. Fighters are crossed and swapped and every pairing is also played with the
+# sides swapped, so policy performance is separated from character strength and corner.
+# Held-out test seeds (20000-29999). Native AI is privileged (reads full fighter state).
+seeds = [20000, 20001, 20002]
+side_swap = true
+fighter_swap = true
+rounds = 3
+max_steps = 14000
+record_traces = ["m000000"]
+
+[agents.scripted]
+class = "ufc_env.agents:ScriptedAgent"
+
+[agents.easy]
+class = "ufc_env.agents:NativeAIAgent"
+[agents.easy.kwargs]
+difficulty = "Easy"
+adaptive = false
+
+[agents.normal]
+class = "ufc_env.agents:NativeAIAgent"
+[agents.normal.kwargs]
+difficulty = "Normal"
+adaptive = false
+
+[agents.hard]
+class = "ufc_env.agents:NativeAIAgent"
+[agents.hard.kwargs]
+difficulty = "Hard"
+adaptive = false
+
+[agents.hard_adaptive]
+class = "ufc_env.agents:NativeAIAgent"
+[agents.hard_adaptive.kwargs]
+difficulty = "Hard"
+adaptive = true
+
+[[matchups]]
+agent_a = "scripted"
+agent_b = "easy"
+fighters_a = [0, 3, 5, 7]
+fighters_b = [0, 3, 5, 7]
+
+[[matchups]]
+agent_a = "scripted"
+agent_b = "normal"
+fighters_a = [0, 3, 5, 7]
+fighters_b = [0, 3, 5, 7]
+
+[[matchups]]
+agent_a = "scripted"
+agent_b = "hard"
+fighters_a = [0, 3, 5, 7]
+fighters_b = [0, 3, 5, 7]
+
+[[matchups]]
+agent_a = "scripted"
+agent_b = "hard_adaptive"
+fighters_a = [0, 3, 5, 7]
+fighters_b = [0, 3, 5, 7]
+
+[reward]
+version = "reward_v1"

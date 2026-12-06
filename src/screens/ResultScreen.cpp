@@ -35,8 +35,16 @@ void ResultScreen::onEnter() {
     recordFight();
 }
 
+// The match to show: the live session match, or the replayed one (--replay).
+const Match* ResultScreen::shownMatch() const {
+    const GameSession& s = game_.session();
+    if (s.replaying()) return &s.replay->match();
+    return s.match.get();
+}
+
 void ResultScreen::recordFight() {
     GameSession& s = game_.session();
+    if (s.replaying()) return;   // replays never touch the profile, playtest log or achievements
     Match* m = s.match.get();
     if (recorded_ || !m || !m->isOver() || s.training()) return;
     recorded_ = true;
@@ -140,7 +148,9 @@ void ResultScreen::recordFight() {
 const char* ResultScreen::buttonLabel(int i) const {
     static const char* normal[] = {"REMATCH", "FIGHTER SELECT", "MAIN MENU"};
     static const char* champ[] = {"CONTINUE", "RECORDS", "MAIN MENU"};
+    static const char* replay[] = {"WATCH AGAIN", "MAIN MENU", "QUIT"};
     const GameSession& gs = game_.session();
+    if (gs.replaying()) return replay[i];
     return (gs.championship() || gs.tournament() ? champ : normal)[i];
 }
 
@@ -158,6 +168,22 @@ void ResultScreen::onExit() {
 void ResultScreen::activate(int i) {
     if (game_.screens().isTransitioning()) return;
     game_.audio().play("ui_select", 0.8f);
+    if (game_.session().replaying()) {
+        GameSession& s = game_.session();
+        switch (i) {
+            case 0:
+                s.replay = std::make_unique<TracePlayer>(s.replay->trace());
+                game_.screens().change(ScreenId::Battle);
+                break;
+            case 1:
+                s.mode = GameMode::VsCpu;
+                s.replay.reset();
+                game_.screens().change(ScreenId::MainMenu);
+                break;
+            default: game_.requestExit(); break;
+        }
+        return;
+    }
     if (game_.session().championship() || game_.session().tournament()) {
         switch (i) {
             case 0:
@@ -199,7 +225,7 @@ void ResultScreen::update(float dt) {
 
 void ResultScreen::draw() {
     game_.art().drawMenuBackdrop(time_);
-    Match* m = game_.session().match.get();
+    const Match* m = shownMatch();
     if (!m) return;
     const MatchResult& r = m->result();
     float W = kVirtualWidth;
@@ -220,7 +246,9 @@ void ResultScreen::draw() {
     DrawRectangle((int)px, (int)(py + ph - 200), (int)pw, 200, ui::fade(BLACK, 0.95f));
     Color wc = win == 0 ? ui::kRed : win == 1 ? ui::kBlue : ui::kGray;
     const bool vs = m->isVersus();
-    const char* tag = win < 0 ? "DRAW" : !vs ? "WINNER" : win == 0 ? "PLAYER 1 WINS" : "PLAYER 2 WINS";
+    const bool rep = game_.session().replaying();
+    const char* tag = win < 0 ? "DRAW" : rep ? (win == 0 ? "SIDE 0 WINS" : "SIDE 1 WINS")
+                      : !vs ? "WINNER" : win == 0 ? "PLAYER 1 WINS" : "PLAYER 2 WINS";
     float tagW = std::max(250.0f, ui::measure(tag, 44, true, 4.0f).x + 70);
     ui::slantRect(px + 30, py + ph - 330, tagW, 56, 16, wc);
     ui::text(tag, px + 30 + tagW / 2, py + ph - 324, 44, ui::kWhite, ui::Align::Center, true, 4.0f);
@@ -322,10 +350,19 @@ void ResultScreen::drawAchievementToasts() {
 void ResultScreen::drawProgressStrip(float x, float y, float w) {
     const float h = 70;
     const GameSession& s = game_.session();
-    Match* m = s.match.get();
+    const Match* m = shownMatch();
     if (!m || s.training()) return;
     ui::slantRect(x, y, w, h, 0, ui::fade(ui::kPanel, 0.92f));
     DrawRectangle((int)x, (int)y, 6, (int)h, ui::kGold);
+    if (game_.session().replaying()) {
+        const TracePlayer& tp = *game_.session().replay;
+        char t[128];
+        std::snprintf(t, sizeof(t), "SDK REPLAY  |  %d STEPS  |  SEED %u", tp.stepCount(), tp.trace().header.nativeSeed);
+        ui::text(t, x + 34, y + 20, 28, ui::kWhite, ui::Align::Left, true, 2.0f);
+        ui::text(tp.verified() ? "TRAJECTORY VERIFIED" : "TRAJECTORY MISMATCH", x + w - 30, y + 22, 26,
+                 tp.verified() ? ui::kGreen : ui::kRed, ui::Align::Right, true, 2.0f);
+        return;
+    }
     if (m->isVersus()) {
         std::string t = "LOCAL VERSUS  |  MATCH #" + std::to_string(game_.profile().versusMatches());
         ui::text(t, x + 34, y + 20, 30, ui::kWhite, ui::Align::Left, true, 2.0f);

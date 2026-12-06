@@ -20,9 +20,9 @@ Eight fighters with their own styles and signature moves · real-time striking w
 ![License](https://img.shields.io/badge/license-Apache--2.0-D20A0A)
 ![Unofficial](https://img.shields.io/badge/unofficial-non--commercial%20research-555555)
 
-<a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.1.0"><img src="https://img.shields.io/badge/Download-v2.1.0-D20A0A?style=for-the-badge&logo=github&logoColor=white" alt="Download v2.1.0"></a>
+<a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.2.0"><img src="https://img.shields.io/badge/Download-v2.2.0-D20A0A?style=for-the-badge&logo=github&logoColor=white" alt="Download v2.2.0"></a>
 
-**Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.1.0)** — `.zip` for Windows, `.tar.gz` (with a one-step `run.sh`) for Ubuntu.
+**Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.2.0)** — `.zip` for Windows, `.tar.gz` (with a one-step `run.sh`) for Ubuntu.
 
 <img src="assets/figure/screenshots/battle.png" width="100%" alt="In-fight screenshot">
 
@@ -46,7 +46,7 @@ Eight fighters with their own styles and signature moves · real-time striking w
 | **Adaptive AI** | The computer models your habits while you fight (`OpponentModel`) and adapts on top of its style strategy: mash punches and it counters more, turtle up and it shoots takedowns, spam high kicks and it keeps range. The HUD shows what it has read (*"CPU READS: YOU MASH PUNCHES - MORE COUNTERS"*). Behaviour only — never extra damage. |
 | **Tournament & exhibition** | Eight-man single-elimination **tournament** (enter with a fighter or spectate; watch or simulate the other bouts) and **exhibition** AI-vs-AI fights with 1× / 2× / 4× speed. |
 | **Corner & achievements** | Between rounds your corner gives advice based on the round's numbers and the opponent's habits. 20 achievements, rebindable keys for solo / player 1 / player 2. |
-| **Research API** | Headless, deterministic `FightEnv` (observations, commands, events) and AI-vs-AI simulator — identical traces on Windows and Linux. See [Research use](#research-use). |
+| **Python Agent SDK** | `pip install` the `ufc_env` package (C++ core via pybind11) and drive either fighter from Python: Gymnasium and PettingZoo environments, a small agent plug-in interface, reproducible batch evaluation (`ufc-eval`), a PPO training example, and verified replays you can watch in the game. See [Research use](#research-use). |
 | **Presentation** | Broadcast-style HUD, painted fighter sprites, fight-night arena, hit sparks, screen shake, KO slow motion, dynamic camera zoom, crowd ambience and an original soundtrack. |
 
 ## Screenshots
@@ -153,12 +153,12 @@ The code is split into a **game-logic core** (`ufc_core`, no raylib dependency, 
 
 ## Play
 
-Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.1.0)** is the recommended way to play — no build tools needed.
+Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.2.0)** is the recommended way to play — no build tools needed.
 
 | Platform | File | Run |
 |---|---|---|
-| **Windows 10/11** (64-bit) | `UFC_Championship_v2.1.0_Windows_x64.zip` | extract, double-click `UFC_Championship.exe` |
-| **Ubuntu 22.04+** | `UFC_Championship_v2.1.0_Ubuntu.tar.gz` | `tar -xzf UFC_Championship_v2.1.0_Ubuntu.tar.gz && cd UFC_Championship && ./run.sh` |
+| **Windows 10/11** (64-bit) | `UFC_Championship_v2.2.0_Windows_x64.zip` | extract, double-click `UFC_Championship.exe` |
+| **Ubuntu 22.04+** | `UFC_Championship_v2.2.0_Ubuntu.tar.gz` | `tar -xzf UFC_Championship_v2.2.0_Ubuntu.tar.gz && cd UFC_Championship && ./run.sh` |
 
 On Windows, keep the `assets/` folder next to the executable.
 
@@ -214,28 +214,66 @@ src/                     class implementations (core: Match, Fighter, CombatSyst
                          SimpleControls, Championship, PlayerProfile, ...)
 src/fighters/            one .h/.cpp per fighter
 src/screens/             MainMenu, FighterSelect, Loading, Battle, Result, HowToPlay,
-                         Championship, Records, Settings
+                         Championship, Records, Settings, Tournament, KeyBindings
 tests/logic_tests.cpp    headless unit tests for the core
+python/ufc_env/          Python Agent SDK (envs, agents, evaluation runner, viewer launcher)
+python/src/bindings.cpp  pybind11 bindings of the C++ core (module ufc_env._core)
+python/tests/            SDK tests (pytest)
+examples/                first match, custom agent, PPO training, evaluation configs
+pyproject.toml           SDK package build (scikit-build-core); the game build does not need it
 assets/fighters/<id>/    painted sprites: key poses (idle, jab, cross, hook, kick, guard, hit, ...)
                          plus in-between frames <pose>_<n>.png (wind-up, half extension, walk cycle, fall)
 assets/backgrounds/      arena background
 assets/sounds/           music and sound effects
 assets/figure/           README figures and screenshots
 tools/                   balance simulator, FightEnv trace demo, sprite-sheet slicer, sound-effect synthesiser
-docs/                    UML, balance report, playtest guide
+docs/                    UML, SDK guide, research notes, balance report, playtest guide
 ```
 
 ## Research use
 
-The game is the first stage of a **fighting-simulation research platform**. The logic core (`ufc_core`) has no graphics dependency, runs headless and is deterministic for a given seed:
+The game is the first stage of a **fighting-simulation research platform**. The combat core (`ufc_core`) has no graphics dependency, runs headless, and is deterministic for a given seed. Since v2.2.0 it is controllable from Python.
 
-- `FightEnv` — gym-style environment: `reset(seed)`, `step(commandA, commandB)` → `Observation` (positions, HP, stamina, body-part damage, states, attack phases, round clock) + `MatchEvent`s.
-- `simulateBout()` — complete AI-vs-AI fights at any speed (used by the tournament simulator).
-- `OpponentModel` — decayed habit statistics of a fighter (attack mix, repetition, guard time, dodges, range, retreating); the basis of the adaptive AI and a natural feature set for learning agents.
+### Python Agent SDK (`ufc_env`)
+
+Synchronous control in the style of CARLA's synchronous mode: Python receives both fighters' observations from the same pre-action state, computes both actions, submits them together and explicitly advances the simulation by one fixed 1/60 s control step. Simulation time never depends on inference time.
+
+```bash
+# Windows: py -3.11 -m venv .venv  and use .venv\Scripts\python.exe
+python3.12 -m venv .venv
+.venv/bin/python -m pip install https://github.com/justinbrianhwang/UFC-Game/releases/download/v2.2.0/ufc_env-2.2.0-cp312-cp312-linux_x86_64.whl
+```
+
+```python
+from ufc_env.agents import ScriptedAgent, NativeAIAgent
+from ufc_env.core import MatchSession
+
+session = MatchSession(0, 1, agents=(ScriptedAgent(), NativeAIAgent("Easy")))
+session.reset(seed=0)                      # explicit seeds (including 0) are reproducible
+while session.category == "running":       # "natural", "truncated" or "failed" when finished
+    session.step()                           # both agents act on the same state, one control step
+print(session.category, session.native.result())
+session.close()
+```
+
+- **Environments** — a faithful low-level binding (`ufc_env._core.FightEnv`), a **Gymnasium** environment (one learning agent against a configured opponent) and a **PettingZoo** parallel environment (both fighters), checked with the official API checkers.
+- **Agents** — implement `reset(seed, metadata)`, `act(observation)`, `close()`; load any importable class with `{"class": "package.module:Class", "kwargs": {...}, "checkpoint": "..."}` — no C++ changes. Built-ins: scripted, native AI (fixed or adaptive; *privileged reference opponent*, it reads more than the public observation), and a Stable-Baselines3 policy loader that checks the observation/action schema of a checkpoint.
+- **Evaluation** — `ufc-eval run config.toml --out DIR` plays every matchup over seed lists with automatic side and fighter swaps, records engine/build/schema versions, seeds, policies and checkpoint hashes, and writes per-match CSV/JSONL plus a summary with Wilson intervals and paired side-swap statistics. Truncations and failures are reported separately, never as draws. It never touches the player profile.
+- **Training** — `examples/train_ppo.py` trains PPO (Stable-Baselines3, MLP) through the Gymnasium adapter, saves, reloads and evaluates the policy with the same runner. It demonstrates the workflow; it is not a strong fighter (results in the SDK guide).
+- **Watching** — every SDK/evaluation run can be recorded as a `.ufctrace`. `UFC_Championship --replay match.ufctrace` (or `ufc-watch match.ufctrace --game PATH`) re-simulates it through the same `FightEnv` and checks the recorded state hash at every step while rendering.
+
+<p align="center"><img src="assets/figure/screenshots/sdk_replay.png" width="80%" alt="A Python-controlled match replayed and verified in the game"></p>
+
+Full guide — installation, observation and action schemas, seeding, termination/truncation/failure, rewards, evaluation output, reproducibility limits: **[docs/SDK.md](docs/SDK.md)**. Measured reference results: scripted agent vs native AI Easy / Normal / Hard = 88 % / 19 % / 0 % wins (672 matches).
+
+### Native tools
+
+- `FightEnv` / `simulateBout()` in C++ — gym-style stepping and complete AI-vs-AI fights.
+- `OpponentModel` — decayed habit statistics of a fighter; the basis of the adaptive AI.
 - `tools/balance_sim` — thousands of fights for balance, difficulty, corner-bias and adaptive-vs-fixed experiments ([docs/BALANCE.md](docs/BALANCE.md)).
-- `tools/fight_env_demo trace.csv` — writes a per-step CSV trace (both observations, both commands, events). The same seed gives **byte-identical traces on Windows (MSVC) and Linux (GCC)**.
+- `tools/fight_env_demo trace.csv` — per-step CSV trace of a scripted fight.
 
-Details, data formats and the planned reinforcement-learning interface: [docs/RESEARCH.md](docs/RESEARCH.md).
+Reproducibility: traces recorded on Windows (MSVC) replayed with all state hashes matching on Ubuntu (GCC) in our tests; this is verified for the builds listed in the SDK guide, not promised for every compiler or platform. Details: [docs/RESEARCH.md](docs/RESEARCH.md).
 
 ## Assets & credits
 

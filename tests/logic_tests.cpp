@@ -1,3 +1,5 @@
+#include "ReplayTrace.h"
+#include "NativeController.h"
 #include "AIController.h"
 #include "AttackData.h"
 #include "CombatSystem.h"
@@ -20,6 +22,7 @@
 #include <ctime>
 #include <iomanip>
 #include <exception>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -30,6 +33,20 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+// True when environment variable `name` is exactly "1" (portable, no MSVC getenv deprecation).
+static bool envFlagSet(const char* name) {
+#ifdef _MSC_VER
+    char* value = nullptr;
+    std::size_t length = 0;
+    const bool on = _dupenv_s(&value, &length, name) == 0 && value && std::string(value) == "1";
+    std::free(value);
+    return on;
+#else
+    const char* value = std::getenv(name);
+    return value && std::string(value) == "1";
+#endif
+}
 
 namespace {
 int checks = 0;
@@ -1634,6 +1651,73 @@ void contentPersistence() {
     text.replace(text.size() - 10, 10, "0 1 1 1 1"); CHECK(!t.deserialize(text)); CHECK(!t.active());
 }
 
+
+void sdkNative() {
+    const auto seed = FightEnv::nativeSeedFor(0);
+    CHECK(seed != 0); CHECK(seed == FightEnv::nativeSeedFor(0));
+    FightEnv env(0, 1), isolated(0, 1);
+    env.reset(seed); isolated.reset(seed); env.startRecording("native fixture", "{}");
+    std::mt19937 rng(2022);
+    for (int i = 0; i < 2000; ++i) {
+        FighterCommand a, b;
+        a.moveDir = float(int(rng() % 2001) - 1000) / 1000.0f; b.moveDir = float(int(rng() % 2001) - 1000) / 1000.0f;
+        a.hasAttack = rng() % 5 == 0; b.hasAttack = rng() % 5 == 0;
+        a.attack = static_cast<AttackType>(rng() % int(AttackType::Count));
+        b.attack = static_cast<AttackType>(rng() % int(AttackType::Count));
+        a.guard = rng() % 7 == 0; b.slip = rng() % 11 == 0;
+        env.step(a,b);
+        CHECK(hashObservation(env.observe()) == hashObservation(isolated.step(a,b).observation));
+    }
+    auto path = std::filesystem::temp_directory_path() / std::filesystem::u8path(u8"ufc_\u03b1_\ud55c.ufctrace");
+    std::string error; CHECK(env.trace().save(path.u8string(), &error));
+    FightTrace loaded; CHECK(FightTrace::load(path.u8string(), loaded, &error));
+    CHECK(loaded.steps.size() == 2000);
+    for (std::size_t i = 0; i < loaded.steps.size(); ++i) {
+        CHECK(sameCommand(loaded.steps[i].a, env.trace().steps[i].a));
+        CHECK(sameCommand(loaded.steps[i].b, env.trace().steps[i].b));
+    }
+    auto invalid = loaded; invalid.steps[0].a.moveDir = std::numeric_limits<float>::infinity();
+    CHECK(!invalid.save(path.u8string(), &error));
+    CHECK(env.trace().save(path.u8string(), &error));
+    TracePlayer player(loaded); while (!player.done()) CHECK(player.stepOnce()); CHECK(player.verified());
+    loaded.steps[23].stateHash ^= 1;
+    TracePlayer corrupt(loaded); while (!corrupt.done()) corrupt.stepOnce();
+    CHECK(!corrupt.verified()); CHECK(corrupt.mismatchAt() == 23);
+    { std::ofstream truncated(path); truncated << "UFCTRACE 1\n"; }
+    CHECK(!FightTrace::load(path.u8string(), loaded, &error)); std::filesystem::remove(path);
+    {   // regenerates the Python fixture only when asked (UFC_WRITE_FIXTURE=1); never litters the working directory
+        const bool want = envFlagSet("UFC_WRITE_FIXTURE");
+        const auto fixture = want
+                                 ? std::filesystem::path("python/tests/data/native_fixture.ufctrace")
+                                 : std::filesystem::temp_directory_path() / "ufc_native_fixture.ufctrace";
+        CHECK(env.trace().save(fixture.u8string(), &error));
+        if (!want) std::filesystem::remove(fixture);
+    }
+    const auto before = hashObservation(isolated.observe()); env.reset(seed);
+    CHECK(hashObservation(isolated.observe()) == before); CHECK(env.trace().steps.empty());
+    env.stopRecording();
+    NativeController ai(0, Difficulty::Hard, true, 14);
+    std::vector<FighterCommand> commands;
+    for (int pass = 0; pass < 2; ++pass) {
+        env.reset(seed); ai.reset(14);
+        for (int i = 0; i < 1200; ++i) {
+            auto cmd = ai.act(env, 0);
+            if (pass == 0) commands.push_back(cmd);
+            else {
+                const auto& c = commands[i];
+                CHECK(cmd.moveDir == c.moveDir && cmd.fastStep == c.fastStep && cmd.guard == c.guard &&
+                      cmd.slip == c.slip && cmd.duck == c.duck && cmd.hasAttack == c.hasAttack &&
+                      cmd.attack == c.attack && cmd.special == c.special);
+            }
+            env.step(cmd, {});
+        }
+    }
+    env.reset(seed); env.step({}, {}, 2.1f);
+    const auto advanced = hashObservation(env.observe());
+    CHECK(advanced != hashObservation(env.reset(seed)));
+    FightEnv moved(std::move(env)); CHECK(hashObservation(moved.observe()) == hashObservation(isolated.reset(seed)));
+}
+
 void run(const char* name, void (*test)()) {
     const int before = failures;
     try { test(); } catch (const std::exception& e) { ++failures; std::cerr << "  EXCEPTION: " << e.what() << '\n'; }
@@ -1641,6 +1725,7 @@ void run(const char* name, void (*test)()) {
 }
 }
 int main() {
+    run("SDK trace, isolation, seed mapping and controller reset", sdkNative);
     run("opponent habits, half-life, passive reads and special chains", opponentHabits);
     run("adaptive scaling, deterministic commands and masher counters", adaptiveControllers);
     run("research observations, reset, terminal state and manual simulation", researchEnvironment);

@@ -31,3 +31,13 @@ __pycache__/
 # Vendored raylib (only added to the Linux release package)
 third_party/
 build-linux.log
+# Python SDK
+.venv*/
+dist/
+*.egg-info/
+__pycache__/
+.pytest_cache/
+eval_runs/
+runs/
+*.ufctrace
+!python/tests/data/*.ufctrace

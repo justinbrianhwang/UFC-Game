@@ -1,0 +1,33 @@
+[build-system]
+requires = ["scikit-build-core>=1.1", "pybind11>=2.13"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "ufc-env"
+version = "2.2.0"
+description = "Synchronous C++ fighting simulation research SDK"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = ["numpy>=1.24", "gymnasium>=1.0", "pettingzoo>=1.24"]
+
+[project.optional-dependencies]
+train = ["stable-baselines3>=2.4", "torch>=2.0"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+ufc-eval = "ufc_env.evaluation:main"
+ufc-watch = "ufc_env.watch:main"
+
+[tool.scikit-build]
+wheel.packages = ["python/ufc_env"]
+cmake.build-type = "Release"
+build-dir = "build-sdk/{wheel_tag}"
+sdist.inclusion-mode = "explicit"
+sdist.include = ["CMakeLists.txt", "include/**", "src/AttackData.cpp", "src/Fighter.cpp", "src/FighterFactory.cpp", "src/CombatSystem.cpp", "src/DamageSystem.cpp", "src/ComboSystem.cpp", "src/AIController.cpp", "src/Match.cpp", "src/RoundManager.cpp", "src/FightStatistics.cpp", "src/SimpleControls.cpp", "src/Championship.cpp", "src/PlayerProfile.cpp", "src/OpponentModel.cpp", "src/Tournament.cpp", "src/ReplayTrace.cpp", "src/NativeController.cpp", "src/FightEnv.cpp", "src/CornerAdvisor.cpp", "src/fighters/*.cpp", "src/fighters/*.h", "python/**", "LICENSE", "NOTICE", "README.md", "pyproject.toml"]
+sdist.exclude = ["python/tests/test_training.py", "assets/**", "art/**", "release/**", "build*/**", "third_party/**", "*.pdf", ".venv*/**", ".git/**", ".codex/**", ".agents/**", "eval_runs/**", "runs/**", "docs/**", "resources/**", "tools/**", "tests/**", "examples/**", "main.cpp", "src/screens/**", "src/Game.cpp", "**/__pycache__/**", "**/*.pyc", "**/*.pyd"]
+
+[tool.pytest.ini_options]
+addopts = "--basetemp=build-sdk/pytest-tmp"
+testpaths = ["python/tests"]
+markers = ["train: optional SB3 training integration"]
