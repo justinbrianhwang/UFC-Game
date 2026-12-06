@@ -253,7 +253,7 @@ def latency(values: list[float]) -> dict:
 def play_match(config: dict, job: dict, out: Path, record_trace: bool | None = None) -> dict:
     row=dict(job); row.update(category='failed',outcome_a=None,outcome_b=None,method=None,round=None,
                               simulated_seconds=0.,steps=0,stats_a={},stats_b={},latency_a=latency([]),latency_b=latency([]),
-                              return_a=0.,return_b=0.,error='',trace=None)
+                              return_a=0.,return_b=0.,error='',trace=None,final_a=None,final_b=None)
     agents=[]; session=None
     try:
         agents=[load_agent(config['agents'][job['agent_a']])]
@@ -286,6 +286,8 @@ def play_match(config: dict, job: dict, out: Path, record_trace: bool | None = N
                     row[f'outcome_{label}']='D' if session.raw.winner==-1 else 'W' if session.raw.winner==job[f'{label}_side'] else 'L'
             for label in ('a','b'):
                 side=job[f'{label}_side']; row[f'stats_{label}']=session.native.stats(side)
+                fighter=session.raw.fighters[side]
+                row[f'final_{label}']={'health':float(fighter.health),'stamina':float(fighter.stamina)}
                 row[f'latency_{label}']=latency(session.latencies[side]); row[f'return_{label}']=session.returns[side]
             if row['trace']:
                 try: session.native.save_trace(str(out/row['trace']))
@@ -314,9 +316,27 @@ def _aggregate(entries: list[tuple[dict,str]]) -> dict:
             'truncated':sum(r['category']=='truncated' for r,_ in entries),'failed':sum(r['category']=='failed' for r,_ in entries),
             'win_rate':outcomes['W']/natural if natural else None, 'win_rate_wilson95':wilson(outcomes['W'],natural),
             'mean_return':float(np.mean([r[f'return_{l}'] for r,l in entries])) if entries else None,
+            **_combat_means(entries),
             'latency_seconds':{'samples':samples,'mean':sum((x['mean'] or 0)*x['count'] for x in lat)/samples if samples else None,
                                'p95_of_match_p95':float(np.percentile([x['p95'] for x in lat if x['count']],95)) if samples else None,
                                'max':max((x['max'] or 0 for x in lat),default=0)}}
+
+
+def _combat_means(entries: list[tuple[dict,str]]) -> dict:
+    """Per-agent combat averages over natural and truncated matches (failed matches have no state)."""
+    played=[(r,l) for r,l in entries if r['category'] in ('natural','truncated') and r.get(f'stats_{l}')]
+    def mean(values): return float(np.mean(values)) if values else None
+    landed=sum(r[f'stats_{l}'].get('landed',0) for r,l in played); attempts=sum(r[f'stats_{l}'].get('attempts',0) for r,l in played)
+    finals=[r[f'final_{l}'] for r,l in played if r.get(f'final_{l}')]
+    return {'combat_matches':len(played),
+            'damage_dealt_mean':mean([r[f'stats_{l}']['damage_dealt'] for r,l in played]),
+            'damage_taken_mean':mean([r[f'stats_{l}']['damage_taken'] for r,l in played]),
+            'strikes_landed_mean':mean([r[f'stats_{l}'].get('landed',0) for r,l in played]),
+            'strikes_attempted_mean':mean([r[f'stats_{l}'].get('attempts',0) for r,l in played]),
+            'strike_accuracy':landed/attempts if attempts else None,
+            'knockdowns_scored_mean':mean([r[f'stats_{l}'].get('knockdowns',0) for r,l in played]),
+            'final_stamina_mean':mean([f['stamina'] for f in finals]),
+            'final_health_mean':mean([f['health'] for f in finals])}
 
 
 def _paired(rows: list[dict]) -> dict:
@@ -337,9 +357,10 @@ def _paired(rows: list[dict]) -> dict:
     return result
 
 
-def summarize(out: str | Path) -> dict:
-    out=Path(out); rows=[]; ignored_tail=False
-    path=out/'matches.jsonl'
+def read_rows(out: str | Path) -> tuple[list[dict], bool]:
+    """Rows of matches.jsonl; a partially written final line (a run in progress) is ignored."""
+    rows=[]; ignored_tail=False
+    path=Path(out)/'matches.jsonl'
     if path.exists():
         with path.open(encoding='utf-8') as f:
             lines=f.readlines()
@@ -348,6 +369,20 @@ def summarize(out: str | Path) -> dict:
             except json.JSONDecodeError:
                 if i!=len(lines)-1: raise
                 ignored_tail=True
+    return rows, ignored_tail
+
+
+def summarize(out: str | Path) -> dict:
+    """Compute the summary of a run directory and write summary.json / summary.md into it."""
+    out=Path(out); rows,ignored_tail=read_rows(out)
+    summary=compute_summary(rows,ignored_tail=ignored_tail)
+    _write_json(out/'summary.json',summary)
+    (out/'summary.md').write_text(summary_markdown(summary),encoding='utf-8')
+    return summary
+
+
+def compute_summary(rows: list[dict], *, ignored_tail: bool = False) -> dict:
+    """The statistics of a list of match rows (pure: reads nothing, writes nothing)."""
     # rows that repeat an already scheduled gameplay configuration (duplicates = "keep_for_timing")
     # only contribute latency samples, never outcome evidence
     repeats=[r for r in rows if r.get('duplicate_of')]
@@ -377,8 +412,11 @@ def summarize(out: str | Path) -> dict:
                       'Truncated and failed matches never become draws.',
                       'Paired bootstrap resamples complete natural side-swapped pairs; small samples can have degenerate intervals.',
                       'Latency is wall-clock inference only; p95_of_match_p95 is not a pooled percentile.']}
-    _write_json(out/'summary.json',summary)
-    lines=['# Evaluation summary','',f"Matches: {len(rows)}. Categories: {_json(summary['categories'])}.",'',
+    return summary
+
+
+def summary_markdown(summary: dict) -> str:
+    lines=['# Evaluation summary','',f"Matches: {summary['matches']}. Categories: {_json(summary['categories'])}.",'',
            '| Agent | W / D / L | Natural | Truncated | Failed | Win rate (Wilson 95%) |',
            '| --- | --- | --- | --- | --- | --- |']
     for name,a in summary['overall'].items():
@@ -389,8 +427,7 @@ def summarize(out: str | Path) -> dict:
                       ('Durations','durations_seconds'),('Finish methods','finish_methods')]:
         lines.extend(['',f'## {title}','','```json',json.dumps(summary[key],indent=2),'```'])
     lines.extend(['','## Interpretation','']+summary['notes'])
-    (out/'summary.md').write_text('\n'.join(lines)+'\n',encoding='utf-8')
-    return summary
+    return '\n'.join(lines)+'\n'
 
 
 def _agent_identities(config: dict) -> dict:
@@ -443,7 +480,7 @@ def _validate_workers(workers: int) -> int:
 def _failed_row(job: dict, error: str) -> dict:
     row=dict(job); row.update(category='failed',outcome_a=None,outcome_b=None,method=None,round=None,
                               simulated_seconds=0.,steps=0,stats_a={},stats_b={},latency_a=latency([]),latency_b=latency([]),
-                              return_a=0.,return_b=0.,error=error,trace=None)
+                              return_a=0.,return_b=0.,error=error,trace=None,final_a=None,final_b=None)
     return row
 
 
@@ -461,32 +498,60 @@ def _execute(config: dict, jobs: list[dict], out: Path, selected: set[str], work
         return
     import concurrent.futures as cf
     import multiprocessing
-    pool=cf.ProcessPoolExecutor(max_workers=workers,mp_context=multiprocessing.get_context('spawn'),
-                                initializer=_worker_init,initargs=(list(sys.path),))
+    context=multiprocessing.get_context('spawn')
+    def new_pool(size):
+        return cf.ProcessPoolExecutor(max_workers=size,mp_context=context,initializer=_worker_init,initargs=(list(sys.path),))
+    def isolated(index):
+        # a job that was in flight when a worker process died: run it alone, so only the job that
+        # really kills its process is recorded as failed (it is never retried more than once)
+        solo=new_pool(1)
+        try:
+            job=jobs[index]
+            return solo.submit(play_match,config,job,out,job['id'] in selected).result()
+        except cf.process.BrokenProcessPool as exc:
+            return _failed_row(jobs[index],f'Worker process terminated: {exc}')
+        except Exception as exc:
+            return _failed_row(jobs[index],f'Worker error: {type(exc).__name__}: {exc}')
+        finally:
+            solo.shutdown(wait=True,cancel_futures=True)
+    pool=new_pool(workers)
     pending={}; ready={}; next_write=0; submitted=0; window=2*workers
     try:
         while next_write<len(jobs):
+            broken=[]
             while submitted<len(jobs) and len(pending)+len(ready)<window:
                 job=jobs[submitted]
-                pending[pool.submit(play_match,config,job,out,job['id'] in selected)]=submitted; submitted+=1
-            done,_=cf.wait(pending,return_when=cf.FIRST_COMPLETED)
-            for future in done:
-                index=pending.pop(future)
-                try: ready[index]=future.result()
-                except cf.process.BrokenProcessPool as exc:
-                    ready[index]=_failed_row(jobs[index],f'Worker process terminated: {exc}')
-                except Exception as exc:
-                    ready[index]=_failed_row(jobs[index],f'Worker error: {type(exc).__name__}: {exc}')
+                try: pending[pool.submit(play_match,config,job,out,job['id'] in selected)]=submitted
+                except cf.process.BrokenProcessPool:
+                    broken.append(submitted)
+                submitted+=1
+                if broken: break
+            if pending and not broken:
+                done,_=cf.wait(pending,return_when=cf.FIRST_COMPLETED)
+                for future in done:
+                    index=pending.pop(future)
+                    try: ready[index]=future.result()
+                    except cf.process.BrokenProcessPool:
+                        broken.append(index)
+                    except Exception as exc:
+                        ready[index]=_failed_row(jobs[index],f'Worker error: {type(exc).__name__}: {exc}')
+            if broken:
+                broken+=list(pending.values()); pending.clear()      # the whole pool is unusable now
+                pool.shutdown(wait=True,cancel_futures=True)
+                for index in sorted(set(broken)): ready[index]=isolated(index)
+                pool=new_pool(workers)
             while next_write in ready:
                 emit(ready.pop(next_write)); next_write+=1
     except BaseException:
         for future in pending: future.cancel()
+        processes=list((getattr(pool,'_processes',None) or {}).values())
         # finished rows that were waiting for an earlier job are still complete matches: keep them
         for index in sorted(ready): emit(ready[index])
         ready.clear()
         pool.shutdown(wait=False,cancel_futures=True)
-        for process in list(getattr(pool,'_processes',{}).values() or []):
+        for process in processes:
             if process.is_alive(): process.terminate()
+        for process in processes: process.join(timeout=10)
         raise
     pool.shutdown(wait=True)
 
@@ -612,6 +677,9 @@ def deduplicate_results(source: str | Path, out: str | Path, *, source_label: st
 def load_config(path: str | Path) -> dict:
     path=Path(path).resolve()
     with path.open('rb') as f: config=tomllib.load(f)
+    if any(isinstance(spec,dict) and 'model' in spec for spec in config.get('agents',{}).values()):
+        from .registry import resolve_models       # [agents.X] model = "name" -> registered spec
+        resolve_models(config)
     for spec in config.get('agents',{}).values():
         for container in (spec,spec.get('kwargs',{})):
             for key in ('checkpoint','manifest'):
@@ -693,6 +761,8 @@ def _print_plan(result: dict) -> None:
 
 
 def main(argv=None) -> int:
+    # like `python -m`, resolve plug-in modules (module:Class) from the current directory too
+    if os.getcwd() not in sys.path: sys.path.insert(0, os.getcwd())
     parser=argparse.ArgumentParser(prog='ufc-eval'); sub=parser.add_subparsers(dest='command',required=True)
     run=sub.add_parser('run',help='run an evaluation configuration')
     run.add_argument('config'); run.add_argument('--out',required=True)

@@ -8,6 +8,23 @@ import numpy as np
 from .core import MatchSession
 from .schema import action_space, observation_space
 
+class Seed(int):
+    """A seed value in an info dict: a plain int for every use (arithmetic, ``json.dumps``), but not of
+    type ``int`` exactly, so Gymnasium's vector environments collect it into an object array instead
+    of an int64 array (which overflows for uint64 seeds >= 2**63)."""
+    __slots__ = ()
+    def __repr__(self) -> str: return int.__repr__(self)
+
+
+def _vector_safe(seeds: dict) -> dict:
+    out = {}
+    for key, value in seeds.items():
+        if isinstance(value, bool) or not isinstance(value, (int, list)): out[key] = value
+        elif isinstance(value, list): out[key] = [Seed(v) if isinstance(v, int) else v for v in value]
+        else: out[key] = Seed(value)
+    return out
+
+
 class UFCGymEnv(gym.Env):
     metadata = {"render_modes": []}
     def __init__(self, fighter_a: int = 0, fighter_b: int = 1, rounds: int = 3, side: int = 0,
@@ -42,7 +59,7 @@ class UFCGymEnv(gym.Env):
         self.action_space.seed(self.session.seeds["root"])
         seeds = deepcopy(self.session.seeds)
         seeds["episode_seed_source"] = source
-        return observations[self.side].vector.copy(), {"seeds": seeds}
+        return observations[self.side].vector.copy(), {"seeds": _vector_safe(seeds)}
 
     def step(self, action):
         if self.session.category != "running": raise RuntimeError("Reset before stepping")
@@ -53,8 +70,9 @@ class UFCGymEnv(gym.Env):
         except Exception as exc: self.session._fail(exc)
         finally: self.session.latencies[1-self.side].append(time.perf_counter()-start)
         transition = self.session.step(tuple(actions))
+        info = dict(transition.info); info["seeds"] = _vector_safe(info["seeds"])
         return (transition.observations[self.side].vector.copy(), transition.rewards[self.side],
-                transition.terminated, transition.truncated, transition.info)
+                transition.terminated, transition.truncated, info)
 
     def close(self):
         self.session.close()

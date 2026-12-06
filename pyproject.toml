@@ -23,6 +23,8 @@ dev = ["pytest>=8"]
 ufc-eval = "ufc_env.evaluation:main"
 ufc-watch = "ufc_env.watch:main"
 ufc-server = "ufc_env.server:main"
+ufc-dashboard = "ufc_env.dashboard:main"
+ufc-models = "ufc_env.registry:main"
 
 [tool.scikit-build]
 wheel.packages = ["python/ufc_env"]

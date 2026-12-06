@@ -1,0 +1,52 @@
+# Parallel headless evaluation example (scripted agent vs the native AI at three levels).
+#   ufc-eval plan examples/parallel_benchmark.toml
+#   ufc-eval run  examples/parallel_benchmark.toml --out runs/parallel_benchmark --workers 4
+# The schedule (128 matches) and every result are identical for any --workers value; only timing
+# fields differ. Workers are separate processes, so memory grows roughly linearly with --workers.
+
+rounds = 3
+max_steps = 14000
+seeds = [20000, 20001, 20002, 20003]
+side_swap = true
+fighter_swap = false
+duplicates = "drop"
+record_traces = "none"
+
+[agents.scripted]
+class = "ufc_env.agents:ScriptedAgent"
+
+[agents.easy]
+class = "ufc_env.agents:NativeAIAgent"
+kwargs = { difficulty = "Easy" }
+
+[agents.normal]
+class = "ufc_env.agents:NativeAIAgent"
+kwargs = { difficulty = "Normal" }
+
+[agents.hard]
+class = "ufc_env.agents:NativeAIAgent"
+kwargs = { difficulty = "Hard" }
+
+[[matchups]]
+agent_a = "scripted"
+agent_b = "easy"
+fighters_a = [0, 3]
+fighters_b = [1, 5]
+
+[[matchups]]
+agent_a = "scripted"
+agent_b = "normal"
+fighters_a = [0, 3]
+fighters_b = [1, 5]
+
+[[matchups]]
+agent_a = "scripted"
+agent_b = "hard"
+fighters_a = [0, 3]
+fighters_b = [1, 5]
+
+[[matchups]]
+agent_a = "easy"
+agent_b = "hard"
+fighters_a = [0, 3]
+fighters_b = [1, 5]
