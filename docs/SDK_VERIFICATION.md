@@ -161,6 +161,57 @@ directory, and the pytest suite now registers its marker in `conftest.py` so it 
 repository. `ufc-watch` gained `--speed`, `--exit-when-done` and `--wait`.
 
 
+## Development verification after v2.2.1
+
+This work is versioned `2.2.2.dev0`; no v2.2.0/v2.2.1 tags or published files were replaced.
+The observation, action and reward schemas, explicit seed mapping and combat rules are unchanged.
+
+### Changes and regression coverage
+
+| Change | Check |
+| --- | --- |
+| PettingZoo episode seeding | Equal seeded reset sequences, advancing unseeded resets, explicit zero, reseeding, entropy initialization, action-space independence and separate environments |
+| Stable trace selection and installed-only setup | `init` and `plan`, selectors that survive match renumbering, exact recorded match selection and unknown-selector rejection |
+| Sharing export | Windows/POSIX/UNC/Unicode paths, original bytes unchanged, numeric result preservation, trace-body preservation and verified replay, no weights/external traces, malformed input and atomic-output failure |
+| Editable installation | ASCII/CP949/CP1252 `.pth` decoding, executable import semantics, RECORD hash/size updates and idempotence |
+| CPU/CUDA selection | CPU train/save/reload/evaluate, runtime metadata, missing CUDA failure without fallback, per-agent stochastic RNG isolation and restoration on error |
+
+### Local execution
+
+Linux x86_64, glibc 2.41, GCC 14.2.0 and Python 3.12.16 were used for the new local build.
+`python -m build` created the sdist and then compiled the regular wheel from that sdist, with
+scikit-build-core 1.1.2 and pybind11 3.1.0. The wheel was installed into a separate virtual environment.
+
+| Check | Result |
+| --- | --- |
+| Native `logic_tests`, fresh build | 41 groups, 562,520 checks, zero failures |
+| New seeding/export/selection/packaging regressions against the new installed wheel | 37 passed, warnings treated as errors |
+| Full non-training SDK suite copied outside the checkout, installed wheel, warnings as errors | 94 passed, 14 training tests deselected |
+| Full SDK suite including CPU training, installed wheel, warnings as errors | 106 passed, 2 CUDA tests skipped because hardware is unavailable |
+| Unicode-path editable install from an extracted sdist, new interpreter outside checkout, UTF-8 mode off | Import, simulation step and `.pth` decoding passed on Linux |
+
+The full training check used Torch 2.15.0+cpu and Stable-Baselines3 2.9.2. External pytest-plugin
+autoloading was disabled to keep unrelated environment plugins out of the suite. Actual
+`--device cuda` execution on this CPU host failed with a clear unavailable-device error and did not
+train on CPU as a fallback.
+
+### Platform automation
+
+`.github/workflows/sdk.yml` builds one sdist and uses cibuildwheel to build CPython 3.11/3.12/3.13
+wheels for Windows x64, manylinux_2_28 x86_64, macOS Intel and macOS ARM64. Each platform generates
+a native fixture with its own compiler and tests the installed wheel outside the checkout. The
+separate Windows 3.11 job runs a real Unicode-path editable installation with `PYTHONUTF8=0`.
+
+`.github/workflows/replay-linux.yml` builds the graphical game on Ubuntu 24.04 and runs it under
+Xvfb. `tools/check_replay_linux.py` checks exit 0 for a verified replay, 3 for a changed state hash,
+2 for invalid input, 4 for interruption via a normal X11 `WM_DELETE_WINDOW` request, and 0 for
+an ordinary game closed the same way. Forced termination is used only for failed-test cleanup.
+
+CI execution results are recorded separately from the workflow configuration. In particular, a
+macOS wheel test is not a Windows-to-ARM64 bitwise replay equivalence claim, and a skipped CUDA test
+is not a successful GPU check. This environment has no CUDA device; actual CUDA training and
+inference remain unexecuted locally. No manual keyboard/gamepad playtest is required by these checks.
+
 ## v2.2.1 release verification
 
 Release commit `e72d26c`; every SDK wheel reports `build_id` `.../v2.2.1-e72d26c`. Kinds of checks are

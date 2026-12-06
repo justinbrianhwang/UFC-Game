@@ -161,13 +161,45 @@ def schedule_with_report(config: dict) -> tuple[list[dict], list[dict]]:
     traces=config.get('record_traces','none')
     if traces not in ('none','all') and (not isinstance(traces,list) or not all(isinstance(x,str) for x in traces)):
         raise ValueError('record_traces must be none, all, or a match-id list')
-    if isinstance(traces,list) and set(traces)-{j['id'] for j in jobs}: raise ValueError('Unknown trace match id')
+    selectors={j['id'] for j in jobs} | {f"gameplay:{j['gameplay_id']}" for j in jobs}
+    if isinstance(traces,list) and set(traces)-selectors:
+        raise ValueError('Unknown trace selector; use a match id or gameplay:<hash> from ufc-eval plan')
     return jobs, duplicates
 
 
 def schedule(config: dict) -> list[dict]:
     """Jobs for a configuration (accidental duplicate gameplay handled as described above)."""
     return schedule_with_report(config)[0]
+
+
+def trace_selected(selection: str | list[str], job: dict) -> bool:
+    """Gameplay selectors survive match renumbering when the effective configuration is unchanged."""
+    return selection == 'all' or isinstance(selection, list) and (
+        job['id'] in selection or f"gameplay:{job['gameplay_id']}" in selection)
+
+
+EXAMPLE_CONFIG = '''# A complete first evaluation using only the installed SDK.
+seeds = [0]
+side_swap = true
+fighter_swap = false
+rounds = 3
+max_steps = 20000
+record_traces = "all"
+
+[agents.scripted]
+class = "ufc_env.agents:ScriptedAgent"
+
+[agents.easy]
+class = "ufc_env.agents:NativeAIAgent"
+[agents.easy.kwargs]
+difficulty = "Easy"
+
+[[matchups]]
+agent_a = "scripted"
+agent_b = "easy"
+fighters_a = [0]
+fighters_b = [1]
+'''
 
 
 def latency(values: list[float]) -> dict:
@@ -190,7 +222,7 @@ def play_match(config: dict, job: dict, out: Path) -> dict:
                              max_steps=config.get('max_steps',20000),reward_config=RewardConfig(**config.get('reward',{})))
         session.reset(job['root_seed'],policy_seeds=tuple(policy))
         recording=config.get('record_traces','none')
-        if recording=='all' or isinstance(recording,list) and job['id'] in recording:
+        if trace_selected(recording, job):
             session.native.start_recording(job['id'],_json({'job':job,'seeds':session.seeds,'agents':config['agents']}))
             row['trace']=f"traces/{job['id']}.ufctrace"
         while session.category=='running': session.step()
@@ -451,7 +483,30 @@ def main(argv=None) -> int:
     dedupe.add_argument('directory'); dedupe.add_argument('--out',required=True)
     dedupe.add_argument('--source-label',default=None,help='e.g. the release the results came from')
     dedupe.add_argument('--source-sha256',default=None,help='hash of the artifact the directory was extracted from')
+    init=sub.add_parser('init',help='write a working example configuration without cloning the repository')
+    init.add_argument('--out',required=True)
+    plan=sub.add_parser('plan',help='list match ids and stable gameplay trace selectors before running')
+    plan.add_argument('config'); plan.add_argument('--out',default=None)
+    export=sub.add_parser('export',help='create a derived sharing copy without generated absolute paths')
+    export.add_argument('directory'); export.add_argument('--out',required=True)
     args=parser.parse_args(argv)
+    if args.command=='init':
+        path=Path(args.out); path.parent.mkdir(parents=True,exist_ok=True)
+        with path.open('x',encoding='utf-8',newline='\n') as f: f.write(EXAMPLE_CONFIG)
+        print(_json({'created':str(path)})); return 0
+    if args.command=='plan':
+        jobs,duplicates=schedule_with_report(load_config(args.config))
+        result={'matches':len(jobs),'duplicate_configurations':len(duplicates),
+                'jobs':[{**j,'trace_selector':f"gameplay:{j['gameplay_id']}"} for j in jobs]}
+        if args.out:
+            path=Path(args.out)
+            if path.exists(): raise FileExistsError('Choose a new plan output file')
+            path.parent.mkdir(parents=True,exist_ok=True); _write_json(path,result)
+        else: print(_json(result))
+        return 0
+    if args.command=='export':
+        from .sharing import export_results
+        print(_json(export_results(args.directory,args.out))); return 0
     if args.command=='dedupe':
         result=deduplicate_results(args.directory,args.out,source_label=args.source_label,source_sha256=args.source_sha256)
         print(_json({k:result[k] for k in ('original_rows','unique_configurations','excluded_duplicates',

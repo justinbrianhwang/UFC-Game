@@ -238,6 +238,14 @@ The game is the first stage of a **fighting-simulation research platform**. The 
 
 Synchronous control in the style of CARLA's synchronous mode: Python receives both fighters' observations from the same pre-action state, computes both actions, submits them together and explicitly advances the simulation by one fixed 1/60 s control step. Simulation time never depends on inference time.
 
+**Development update (`2.2.2.dev0`):** this checkout adds reproducible PettingZoo automatic resets,
+portable wheel CI for Python 3.11-3.13 (Windows, Linux and macOS), Unicode-path editable installation,
+explicit CPU/CUDA selection, stable trace selectors, and a sharing exporter. The commands
+`ufc-eval init --out first.toml`, `ufc-eval plan first.toml`, and
+`ufc-eval export runs/first --out shared/first` are available after installing the development
+wheel or building this checkout. See [SDK verification](docs/SDK_VERIFICATION.md#development-verification-after-v221)
+for executed checks. The published v2.2.1 downloads below remain unchanged.
+
 ```bash
 # Windows: py -3.11 -m venv .venv  and use .venv\Scripts\python.exe
 python3.12 -m venv .venv
