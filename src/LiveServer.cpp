@@ -494,7 +494,7 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
     }
     if (op == "close") {
         for (auto& w : s.waiters) out.push_back({w.conn, errorResponse(w.requestId, "session_closed", "The owner closed the session")});
-        if (s.record && s.env->recording() && s.traceFile.empty() && !s.env->trace().steps.empty()) saveTrace(s);
+        if (s.record && s.env->recording() && !s.env->trace().steps.empty()) saveTrace(s);   // also after an earlier save_trace
         body.set("session", json::Value::string(s.id)); body.set("trace", s.traceFile.empty() ? json::Value() : json::Value::string(s.traceFile));
         const std::string id = s.id;
         sessions_.erase(id);
@@ -506,10 +506,19 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
 
 void LiveProtocol::saveTrace(LiveSession& s) {
     if (options_.traceDir.empty() || !s.env->recording()) return;
-    const std::string name = s.id + "-e" + std::to_string(s.episode) + ".ufctrace";
+    // File names are generated here, never taken from a client, so a request cannot choose a path.
+    // An episode keeps its file when it is saved again; a new file never replaces an existing one
+    // (session ids restart at s1 for every server, and several servers may share a trace directory).
     std::error_code ec;
     const auto dir = std::filesystem::u8path(options_.traceDir);
     std::filesystem::create_directories(dir, ec);
+    std::string name = s.traceFile;
+    if (name.empty()) {
+        const std::string stem = s.id + "-e" + std::to_string(s.episode);
+        name = stem + ".ufctrace";
+        for (int k = 2; std::filesystem::exists(dir / std::filesystem::u8path(name), ec) && k < 100000; ++k)
+            name = stem + "-" + std::to_string(k) + ".ufctrace";
+    }
     std::string error;
     if (s.env->trace().save((dir / std::filesystem::u8path(name)).u8string(), &error)) s.traceFile = name;
 }
@@ -603,7 +612,7 @@ void LiveProtocol::tick(double now, std::vector<LiveOutgoing>& out) {
 void LiveProtocol::shutdown() {
     for (auto& [id, sp] : sessions_) {
         LiveSession& s = *sp;
-        if (s.record && s.env->recording() && s.traceFile.empty() && !s.env->trace().steps.empty()) saveTrace(s);
+        if (s.record && s.env->recording() && !s.env->trace().steps.empty()) saveTrace(s);   // also after an earlier save_trace
     }
 }
 
@@ -636,6 +645,12 @@ double LiveServer::monotonicSeconds() {
 }
 
 LiveServer::LiveServer(const std::string& host, int port, LiveOptions options) : host_(host), protocol_(std::move(options)) {
+    // Bounded resources: connections (plus at most 16 refused ones and the listener) must fit one select()
+    // set on every platform (Windows: 64 sockets); every session holds one match and at most one trace.
+    if (protocol_.options().maxConnections < 1 || protocol_.options().maxConnections > kLiveMaxConnections)
+        throw std::invalid_argument("max_connections must be between 1 and " + std::to_string(kLiveMaxConnections));
+    if (protocol_.options().maxSessions < 1 || protocol_.options().maxSessions > kLiveMaxSessions)
+        throw std::invalid_argument("max_sessions must be between 1 and " + std::to_string(kLiveMaxSessions));
 #ifdef _WIN32
     WSADATA data;
     if (WSAStartup(MAKEWORD(2, 2), &data) != 0) throw std::runtime_error("WSAStartup failed");
@@ -763,6 +778,12 @@ void LiveServer::poll(int timeoutMs) {
                 sockaddr_in peer{}; socklen_t len = sizeof peer;
                 SocketHandle s = ::accept(listener, reinterpret_cast<sockaddr*>(&peer), &len);
                 if (s == kInvalidSocket) break;
+#ifndef _WIN32
+                if (s >= FD_SETSIZE) { closeSocket(s); continue; }   // select() cannot watch it
+#endif
+                // Beyond the limit a connection only receives the "limit" error; at most 16 such sockets
+                // are kept at a time (a connection flood is closed without a reply instead of piling up).
+                if (static_cast<int>(clients_.size()) >= protocol_.options().maxConnections + 16) { closeSocket(s); continue; }
 #ifdef _WIN32
                 u_long nonBlocking = 1; ioctlsocket(s, FIONBIO, &nonBlocking);
 #else

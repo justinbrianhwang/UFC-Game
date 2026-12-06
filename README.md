@@ -239,10 +239,19 @@ The game is the first stage of a **fighting-simulation research platform**. The 
 
 Synchronous control in the style of CARLA's synchronous mode: Python receives both fighters' observations from the same pre-action state, computes both actions, submits them together and explicitly advances the simulation by one fixed 1/60 s control step. Simulation time never depends on inference time.
 
+Install from a downloaded wheel (the wheels are attached to the release page; Windows x64 and Linux
+x86_64 manylinux_2_28, Python 3.11-3.13):
+
 ```bash
-# wheels for Windows (Python 3.11-3.13) and Ubuntu 24.04 (3.11, 3.12) are on the release page
 python3.12 -m venv .venv
-.venv/bin/python -m pip install ufc_env-2.3.0-cp312-cp312-linux_x86_64.whl
+.venv/bin/python -m pip install ufc_env-2.3.0-cp312-cp312-manylinux_2_28_x86_64.whl
+```
+
+Or build it from a checkout of this repository (needs a C++17 compiler and CMake; works on any platform the
+core builds on, including before a release is published):
+
+```bash
+python -m pip install .
 ```
 
 ```python

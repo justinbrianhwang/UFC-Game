@@ -19,6 +19,8 @@
 
 inline constexpr int kLiveProtocolVersion = 1;
 inline constexpr std::size_t kLiveMaxMessageBytes = 64 * 1024;
+inline constexpr int kLiveMaxConnections = 32;   // upper bound for LiveOptions::maxConnections
+inline constexpr int kLiveMaxSessions = 64;      // upper bound for LiveOptions::maxSessions
 
 struct LiveOptions {
     std::string traceDir;               // where recorded traces are written ("" = recording disabled)

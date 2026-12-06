@@ -213,3 +213,33 @@ def test_dashboard_server_binds_loopback(tmp_path):
         assert 'Experiments' in body and 'exp' in body
     finally:
         httpd.shutdown(); httpd.server_close()
+
+
+def test_dashboard_and_registry_never_emit_user_text_as_markup(tmp_path, monkeypatch):
+    from ufc_env.dashboard import build_report
+    from ufc_env.registry import ModelRegistry, main as models_main
+    evil = '<script>alert(1)</script>"\'><img src=x onerror=alert(2)>'
+    monkeypatch.setenv('UFC_MODEL_REGISTRY', str(tmp_path / 'models.json'))
+    reg = ModelRegistry()
+    reg.register(evil, 'ufc_env.agents:ScriptedAgent', version=evil, description=evil, algorithm=evil)
+    assert reg.get(evil)['description'] == evil                      # stored as data, unchanged
+    q, ref = json.dumps, 'ref<svg onload=alert(3)>'                   # JSON strings are valid TOML basic strings
+    cfg = tmp_path / 'eval.toml'
+    lines = ['seeds = [1, 2]', 'side_swap = true', 'max_steps = 300', f'[agents.{q(evil)}]', f'model = {q(evil)}',
+             f'[agents.{q(ref)}]', 'class = "ufc_env.agents:NoopAgent"', '[[matchups]]', f'agent_a = {q(evil)}',
+             f'agent_b = {q(ref)}', 'fighters_a = [0]', 'fighters_b = [1]']
+    cfg.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    manifest = run_evaluation(load_config(cfg), tmp_path / 'runs' / 'exp')
+    assert manifest['status'] == 'complete'
+    page = build_report([tmp_path / 'runs'], tmp_path / 'report.html').read_text(encoding='utf-8')
+    for raw in ('<script', '<img', '<svg onload', 'onerror=alert(2)>', '"\'>'):
+        assert raw not in page
+    assert '&lt;script&gt;alert(1)&lt;/script&gt;' in page and '&lt;img src=x onerror=alert(2)&gt;' in page
+    import html.parser
+    class Tags(html.parser.HTMLParser):
+        found = []
+        def handle_starttag(self, tag, attrs): self.found.append((tag, dict(attrs)))
+    p = Tags(); p.feed(page)
+    assert not [t for t, a in p.found if t in ('script', 'img', 'iframe', 'object', 'embed')]
+    assert not [a for _, a in p.found if any(k.startswith('on') for k in a)]       # no event-handler attributes
+    assert models_main(['list']) == 0                                    # terminal output only

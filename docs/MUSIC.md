@@ -8,6 +8,11 @@ Drop the exported tracks into `assets/sounds/` with the file names below.
 `.mp3`, `.ogg` and `.wav` all work; the game loops each track automatically.
 If a track is missing, the game falls back to the synthesised `menu_music.wav` / crowd ambience.
 
+Metadata: before committing a new export, remove the personal account fields Suno writes into the ID3 tag
+(artist `TPE1` = account name, song-page link `WOAS`). Removing them invalidates Suno's C2PA block
+(`GEOB application/c2pa`, it signs every other byte of the file), so remove that block too. Keep the title,
+the "made with suno; created=...; id=..." comments and the audio frames unchanged; do not re-encode.
+
 All tracks: **Instrumental ON**, 1–2 minutes, pick the take whose first bar starts on the beat
 (cleaner loop).
 

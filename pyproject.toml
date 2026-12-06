@@ -55,8 +55,14 @@ repair-wheel-command = "auditwheel repair --plat manylinux_2_28_x86_64 -w {dest_
 archs = ["AMD64"]
 
 [tool.cibuildwheel.macos]
-# std::filesystem (trace files) needs macOS 10.15; arm64 wheels are built for 11.0.
+# std::filesystem (trace files) needs macOS 10.15. Both architectures are built natively on their own
+# standard GitHub runner (macos-15-intel, macos-15), so the tests run on the architecture they target.
+archs = ["native"]
 environment = { MACOSX_DEPLOYMENT_TARGET = "10.15" }
+
+[[tool.cibuildwheel.overrides]]
+select = "*-macosx_arm64"
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }   # the first macOS release for Apple Silicon
 
 [tool.pytest.ini_options]
 addopts = "--basetemp=build-sdk/pytest-tmp"

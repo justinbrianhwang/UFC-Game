@@ -38,6 +38,17 @@ is used or required.
 - Gymnasium vector environments overflowed on uint64 seeds >= 2**63 in `info["seeds"]` (int64 info
   arrays); seeds are now an `int` subclass that Gymnasium stores in object arrays.
 - The client closes its socket when the server drops the connection.
+- Live recording never replaces an existing trace file: session ids restart at `s1` for every server, so a
+  second server run with the same trace directory used to overwrite the first run's `s1-e1.ufctrace`; a
+  suffix is now added. `close` and server shutdown also re-save an episode that was saved earlier with
+  `save_trace`, so steps after that save are kept.
+- Live server resource bounds: `max_connections` (1-32) and `max_sessions` (1-64) are validated; during a
+  connection flood at most 16 refused connections wait for their error message; on POSIX a descriptor
+  that `select()` cannot watch is closed.
+- Release packaging: the ID3 artist tag of the three music files contained the author's personal account
+  name, and the song-page links pointed to that account; both were removed together with Suno's
+  now-invalid C2PA signature block (it signs every byte of the file). The audio frames are byte-identical
+  and the "made with suno" comments remain.
 
 ### Unchanged
 - Combat rules, fighter statistics, input buffering, simultaneous action semantics, career/profile
