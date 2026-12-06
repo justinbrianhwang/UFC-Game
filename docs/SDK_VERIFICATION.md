@@ -1,9 +1,14 @@
-﻿# SDK 2.2.0 verification record
+# SDK verification record
 
 This record separates test cases, C++ checks, simulation bouts, training timesteps,
 and replay steps. Commands were executed in the repository on Windows x64 with the
 prepared `.venv-sdk`; no network access was used. Viewer source changes visible in
 the shared working tree belong to the parallel front-end work, not this SDK task.
+
+## v2.2.0 (historical)
+
+The sections below, down to "Release verification (v2.2.0 artifacts)", are the v2.2.0 record and are
+kept unchanged. Its reference-benchmark figures were corrected in 2.2.1 (see the next major section).
 
 ## Milestone status
 
@@ -154,3 +159,49 @@ Fixed during release verification: Windows `os.replace` PermissionError on resul
 viewer start-up while the menu fade was running, a C++ test writing a fixture into the working
 directory, and the pytest suite now registers its marker in `conftest.py` so it runs outside the
 repository. `ufc-watch` gained `--speed`, `--exit-when-done` and `--wait`.
+
+
+## v2.2.1 release verification
+
+Release commit `e72d26c`; every SDK wheel reports `build_id` `.../v2.2.1-e72d26c`. Kinds of checks are
+labelled: **unit** (pytest / C++ test functions), **mocked** (subprocess replaced), **execution**
+(real simulation or real game process).
+
+### Fixes and their checks
+
+| Fix | Check | Kind | Result |
+| --- | --- | --- | --- |
+| 1 Duplicate gameplay | `test_v221_fixes.py`: overlapping lists + fighter_swap, identical-fighter matchups, non-overlapping lists, policy-seed identity across sides, pair grouping, different opponents not merged, `duplicates` = error / keep_for_timing, reference schedule = 384 unique (v2.2.0 setting = 672 with 288 repeats), `deduplicate_results` | unit | passed |
+| 1 | Independent re-analysis of the published v2.2.0 artifact (SHA-256 `c3ecb0c6...a8cb` verified): 672 rows, 384 unique, 96 x1 and 288 x2, 0 duplicate groups with differing gameplay | execution (data) | confirmed |
+| 1 | `ufc-eval dedupe` on that artifact: Easy 86/96, Normal 20/96, Hard 0/96, Hard adaptive 0/96 | execution (data) | matches the expected corrected counts |
+| 1 | Corrected configuration, seed 20000 only, run with the release wheel: 128 matches scheduled, 0 duplicates, 128/128 identical to the corrected v2.2.0 rows | execution | passed |
+| 1 | PPO evaluations in the v2.2.0 artifact checked for duplicates: 140/140 and 40/40 unique | execution (data) | unaffected |
+| 2 Gym automatic reset | `test_v221_fixes.py`: equal seeds -> equal multi-episode sequences, different seeds differ, explicit reseed reproduces, seed 0, automatic resets advance, explicit seeds unchanged, unseeded start uses entropy | unit | passed |
+| 2 | Release-check script in every fresh environment: sequence for seed 123 identical on Windows and Ubuntu (`123, 12587170189557361101, 992822559630912803, ...`) | execution | passed |
+| 3 Replay exit status | `logic_tests` group "replay exit status": verified, mismatch, load failure, interrupted (incl. restart), ordinary pass-through, real TracePlayer runs | unit (C++) | passed |
+| 3 | Game process (`UFC_Championship.exe` from the v2.2.1 Windows zip, fresh extraction): full replay `--replay-exit` -> 0; corrupted hash -> 3; garbage file -> 2; window closed with a normal close request (`CloseMainWindow`, not a kill) 6 s into a replay -> 4; ordinary game closed -> 0 | execution (graphical, Windows) | passed |
+| 3 | `ufc-watch --wait` returns the game's code (help text documents 0/2/3/4) | mocked | passed |
+
+### Test counts (actual)
+
+| Suite | Environment | Result |
+| --- | --- | --- |
+| C++ `logic_tests` | Windows MSVC (game build) | 41 groups, 562,520 assertions, 0 failures |
+| `balance_sim --quick` | Windows | completed, no capped bouts |
+| SDK pytest `-m "not train" -W error`, release wheel in a fresh venv, tests copied outside the checkout | Windows py3.11, py3.13; Ubuntu 24.04 py3.11, py3.12 | 57 passed, 2 deselected, on each |
+| SDK pytest full suite incl. SB3 | Windows py3.11, Ubuntu py3.12 | 59 passed on each |
+
+### Compatibility checks (execution, every fresh environment)
+
+- `examples/first_match.py`: same result as v2.2.0 (natural, side 1 KO, 2,512 steps).
+- All 5 traces in the v2.2.0 example-results artifact replay with 2.2.1 and verify.
+- Explicit seed 0: two runs identical.
+- v2.2.0 PPO checkpoint (`runs/ppo_shaped_1m/model.zip`) loads with 2.2.1 and reproduces 6/6 of its
+  v2.2.0 evaluation matches exactly (Windows py3.11 and Ubuntu py3.12 with SB3).
+
+### Game packages (execution)
+
+- Windows zip (fresh extraction): replay exit codes as listed above.
+- Ubuntu tar.gz (fresh extraction, WSLg on Ubuntu 24.04): `./run.sh --build-only` built the game;
+  `./run.sh --replay <Windows-recorded trace> --replay-exit` started without rebuilding and finished
+  2,512/2,512 steps verified, exit code 0. Window-close interruption was exercised on Windows only.

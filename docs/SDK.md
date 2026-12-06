@@ -17,10 +17,10 @@ The ordinary game has `UFC_BUILD_PYTHON=OFF` and does not require Python.
 
 | Platform | Python | Wheel on the release page | Tested in a fresh virtual environment |
 |---|---|---|---|
-| Windows 10/11 x64 | 3.11 | `ufc_env-2.2.1-cp311-cp311-win_amd64.whl` | install + 42 SDK tests, + 2 training tests with SB3 |
-| Windows 10/11 x64 | 3.13 | `ufc_env-2.2.1-cp313-cp313-win_amd64.whl` | install + 42 SDK tests |
-| Ubuntu 24.04 x86_64 | 3.11 | `ufc_env-2.2.1-cp311-cp311-linux_x86_64.whl` | install + 42 SDK tests |
-| Ubuntu 24.04 x86_64 | 3.12 | `ufc_env-2.2.1-cp312-cp312-linux_x86_64.whl` | install + 42 SDK tests, + 2 training tests with SB3 |
+| Windows 10/11 x64 | 3.11 | `ufc_env-2.2.1-cp311-cp311-win_amd64.whl` | install + 57 SDK tests, + 2 training tests with SB3 |
+| Windows 10/11 x64 | 3.13 | `ufc_env-2.2.1-cp313-cp313-win_amd64.whl` | install + 57 SDK tests |
+| Ubuntu 24.04 x86_64 | 3.11 | `ufc_env-2.2.1-cp311-cp311-linux_x86_64.whl` | install + 57 SDK tests |
+| Ubuntu 24.04 x86_64 | 3.12 | `ufc_env-2.2.1-cp312-cp312-linux_x86_64.whl` | install + 57 SDK tests, + 2 training tests with SB3 |
 | other (source) | 3.11+ | `ufc_env-2.2.1.tar.gz` (sdist) | the wheels above were built from this sdist |
 
 The Linux wheels are plain `linux_x86_64` wheels built with GCC 13 on Ubuntu 24.04 (glibc 2.39);
@@ -70,11 +70,13 @@ non-ASCII path were tested and work.
 
 ### How the release wheels were verified
 
-For each row of the table: a new virtual environment was created, the wheel was installed (pulling
-NumPy, Gymnasium and PettingZoo from PyPI), and `python -m pytest -m "not train"` was run from a copy
-of `python/tests` outside the source tree, so the installed wheel - not the checkout - was tested.
-On Ubuntu with Python 3.12 the two `train` tests (SB3 save/reload/evaluate) were also run. A trace
-recorded on Windows (MSVC) was replayed with the Linux (GCC) wheels and all 2,512 state hashes matched.
+For each row of the table (v2.2.1 release wheels): a new virtual environment was created, the wheel
+was installed (pulling NumPy, Gymnasium and PettingZoo from PyPI), and `python -m pytest -m "not train"
+-W error` was run from a copy of `python/tests` outside the source tree, so the installed wheel - not
+the checkout - was tested (57 passed each). With SB3 installed (Windows py3.11, Ubuntu py3.12) the full
+suite passed (59). In each fresh environment the first-match example, explicit seed 0, multi-episode
+Gymnasium resets, and replay of all v2.2.0 example traces were also checked; see
+[SDK_VERIFICATION.md](SDK_VERIFICATION.md#v221-release-verification).
 
 ## First match and custom agents
 
