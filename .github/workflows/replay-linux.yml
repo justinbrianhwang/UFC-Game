@@ -1,0 +1,39 @@
+name: Linux replay process checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install native windowing and test dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev libglu1-mesa-dev libxcursor-dev libxinerama-dev xvfb xauth
+          python -m pip install python-xlib
+      - name: Build the game and native trace generator
+        run: |
+          cmake -S . -B build-replay -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-replay --parallel 2
+          UFC_WRITE_FIXTURE=1 ./build-replay/logic_tests
+      - name: Verify real process exit statuses with normal window closure
+        run: |
+          xvfb-run -a -s '-screen 0 1600x1000x24' python tools/check_replay_linux.py --game build-replay/UFC_Championship --trace python/tests/data/native_fixture.ufctrace --out replay-checks
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-replay-process-results
+          path: replay-checks
+          if-no-files-found: warn

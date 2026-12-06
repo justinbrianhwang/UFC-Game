@@ -9,6 +9,28 @@ from . import _core
 from .schema import AgentObservation, ACTION_SCHEMA_VERSION, OBSERVATION_SCHEMA_VERSION
 from .rewards import RewardConfig
 
+
+def resolve_torch_device(device: str = "cpu"):
+    """Resolve an explicit CPU/CUDA device, without SB3's silent CUDA-to-CPU fallback."""
+    import torch
+    try:
+        resolved = torch.device(device)
+    except (TypeError, RuntimeError) as exc:
+        raise ValueError("Use an explicit device: cpu, cuda, or cuda:<index>") from exc
+    if resolved.type not in ('cpu', 'cuda') or (resolved.type == 'cpu' and resolved.index is not None):
+        raise ValueError("Use an explicit device: cpu, cuda, or cuda:<index>")
+    if resolved.type == 'cuda':
+        if not torch.cuda.is_available():
+            raise RuntimeError(
+                f"CUDA device {device!r} was requested, but PyTorch cannot access a CUDA GPU. "
+                "Install CUDA-enabled PyTorch and use a visible GPU, or explicitly choose cpu.")
+        index = torch.cuda.current_device() if resolved.index is None else resolved.index
+        if index >= torch.cuda.device_count():
+            raise ValueError(f"CUDA device index {index} is unavailable ({torch.cuda.device_count()} visible devices)")
+        resolved = torch.device('cuda', index)
+    return resolved
+
+
 @runtime_checkable
 class Agent(Protocol):
     def reset(self, seed: int, metadata: dict[str, Any]) -> None: ...
@@ -67,10 +89,15 @@ class NativeAIAgent(NoopAgent):
         if hasattr(self, 'env'): del self.env
 
 class SB3PolicyAgent(NoopAgent):
-    """Frozen PPO policy plus schema/reward manifest; recurrent state clears every reset."""
+    """Frozen PPO policy with per-agent CPU/CUDA RNG state.
+
+    Stochastic prediction temporarily uses PyTorch's process-global generators. Run concurrent
+    random PyTorch work in separate processes; fork_rng is not a thread-isolation mechanism.
+    """
     def __init__(self, checkpoint: str, manifest: str | None = None, deterministic: bool = True,
                  device: str = "cpu"):
         from stable_baselines3 import PPO
+        self.device = resolve_torch_device(device)
         path = Path(checkpoint)
         manifest_path = Path(manifest) if manifest else path.with_suffix('.manifest.json')
         self.manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
@@ -79,7 +106,9 @@ class SB3PolicyAgent(NoopAgent):
         for key, value in expected.items():
             if self.manifest.get(key) != value: raise ValueError(f"Incompatible {key}")
         self.reward_config = RewardConfig(**self.manifest['reward_config'])
-        self.model = PPO.load(path, device=device)
+        self.model = PPO.load(path, device=self.device)
+        if self.model.device != self.device:
+            raise RuntimeError(f"Requested device {self.device}, but the checkpoint loaded on {self.model.device}")
         from .schema import observation_space, action_space
         if self.model.observation_space != observation_space() or self.model.action_space != action_space():
             raise ValueError("Checkpoint spaces do not match the SDK schema")
@@ -94,9 +123,11 @@ class SB3PolicyAgent(NoopAgent):
         if hook is not None: hook()
 
     def reset(self, seed: int, metadata: dict[str, Any]) -> None:
-        # Torch RNG is process-global; keep a private saved RNG state for optional stochastic inference.
+        # Private generators initialize saved states without reseeding other agents or the caller.
         import torch
         self.rng_state = torch.Generator(device='cpu').manual_seed(seed % (2**63)).get_state()
+        self.cuda_rng_state = (torch.Generator(device=self.device).manual_seed(seed % (2**63)).get_state()
+                               if self.device.type == 'cuda' else None)
         self.reset_recurrent_state()
 
     def act(self, observation: AgentObservation) -> np.ndarray:
@@ -105,12 +136,17 @@ class SB3PolicyAgent(NoopAgent):
                     episode_start=self.episode_start, deterministic=True)
         else:
             import torch
-            if self.model.device.type != 'cpu': raise ValueError("Seed-isolated stochastic inference requires CPU")
-            with torch.random.fork_rng(devices=[]):
+            devices = [self.device.index] if self.device.type == 'cuda' else []
+            # fork_rng always preserves the CPU generator; include the selected CUDA generator too.
+            with torch.random.fork_rng(devices=devices, device_type='cuda'):
                 torch.set_rng_state(self.rng_state)
+                if self.cuda_rng_state is not None:
+                    torch.cuda.set_rng_state(self.cuda_rng_state, self.device)
                 action, self.state = self.model.predict(observation.vector, state=self.state,
                         episode_start=self.episode_start, deterministic=False)
                 self.rng_state = torch.get_rng_state()
+                if self.cuda_rng_state is not None:
+                    self.cuda_rng_state = torch.cuda.get_rng_state(self.device)
         self.episode_start[:] = False
         return action
 

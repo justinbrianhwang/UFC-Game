@@ -6,7 +6,7 @@ import numpy as np
 from gymnasium import spaces
 from . import _core
 
-SDK_VERSION = "2.2.1"
+SDK_VERSION = "2.2.2.dev0"
 OBSERVATION_SCHEMA_VERSION = 1
 ACTION_SCHEMA_VERSION = 1
 CONTROL_DT = 1 / 60
