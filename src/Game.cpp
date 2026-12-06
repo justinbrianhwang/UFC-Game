@@ -4,6 +4,8 @@
 #include "UI.h"
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
+#include <filesystem>
 
 GameSession::GameSession() = default;
 GameSession::~GameSession() = default;
@@ -158,14 +160,26 @@ void Game::run() {
     }
 }
 
+// captureDir is UTF-8 (see main.cpp); raylib's file functions use the ANSI code page on Windows,
+// so the PNG is encoded in memory and written through std::filesystem.
 void Game::saveCanvas(const std::string& name) {
-    MakeDirectory(options_.captureDir.c_str());
     Image img = LoadImageFromTexture(canvas_.texture);
     ImageFlipVertical(&img);
-    std::string path = options_.captureDir + "/" + name + ".png";
-    ExportImage(img, path.c_str());
+    int size = 0;
+    unsigned char* png = ExportImageToMemory(img, ".png", &size);
     UnloadImage(img);
-    TraceLog(LOG_INFO, "CAPTURE: saved %s", path.c_str());
+    bool ok = false;
+    const std::filesystem::path dir = std::filesystem::u8path(options_.captureDir);
+    const std::filesystem::path path = dir / std::filesystem::u8path(name + ".png");
+    if (png && size > 0) {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(png), size);
+        ok = static_cast<bool>(out);
+    }
+    if (png) MemFree(png);
+    TraceLog(ok ? LOG_INFO : LOG_WARNING, "CAPTURE: %s %s", ok ? "saved" : "could not save", (name + ".png").c_str());
 }
 
 // Sample career so the records / championship screens have something to show in captures.
