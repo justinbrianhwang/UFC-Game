@@ -37,9 +37,29 @@ void command(std::ostream& out, const FighterCommand& c) {
         << c.guard << ' ' << c.slip << ' ' << c.duck << ' ' << c.hasAttack << ' '
         << int(c.attack) << ' ' << c.special << ' ';
 }
+// Decimal floating-point text only: [+-] digits [. digits] [e [+-] digits] (or .digits). Standard
+// libraries disagree on other spellings (MSVC accepts hexadecimal floats, libstdc++ does not), so
+// anything else is rejected before conversion and every library reads the same files the same way.
+bool decimalFloatText(const std::string& t) {
+    std::size_t i = 0, digits = 0;
+    if (i < t.size() && (t[i] == '+' || t[i] == '-')) ++i;
+    while (i < t.size() && t[i] >= '0' && t[i] <= '9') { ++i; ++digits; }
+    if (i < t.size() && t[i] == '.') { ++i; while (i < t.size() && t[i] >= '0' && t[i] <= '9') { ++i; ++digits; } }
+    if (digits == 0) return false;
+    if (i < t.size() && (t[i] == 'e' || t[i] == 'E')) {
+        ++i; if (i < t.size() && (t[i] == '+' || t[i] == '-')) ++i;
+        std::size_t exponent = 0;
+        while (i < t.size() && t[i] >= '0' && t[i] <= '9') { ++i; ++exponent; }
+        if (exponent == 0) return false;
+    }
+    return i == t.size();
+}
 void command(std::istream& in, FighterCommand& c) {
     int fast, guard, slip, duck, has, attack, special;
-    require(bool(in >> c.moveDir >> fast >> guard >> slip >> duck >> has >> attack >> special), "Malformed command");
+    std::string move;
+    require(bool(in >> move) && decimalFloatText(move), "Malformed command");
+    c.moveDir = number<float>(move);
+    require(bool(in >> fast >> guard >> slip >> duck >> has >> attack >> special), "Malformed command");
     require(std::isfinite(c.moveDir), "Nonfinite movement");
     for (int b : {fast, guard, slip, duck, has, special}) require(b == 0 || b == 1, "Invalid boolean");
     require(attack >= 0 && attack < int(AttackType::Count), "Invalid attack");

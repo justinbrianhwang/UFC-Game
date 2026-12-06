@@ -1,5 +1,31 @@
 ﻿# Changelog
 
+## 2.2.2 - SDK stabilization (local, not released separately; included in 2.3.0)
+
+### Fixed
+- **PettingZoo seeded resets.** `UFCParallelEnv.reset()` without a seed now draws the next episode seed
+  from the environment's own generator (seeded by the last explicit seed), as `UFCGymEnv` does since
+  2.2.1. `infos[agent]["seeds"]` reports the episode seed and its source. Explicit seeds are unchanged.
+- **Editable installs from non-ASCII paths.** Python before 3.13 reads `.pth` files in the locale
+  encoding; the editable `.pth` written by scikit-build-core contained the raw UTF-8 checkout path, so
+  on, for example, Korean Windows (cp949, UTF-8 mode off) the environment's interpreter could not start.
+  An in-tree build backend (`python/build_backend`) now writes that line as ASCII-escaped Python.
+- **Trace float parsing is library-independent.** MSVC accepted hexadecimal floats such as `0x1p-3` in
+  trace command fields while libstdc++ rejected them; only decimal text is accepted now. A checked-in
+  fixture with signed zeros, subnormals and values near `FLT_MAX` must be written byte-identically and read
+  bit-exactly by every C++ standard library.
+
+### Added
+- `ufc-eval plan CONFIG` (the exact schedule `run` executes, with pair ids and stable gameplay ids),
+  `ufc-eval init --out FILE` (a valid starter configuration from the installed package) and
+  `record_traces` selectors `gameplay:<id prefix>` that do not change when matches are renumbered.
+- `ufc-eval export RUN --out SHARE`: a sharing copy with local paths replaced by placeholders, model
+  weights, symbolic links and unknown formats excluded, trace bodies byte-identical and replay-verified,
+  and an `export_report.json` with file hashes and replacement counts.
+- Explicit compute devices for SB3 policies and the PPO example (`cpu`, `cuda`, `cuda:N`; requesting an
+  unavailable CUDA device is an error, never a silent CPU fallback) and runtime/version records.
+- Gameplay identities identify checkpoint files by SHA-256 instead of by path.
+
 ## 2.2.1 - Evaluation & Reproducibility Fixes
 
 ### Fixed

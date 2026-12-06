@@ -41,3 +41,4 @@ eval_runs/
 runs/
 *.ufctrace
 !python/tests/data/*.ufctrace
+!tests/data/*.ufctrace

@@ -1,10 +1,14 @@
 [build-system]
 requires = ["scikit-build-core>=1.1", "pybind11>=2.13"]
-build-backend = "scikit_build_core.build"
+# Thin in-tree wrapper around scikit-build-core that keeps editable installs working when the
+# checkout path is not ASCII and Python decodes .pth files with a legacy locale encoding
+# (see python/build_backend/ufc_build_backend.py). Regular wheels and sdists are unchanged.
+build-backend = "ufc_build_backend"
+backend-path = ["python/build_backend"]
 
 [project]
 name = "ufc-env"
-version = "2.2.1"
+version = "2.2.2"
 description = "Synchronous C++ fighting simulation research SDK"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -26,6 +30,30 @@ build-dir = "build-sdk/{wheel_tag}"
 sdist.inclusion-mode = "explicit"
 sdist.include = ["CMakeLists.txt", "include/**", "src/AttackData.cpp", "src/Fighter.cpp", "src/FighterFactory.cpp", "src/CombatSystem.cpp", "src/DamageSystem.cpp", "src/ComboSystem.cpp", "src/AIController.cpp", "src/Match.cpp", "src/RoundManager.cpp", "src/FightStatistics.cpp", "src/SimpleControls.cpp", "src/Championship.cpp", "src/PlayerProfile.cpp", "src/OpponentModel.cpp", "src/Tournament.cpp", "src/ReplayTrace.cpp", "src/NativeController.cpp", "src/FightEnv.cpp", "src/CornerAdvisor.cpp", "src/fighters/*.cpp", "src/fighters/*.h", "python/**", "LICENSE", "NOTICE", "README.md", "pyproject.toml"]
 sdist.exclude = ["python/tests/test_training.py", "assets/**", "art/**", "release/**", "build*/**", "third_party/**", "*.pdf", ".venv*/**", ".git/**", ".codex/**", ".agents/**", "eval_runs/**", "runs/**", "docs/**", "resources/**", "tools/**", "tests/**", "examples/**", "main.cpp", "src/screens/**", "src/Game.cpp", "**/__pycache__/**", "**/*.pyc", "**/*.pyd"]
+
+[tool.cibuildwheel]
+# 12 targets: CPython 3.11-3.13 on Windows x64, manylinux_2_28 x86_64, macOS x86_64 and macOS arm64.
+build = "cp311-* cp312-* cp313-*"
+skip = "*-musllinux_* *-win32 *_i686 *-win_arm64"
+build-frontend = "build"
+manylinux-x86_64-image = "manylinux_2_28"
+environment-pass = ["UFC_GIT_DESCRIBE"]
+test-requires = ["pytest>=8"]
+# Run the installed wheel's tests from outside the source tree; training tests need SB3/torch.
+test-command = "python -m pytest {project}/python/tests -m \"not train\" -W error -p no:cacheprovider -o addopts= --basetemp={project}/build-sdk/cibw-pytest"
+
+[tool.cibuildwheel.linux]
+archs = ["x86_64"]
+# auditwheel repair is cibuildwheel's default on Linux; this also fails the build if the
+# module needs a library outside the manylinux_2_28 policy.
+repair-wheel-command = "auditwheel repair --plat manylinux_2_28_x86_64 -w {dest_dir} {wheel}"
+
+[tool.cibuildwheel.windows]
+archs = ["AMD64"]
+
+[tool.cibuildwheel.macos]
+# std::filesystem (trace files) needs macOS 10.15; arm64 wheels are built for 11.0.
+environment = { MACOSX_DEPLOYMENT_TARGET = "10.15" }
 
 [tool.pytest.ini_options]
 addopts = "--basetemp=build-sdk/pytest-tmp"

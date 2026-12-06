@@ -1,6 +1,7 @@
 """Reproducible headless evaluations with durable per-match rows and uncertainty reports."""
 from __future__ import annotations
 import argparse
+import copy
 from collections import Counter, defaultdict
 import csv
 from datetime import datetime, timezone
@@ -80,17 +81,56 @@ def _fighter_list(value: Any) -> list[int]:
 DUPLICATE_POLICIES = ('drop', 'error', 'keep_for_timing')
 
 
-def gameplay_identity(config: dict, job: dict) -> str:
+_FILE_KEYS = ('checkpoint', 'manifest')
+_file_hash_cache: dict[tuple[str, int, int], str] = {}
+
+
+def file_sha256(path: str | Path) -> str:
+    """SHA-256 of a file, cached per (resolved path, size, mtime) for repeated identity computations."""
+    resolved = Path(path).resolve(); stat = resolved.stat()
+    key = (str(resolved), stat.st_size, stat.st_mtime_ns)
+    if key not in _file_hash_cache:
+        with resolved.open('rb') as f: _file_hash_cache[key] = hashlib.file_digest(f, 'sha256').hexdigest()
+    return _file_hash_cache[key]
+
+
+def policy_identity(spec: dict, file_hashes: dict[str, str] | None = None) -> dict:
+    """The agent spec with local file references replaced by their content hash.
+
+    A checkpoint (or explicit manifest) is identified by its SHA-256, not by where it is stored, so
+    moving a run, the repository or the model file does not change the gameplay identity. Hashes are
+    taken from ``file_hashes`` (path -> sha256, e.g. from a run manifest) or computed from the file.
+    A reference to a file that does not exist keeps its path string (marked ``unresolved_path``).
+    Specs without file references are returned unchanged, so their identities equal those of 2.2.1.
+    """
+    if not any(key in container for container in (spec, spec.get('kwargs', {}) or {}) for key in _FILE_KEYS):
+        return spec
+    result = copy.deepcopy(spec)
+    for container in (result, result.get('kwargs') or {}):
+        for key in _FILE_KEYS:
+            if key in container:
+                path = str(container[key])
+                if file_hashes and path in file_hashes and file_hashes[path]:
+                    container[key] = {'sha256': file_hashes[path]}
+                elif Path(path).is_file():
+                    container[key] = {'sha256': file_sha256(path)}
+                else:
+                    container[key] = {'unresolved_path': path}
+    return result
+
+
+def gameplay_identity(config: dict, job: dict, *, file_hashes: dict[str, str] | None = None) -> str:
     """Canonical identity of the gameplay a scheduled match produces.
 
     Two jobs with the same identity replay the same simulation: per physical side the effective
-    policy configuration (the agent spec, not its table name), the assigned fighter and the policy
-    seed, plus the environment root seed and the match settings. Loop indices, pair ids and match
-    ids are deliberately not part of it.
+    policy configuration (the agent spec, not its table name, with checkpoint files identified by
+    content hash), the assigned fighter and the policy seed, plus the environment root seed and the
+    match settings. Loop indices, pair ids, match ids and output directories are deliberately not
+    part of it.
     """
     sides = {}
     for label in ('a', 'b'):
-        sides[job[f'{label}_side']] = {'policy': config['agents'][job[f'agent_{label}']],
+        sides[job[f'{label}_side']] = {'policy': policy_identity(config['agents'][job[f'agent_{label}']], file_hashes),
                                        'fighter': job[f'fighter_{label}'],
                                        'policy_seed': job[f'policy_seed_{label}']}
     identity = {'side0': sides[0], 'side1': sides[1], 'root_seed': job['root_seed'],
@@ -158,11 +198,46 @@ def schedule_with_report(config: dict) -> tuple[list[dict], list[dict]]:
                             job['id']=f'm{len(jobs):06d}'
                             jobs.append(job)
                             seen.setdefault(identity, job)
-    traces=config.get('record_traces','none')
-    if traces not in ('none','all') and (not isinstance(traces,list) or not all(isinstance(x,str) for x in traces)):
-        raise ValueError('record_traces must be none, all, or a match-id list')
-    if isinstance(traces,list) and set(traces)-{j['id'] for j in jobs}: raise ValueError('Unknown trace match id')
+    resolve_trace_selection(config, jobs)       # validate selectors before anything runs
     return jobs, duplicates
+
+
+GAMEPLAY_SELECTOR = 'gameplay:'
+MIN_SELECTOR_PREFIX = 8
+
+
+def resolve_trace_selection(config: dict, jobs: list[dict]) -> set[str]:
+    """Match ids whose trace is recorded, from ``record_traces``.
+
+    ``"none"`` / ``"all"`` / a list of selectors. A selector is either a current match id
+    (``m000012``; numbering depends on the schedule, see ``ufc-eval plan``) or a stable
+    ``gameplay:<hex>`` selector: the gameplay id (or a unique prefix of at least 8 hex digits) printed
+    by ``ufc-eval plan``. Gameplay selectors do not change when matchups are reordered or duplicates are
+    removed. Unknown, ambiguous or malformed selectors are errors.
+    """
+    traces = config.get('record_traces', 'none')
+    if traces == 'none': return set()
+    if traces == 'all': return {j['id'] for j in jobs}
+    if not isinstance(traces, list) or not all(isinstance(x, str) for x in traces):
+        raise ValueError('record_traces must be "none", "all", or a list of match ids / gameplay:<id> selectors')
+    ids = {j['id'] for j in jobs}; selected = set(); problems = []
+    for selector in traces:
+        if selector.startswith(GAMEPLAY_SELECTOR):
+            prefix = selector[len(GAMEPLAY_SELECTOR):].lower()
+            if len(prefix) < MIN_SELECTOR_PREFIX or any(c not in '0123456789abcdef' for c in prefix):
+                problems.append(f'{selector!r}: use gameplay:<at least {MIN_SELECTOR_PREFIX} hex digits>'); continue
+            hits = {j['gameplay_id'] for j in jobs if j['gameplay_id'].startswith(prefix)}
+            if not hits: problems.append(f'{selector!r}: no scheduled match has this gameplay id')
+            elif len(hits) > 1: problems.append(f'{selector!r}: ambiguous, matches {len(hits)} gameplay ids')
+            else:
+                gid = hits.pop()
+                # a repeat kept for timing shares the gameplay id; record the first (statistical) row
+                selected.add(next(j['id'] for j in jobs if j['gameplay_id'] == gid and not j.get('duplicate_of')))
+        elif selector in ids: selected.add(selector)
+        else: problems.append(f'{selector!r}: unknown match id (current ids are m000000..m{len(jobs)-1:06d}; '
+                              'prefer gameplay:<id> selectors from "ufc-eval plan")')
+    if problems: raise ValueError('Invalid record_traces selector(s): ' + '; '.join(problems))
+    return selected
 
 
 def schedule(config: dict) -> list[dict]:
@@ -175,7 +250,7 @@ def latency(values: list[float]) -> dict:
             'p95':float(np.percentile(values,95)) if values else None,'max':max(values) if values else None}
 
 
-def play_match(config: dict, job: dict, out: Path) -> dict:
+def play_match(config: dict, job: dict, out: Path, record_trace: bool | None = None) -> dict:
     row=dict(job); row.update(category='failed',outcome_a=None,outcome_b=None,method=None,round=None,
                               simulated_seconds=0.,steps=0,stats_a={},stats_b={},latency_a=latency([]),latency_b=latency([]),
                               return_a=0.,return_b=0.,error='',trace=None)
@@ -189,8 +264,12 @@ def play_match(config: dict, job: dict, out: Path) -> dict:
         session=MatchSession(*fighters,rounds=config.get('rounds',3),agents=tuple(side_agents),
                              max_steps=config.get('max_steps',20000),reward_config=RewardConfig(**config.get('reward',{})))
         session.reset(job['root_seed'],policy_seeds=tuple(policy))
-        recording=config.get('record_traces','none')
-        if recording=='all' or isinstance(recording,list) and job['id'] in recording:
+        if record_trace is None:            # direct calls; run_evaluation passes the resolved selection
+            traces=config.get('record_traces','none')
+            record_trace=traces=='all' or isinstance(traces,list) and any(
+                t==job['id'] or t.startswith(GAMEPLAY_SELECTOR) and len(t)>len(GAMEPLAY_SELECTOR)
+                and job['gameplay_id'].startswith(t[len(GAMEPLAY_SELECTOR):].lower()) for t in traces)
+        if record_trace:
             session.native.start_recording(job['id'],_json({'job':job,'seeds':session.seeds,'agents':config['agents']}))
             row['trace']=f"traces/{job['id']}.ufctrace"
         while session.category=='running': session.step()
@@ -314,51 +393,143 @@ def summarize(out: str | Path) -> dict:
     return summary
 
 
-def run_evaluation(config: dict, out: str | Path, *, config_source: str | None = None) -> dict:
-    jobs,duplicates=schedule_with_report(config); out=Path(out); out.mkdir(parents=True,exist_ok=True)
-    if any((out/n).exists() for n in ('manifest.json','matches.jsonl','matches.csv')):
-        raise FileExistsError('Output already contains an evaluation; choose a new directory')
-    (out/'traces').mkdir(exist_ok=True)
+def _agent_identities(config: dict) -> dict:
     identities={}
     for name,spec in config['agents'].items():
-        checkpoint=spec.get('checkpoint',spec.get('kwargs',{}).get('checkpoint'))
+        checkpoint=spec.get('checkpoint',(spec.get('kwargs') or {}).get('checkpoint'))
         item={'spec':spec,'checkpoint_sha256':None,'privileged':None,'carries_state_across_matches':None}
-        if checkpoint and Path(checkpoint).is_file():
-            with Path(checkpoint).open('rb') as f: item['checkpoint_sha256']=hashlib.file_digest(f,'sha256').hexdigest()
+        if checkpoint and Path(checkpoint).is_file(): item['checkpoint_sha256']=file_sha256(checkpoint)
         try:
-            # Inspect the actual loaded class declaration without loading model weights twice.
+            # Inspect the class declaration without loading model weights.
             import importlib
             module,cls=spec['class'].split(':'); factory=getattr(importlib.import_module(module),cls)
             item['privileged']=bool(getattr(factory,'privileged',False))
             item['carries_state_across_matches']=bool(getattr(factory,'carries_state_across_matches',False))
         except Exception as exc: item['inspection_error']=str(exc)
         identities[name]=item
-    manifest={'status':'running','engine_version':_core.ENGINE_VERSION,'native_api_version':_core.NATIVE_API_VERSION,
+    return identities
+
+
+def _torch_runtime(config: dict) -> dict | None:
+    """Device/version record for agents that declare a torch device (SB3 policies default to cpu)."""
+    devices=set()
+    for spec in config['agents'].values():
+        kwargs=spec.get('kwargs') or {}
+        if 'device' in kwargs: devices.add(kwargs['device'])
+        elif spec.get('class','').endswith(':SB3PolicyAgent'): devices.add('cpu')
+    if not devices: return None
+    from .devices import resolve_device, runtime_info
+    try: return {d: runtime_info(resolve_device(d)) for d in sorted(devices)}
+    except ImportError as exc: return {'error': f'torch not importable: {exc}'}
+
+
+MAX_WORKERS_DEFAULT = 1
+
+
+def _worker_init(paths: list[str]) -> None:
+    # spawn-started workers see the parent's import path, so custom agent modules resolve the same way
+    for path in reversed(paths):
+        if path not in sys.path: sys.path.insert(0, path)
+
+
+def _validate_workers(workers: int) -> int:
+    if isinstance(workers,bool) or not isinstance(workers,int) or workers<1:
+        raise ValueError('workers must be a positive integer')
+    limit=os.cpu_count() or 1
+    if workers>limit: raise ValueError(f'workers={workers} exceeds the {limit} logical CPUs of this machine')
+    return workers
+
+
+def _failed_row(job: dict, error: str) -> dict:
+    row=dict(job); row.update(category='failed',outcome_a=None,outcome_b=None,method=None,round=None,
+                              simulated_seconds=0.,steps=0,stats_a={},stats_b={},latency_a=latency([]),latency_b=latency([]),
+                              return_a=0.,return_b=0.,error=error,trace=None)
+    return row
+
+
+def _execute(config: dict, jobs: list[dict], out: Path, selected: set[str], workers: int, emit) -> None:
+    """Run ``jobs`` and hand every row to ``emit`` in canonical schedule order.
+
+    ``workers == 1`` runs in-process. Otherwise a spawn-based process pool runs at most ``2 * workers``
+    jobs at a time; out-of-order results wait in a buffer bounded by that window, so the single writer
+    in the parent process always writes rows in schedule order (files are identical apart from timing
+    fields for any worker count). Each job builds its own agents and MatchSession from its scheduled
+    seeds, so results do not depend on which worker ran it or in what order.
+    """
+    if workers==1:
+        for job in jobs: emit(play_match(config,job,out,job['id'] in selected))
+        return
+    import concurrent.futures as cf
+    import multiprocessing
+    pool=cf.ProcessPoolExecutor(max_workers=workers,mp_context=multiprocessing.get_context('spawn'),
+                                initializer=_worker_init,initargs=(list(sys.path),))
+    pending={}; ready={}; next_write=0; submitted=0; window=2*workers
+    try:
+        while next_write<len(jobs):
+            while submitted<len(jobs) and len(pending)+len(ready)<window:
+                job=jobs[submitted]
+                pending[pool.submit(play_match,config,job,out,job['id'] in selected)]=submitted; submitted+=1
+            done,_=cf.wait(pending,return_when=cf.FIRST_COMPLETED)
+            for future in done:
+                index=pending.pop(future)
+                try: ready[index]=future.result()
+                except cf.process.BrokenProcessPool as exc:
+                    ready[index]=_failed_row(jobs[index],f'Worker process terminated: {exc}')
+                except Exception as exc:
+                    ready[index]=_failed_row(jobs[index],f'Worker error: {type(exc).__name__}: {exc}')
+            while next_write in ready:
+                emit(ready.pop(next_write)); next_write+=1
+    except BaseException:
+        for future in pending: future.cancel()
+        # finished rows that were waiting for an earlier job are still complete matches: keep them
+        for index in sorted(ready): emit(ready[index])
+        ready.clear()
+        pool.shutdown(wait=False,cancel_futures=True)
+        for process in list(getattr(pool,'_processes',{}).values() or []):
+            if process.is_alive(): process.terminate()
+        raise
+    pool.shutdown(wait=True)
+
+
+def run_evaluation(config: dict, out: str | Path, *, config_source: str | None = None, workers: int = 1) -> dict:
+    jobs,duplicates=schedule_with_report(config); selected=resolve_trace_selection(config,jobs)
+    workers=_validate_workers(workers)
+    out=Path(out); out.mkdir(parents=True,exist_ok=True)
+    if any((out/n).exists() for n in ('manifest.json','matches.jsonl','matches.csv')):
+        raise FileExistsError('Output already contains an evaluation; choose a new directory')
+    (out/'traces').mkdir(exist_ok=True)
+    identities=_agent_identities(config)
+    torch_runtime=_torch_runtime(config)     # fails early if a requested CUDA device is missing
+    manifest={'status':'running','torch_runtime':torch_runtime,'engine_version':_core.ENGINE_VERSION,'native_api_version':_core.NATIVE_API_VERSION,
               'build_id':_core.build_id(),'git_commit':_git_commit(),'sdk_version':SDK_VERSION,
               'observation_schema_version':OBSERVATION_SCHEMA_VERSION,'action_schema_version':ACTION_SCHEMA_VERSION,
               'versions':{'python':platform.python_version(),'numpy':np.__version__,'torch':_version('torch'),
                           'stable_baselines3':_version('stable-baselines3'),'gymnasium':_version('gymnasium'),'pettingzoo':_version('pettingzoo')},
-              'os':platform.platform(),'cpu':platform.processor(),'control_dt':CONTROL_DT,'observation_mode':'ego_structured_float32',
+              'os':platform.platform(),'cpu':platform.processor(),'logical_cpus':os.cpu_count(),'workers':workers,
+              'control_dt':CONTROL_DT,'observation_mode':'ego_structured_float32',
               'mastery_bonus':[0,0],'agents':identities,'seed_convention':SEED_CONVENTION,'schedule':jobs,
               'duplicate_policy':config.get('duplicates','drop'),
               'duplicate_gameplay':{'count':len(duplicates),'entries':duplicates,
-                                    'rule':'jobs with equal gameplay_identity (per-side policy spec, fighter and policy seed, '
-                                           'root seed, rounds, max_steps, reward config) describe the same simulation'},
+                                    'rule':'jobs with equal gameplay_identity (per-side policy spec with checkpoint files '
+                                           'identified by SHA-256, fighter and policy seed, root seed, rounds, max_steps, '
+                                           'reward config) describe the same simulation'},
+              'record_traces_resolved':sorted(selected),
               'config':config,'config_source':config_source,'started_at':datetime.now(timezone.utc).isoformat(),
               'completed_matches':0,'error':None}
     _write_json(out/'manifest.json',manifest)
-    failure=False
+    failure=False; started=time.perf_counter()
     try:
         with (out/'matches.jsonl').open('w',encoding='utf-8',newline='\n') as jsonl, (out/'matches.csv').open('w',encoding='utf-8',newline='') as csvfile:
             writer=None
-            for job in jobs:
-                row=play_match(config,job,out)
+            def emit(row):
+                nonlocal writer,failure
                 if writer is None:
                     writer=csv.DictWriter(csvfile,fieldnames=list(row)); writer.writeheader()
                 jsonl.write(_json(row)+'\n'); jsonl.flush(); os.fsync(jsonl.fileno())
                 writer.writerow({k:_json(v) if isinstance(v,(dict,list)) else v for k,v in row.items()}); csvfile.flush(); os.fsync(csvfile.fileno())
                 manifest['completed_matches']+=1; failure |= row['category']=='failed'
                 _write_json(out/'manifest.json',manifest)
+            _execute(config,jobs,out,selected,workers,emit)
         manifest['status']='failed' if failure else 'complete'
     except KeyboardInterrupt:
         manifest['status']='interrupted'; manifest['error']='KeyboardInterrupt'
@@ -367,6 +538,7 @@ def run_evaluation(config: dict, out: str | Path, *, config_source: str | None =
         raise
     finally:
         manifest['finished_at']=datetime.now(timezone.utc).isoformat()
+        manifest['wall_seconds']=time.perf_counter()-started
         _write_json(out/'manifest.json',manifest)
         summarize(out)
     return manifest
@@ -394,8 +566,14 @@ def deduplicate_results(source: str | Path, out: str | Path, *, source_label: st
     with (source/'matches.jsonl').open(encoding='utf-8') as f:
         rows=[json.loads(line) for line in f if line.strip()]
     retained=[]; excluded=[]; first={}
+    # checkpoints are identified by the hashes the source run recorded (the files may be gone)
+    hashes={}
+    for name,item in (manifest.get('agents') or {}).items():
+        spec=config['agents'].get(name,{})
+        path=spec.get('checkpoint',(spec.get('kwargs') or {}).get('checkpoint'))
+        if path and item.get('checkpoint_sha256'): hashes[str(path)]=item['checkpoint_sha256']
     for row in rows:
-        identity=gameplay_identity(config,row)
+        identity=gameplay_identity(config,row,file_hashes=hashes)
         if identity in first:
             kept=first[identity]
             same=all(row.get(k)==kept.get(k) for k in GAMEPLAY_FIELDS)
@@ -442,25 +620,122 @@ def load_config(path: str | Path) -> dict:
     return config
 
 
+STARTER_CONFIG = """\
+# ufc-eval starter configuration (written by `ufc-eval init`).
+# Check the schedule with `ufc-eval plan THIS_FILE`, then run `ufc-eval run THIS_FILE --out runs/starter`.
+# Paths in this file (checkpoint, manifest) are resolved relative to this file.
+
+rounds = 3
+max_steps = 14000           # truncation budget in 1/60 s control steps (truncated != draw)
+seeds = [20000, 20001]      # one root seed per repetition; each seed -> native seed + policy seeds
+side_swap = true            # play every assignment from both physical sides (paired comparison)
+fighter_swap = false        # with overlapping fighter lists the product already has both assignments
+duplicates = "drop"         # "drop" | "error" | "keep_for_timing"
+# Traces: "none", "all", or a list of selectors. Prefer stable gameplay selectors printed by
+# `ufc-eval plan` (e.g. "gameplay:1a2b3c4d") over match ids such as "m000000", which are renumbered
+# when the schedule changes.
+record_traces = "none"
+
+[agents.scripted]
+class = "ufc_env.agents:ScriptedAgent"
+
+[agents.native_easy]       # privileged reference opponent (reads the full simulator state)
+class = "ufc_env.agents:NativeAIAgent"
+kwargs = { difficulty = "Easy" }
+
+# A trained Stable-Baselines3 policy (needs `pip install ufc-env[train]`):
+# [agents.my_policy]
+# class = "ufc_env.agents:SB3PolicyAgent"
+# checkpoint = "runs/my_run/model.zip"
+# kwargs = { device = "cpu" }
+
+[[matchups]]
+agent_a = "scripted"
+agent_b = "native_easy"
+fighters_a = [0]
+fighters_b = [1]
+"""
+
+
+def write_starter_config(path: str | Path, *, force: bool = False) -> Path:
+    """Write STARTER_CONFIG (validated by scheduling it first) without overwriting by default."""
+    path=Path(path)
+    if path.exists() and not force: raise FileExistsError(f'{path} exists; pass --force to overwrite')
+    config=tomllib.loads(STARTER_CONFIG); schedule_with_report(config)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_text(STARTER_CONFIG,encoding='utf-8',newline='\n')
+    return path
+
+
+def plan(config: dict) -> dict:
+    """The schedule ``run`` would execute (same function), with trace selection and duplicates."""
+    jobs,duplicates=schedule_with_report(config); selected=resolve_trace_selection(config,jobs)
+    return {'matches':len(jobs),'statistical_matches':sum(not j.get('duplicate_of') for j in jobs),
+            'pairs':len({j['pair_id'] for j in jobs}),'duplicate_policy':config.get('duplicates','drop'),
+            'duplicates':duplicates,'record_traces':sorted(selected),
+            'jobs':[{k:j.get(k) for k in ('id','gameplay_id','pair_id','agent_a','agent_b','fighter_a','fighter_b',
+                                          'a_side','root_seed','policy_seed_a','policy_seed_b','duplicate_of')}
+                    |{'record_trace':j['id'] in selected} for j in jobs]}
+
+
+def _print_plan(result: dict) -> None:
+    print(f"{result['matches']} matches ({result['statistical_matches']} counted in statistics), "
+          f"{result['pairs']} side-swap pair groups, {len(result['duplicates'])} duplicate gameplay entries "
+          f"(policy: {result['duplicate_policy']}), {len(result['record_traces'])} traces selected")
+    print(f"{'id':8} {'gameplay selector':26} {'pair':18} {'agent A':14} {'agent B':14} {'fA':>2} {'fB':>2} {'A side':>6} {'root seed':>20} trace")
+    for j in result['jobs']:
+        note=' (timing repeat of '+j['duplicate_of']+')' if j.get('duplicate_of') else ''
+        print(f"{j['id']:8} gameplay:{j['gameplay_id'][:16]:17} {j['pair_id']:18} {j['agent_a'][:14]:14} {j['agent_b'][:14]:14} "
+              f"{j['fighter_a']:>2} {j['fighter_b']:>2} {j['a_side']:>6} {j['root_seed']:>20} {'yes' if j['record_trace'] else '-'}{note}")
+    for d in result['duplicates']:
+        print(f"dropped/marked duplicate: matchup {d['matchup']} fighters {d['fighter_a']}/{d['fighter_b']} seed {d['root_seed']} "
+              f"A side {d['a_side']} repeats {d['duplicate_of']}")
+
+
 def main(argv=None) -> int:
     parser=argparse.ArgumentParser(prog='ufc-eval'); sub=parser.add_subparsers(dest='command',required=True)
-    run=sub.add_parser('run'); run.add_argument('config'); run.add_argument('--out',required=True)
+    run=sub.add_parser('run',help='run an evaluation configuration')
+    run.add_argument('config'); run.add_argument('--out',required=True)
+    run.add_argument('--workers',type=int,default=MAX_WORKERS_DEFAULT,
+                     help='worker processes (default 1; the schedule and results do not depend on it)')
+    planner=sub.add_parser('plan',help='print the schedule a run would execute, with stable gameplay selectors')
+    planner.add_argument('config'); planner.add_argument('--json',action='store_true',help='machine-readable output')
+    init=sub.add_parser('init',help='write a valid starter configuration from the installed package')
+    init.add_argument('--out',required=True); init.add_argument('--force',action='store_true')
     summary=sub.add_parser('summarize'); summary.add_argument('directory')
     replay=sub.add_parser('replay'); replay.add_argument('trace')
     dedupe=sub.add_parser('dedupe',help='derive a duplicate-free copy of an existing evaluation directory')
     dedupe.add_argument('directory'); dedupe.add_argument('--out',required=True)
     dedupe.add_argument('--source-label',default=None,help='e.g. the release the results came from')
     dedupe.add_argument('--source-sha256',default=None,help='hash of the artifact the directory was extracted from')
+    export=sub.add_parser('export',help='write a sharing copy of a run directory with local paths removed')
+    export.add_argument('directory'); export.add_argument('--out',required=True)
     args=parser.parse_args(argv)
-    if args.command=='dedupe':
-        result=deduplicate_results(args.directory,args.out,source_label=args.source_label,source_sha256=args.source_sha256)
-        print(_json({k:result[k] for k in ('original_rows','unique_configurations','excluded_duplicates',
-                                           'excluded_with_differing_gameplay')}))
-        return 0
-    if args.command=='run':
-        path=Path(args.config); result=run_evaluation(load_config(path),args.out,config_source=path.read_text(encoding='utf-8'))
-        print(_json({'status':result['status'],'matches':result['completed_matches']}))
-        return 0 if result['status']=='complete' else 130 if result['status']=='interrupted' else 1
+    try:
+        if args.command=='dedupe':
+            result=deduplicate_results(args.directory,args.out,source_label=args.source_label,source_sha256=args.source_sha256)
+            print(_json({k:result[k] for k in ('original_rows','unique_configurations','excluded_duplicates',
+                                               'excluded_with_differing_gameplay')}))
+            return 0
+        if args.command=='export':
+            from .export import export_run
+            report=export_run(args.directory,args.out)
+            print(_json({k:report[k] for k in ('exported_files','excluded_files','replacements','traces_verified')}))
+            return 0 if report['ok'] else 1
+        if args.command=='init':
+            print(f'wrote {write_starter_config(args.out,force=args.force)}'); return 0
+        if args.command=='plan':
+            result=plan(load_config(args.config))
+            if args.json: print(json.dumps(result,indent=1))
+            else: _print_plan(result)
+            return 0
+        if args.command=='run':
+            path=Path(args.config); result=run_evaluation(load_config(path),args.out,config_source=path.read_text(encoding='utf-8'),
+                                                         workers=args.workers)
+            print(_json({'status':result['status'],'matches':result['completed_matches'],'workers':result['workers']}))
+            return 0 if result['status']=='complete' else 130 if result['status']=='interrupted' else 1
+    except (ValueError,FileExistsError,FileNotFoundError) as exc:
+        print(f'ufc-eval {args.command}: error: {exc}',file=sys.stderr); return 2
     if args.command=='summarize': print(_json(summarize(args.directory))); return 0
     result=_core.replay_and_verify(str(Path(args.trace))); print(_json(result)); return 0 if result['verified'] else 1
 

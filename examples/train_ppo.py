@@ -1,4 +1,4 @@
-﻿"""Train an SB3 PPO MLP, reload frozen weights, then use the standard evaluation runner.
+"""Train an SB3 PPO MLP, reload frozen weights, then use the standard evaluation runner.
 
 Seed ranges: training 0..9999, validation 10000..19999, held-out test 20000..29999.
 The example evaluates on test seeds only; do not tune on these results.
@@ -42,9 +42,11 @@ class TrainingSeeds(gym.Wrapper):
 def train(*, out: str | Path, timesteps: int = 100000, seed: int = 0, fighter_a: int = 0,
           fighter_b: int = 1, side: int = 0, opponent: dict | None = None,
           reward_config: RewardConfig | None = None, evaluation_seeds: tuple[int,...] = (20000,20001),
-          rollout_steps: int = 500, max_steps: int = 14000) -> dict[str,Any]:
+          rollout_steps: int = 500, max_steps: int = 14000, device: str = 'cpu') -> dict[str,Any]:
     import torch
     from stable_baselines3 import PPO
+    from ufc_env.devices import resolve_device, runtime_info
+    device=resolve_device(device)          # 'cpu' | 'cuda' | 'cuda:N'; unavailable CUDA is an error
     if not 0<=seed<10000: raise ValueError('Training seed must be in 0..9999')
     if not evaluation_seeds or any(not 20000<=s<30000 for s in evaluation_seeds):
         raise ValueError('Held-out test seeds must be in 20000..29999')
@@ -57,14 +59,16 @@ def train(*, out: str | Path, timesteps: int = 100000, seed: int = 0, fighter_a:
     env=TrainingSeeds(UFCGymEnv(fighter_a,fighter_b,side=side,opponent=load_agent(opponent),
                                max_steps=max_steps,reward_config=reward_config),seed)
     model=PPO('MlpPolicy',env,n_steps=rollout_steps,batch_size=min(100,rollout_steps),n_epochs=4,
-              learning_rate=3e-4,seed=seed,device='cpu',verbose=0)
+              learning_rate=3e-4,seed=seed,device=device,verbose=0)
+    if str(model.device)!=device: raise RuntimeError(f'PPO placed on {model.device}, requested {device}')
     start=time.perf_counter()
     try: model.learn(total_timesteps=timesteps)
     finally: elapsed=time.perf_counter()-start
     model_path=out/'model.zip';model.save(model_path)
     manifest={'sdk_version':SDK_VERSION,'engine_version':_core.ENGINE_VERSION,'build_id':_core.build_id(),
               'observation_schema_version':OBSERVATION_SCHEMA_VERSION,'action_schema_version':ACTION_SCHEMA_VERSION,
-              'reward_config':reward_config.to_dict(),'algorithm':'PPO','policy':'MlpPolicy','device':'cpu',
+              'reward_config':reward_config.to_dict(),'algorithm':'PPO','policy':'MlpPolicy','device':str(model.device),
+              'runtime':runtime_info(str(model.device)),
               'requested_timesteps':timesteps,'actual_timesteps':model.num_timesteps,'training_wall_seconds':elapsed,
               'training_seed':seed,'episode_seeds':env.used_seeds,'training_completed_episodes':env.completed,
               'training_categories':dict(Counter(e['category'] for e in env.completed)),
@@ -72,7 +76,7 @@ def train(*, out: str | Path, timesteps: int = 100000, seed: int = 0, fighter_a:
               'evaluation_seeds':list(evaluation_seeds),'opponent':opponent,'fighters':[fighter_a,fighter_b],'side':side,
               'hyperparameters':{'n_steps':rollout_steps,'batch_size':min(100,rollout_steps),'n_epochs':4,'learning_rate':3e-4}}
     _write_json(model_path.with_suffix('.manifest.json'),manifest)
-    reloaded=SB3PolicyAgent(str(model_path))
+    reloaded=SB3PolicyAgent(str(model_path),device=device)
     probe=MatchSession(fighter_a,fighter_b);observation=probe.reset(evaluation_seeds[0])[side]
     reloaded.reset(evaluation_seeds[0],{})
     original,_=model.predict(observation.vector,deterministic=True)
@@ -80,13 +84,14 @@ def train(*, out: str | Path, timesteps: int = 100000, seed: int = 0, fighter_a:
     reloaded.close();env.close()
     # Agent A keeps the learner's fighter identity when changing physical sides.
     assigned=(fighter_a,fighter_b) if side==0 else (fighter_b,fighter_a)
-    config={'agents':{'ppo':{'class':'ufc_env.agents:SB3PolicyAgent','checkpoint':str(model_path)},'opponent':opponent},
+    config={'agents':{'ppo':{'class':'ufc_env.agents:SB3PolicyAgent','checkpoint':str(model_path),'kwargs':{'device':device}},
+                      'opponent':opponent},
             'matchups':[{'agent_a':'ppo','agent_b':'opponent','fighters_a':[assigned[0]],'fighters_b':[assigned[1]]}],
             'seeds':list(evaluation_seeds),'side_swap':True,'rounds':3,'max_steps':max_steps,
             'record_traces':['m000000'],'reward':reward_config.to_dict()}
     evaluation=run_evaluation(config,out/'evaluation')
     manifest['evaluation_status']=evaluation['status'];manifest['evaluation_matches']=evaluation['completed_matches']
-    manifest['reload_verified']=True
+    manifest['reload_verified']=True; manifest['reload_device']=reloaded.device
     _write_json(out/'training_report.json',manifest)
     return manifest
 
@@ -103,11 +108,12 @@ def main(argv=None) -> int:
     p.add_argument('--opponent',type=_object);p.add_argument('--reward-config',type=_object,default={})
     p.add_argument('--eval-seeds',default='20000,20001');p.add_argument('--max-steps',type=int,default=14000)
     p.add_argument('--rollout-steps',type=int,default=500)
+    p.add_argument('--device',default='cpu',help='cpu (default), cuda or cuda:N; CUDA must be available, no fallback')
     a=p.parse_args(argv)
     result=train(out=a.out,timesteps=a.timesteps,seed=a.seed,fighter_a=a.fighter_a,fighter_b=a.fighter_b,side=a.side,
                  opponent=a.opponent,reward_config=RewardConfig(**a.reward_config),
-                 evaluation_seeds=tuple(map(int,a.eval_seeds.split(','))),max_steps=a.max_steps,rollout_steps=a.rollout_steps)
-    print(json.dumps({k:result[k] for k in ('actual_timesteps','training_wall_seconds','training_categories','evaluation_matches','evaluation_status')}))
+                 evaluation_seeds=tuple(map(int,a.eval_seeds.split(','))),max_steps=a.max_steps,rollout_steps=a.rollout_steps,device=a.device)
+    print(json.dumps({k:result[k] for k in ('actual_timesteps','training_wall_seconds','training_categories','evaluation_matches','evaluation_status','device')}))
     return 0 if result['evaluation_status']=='complete' else 1
 
 if __name__=='__main__': raise SystemExit(main())

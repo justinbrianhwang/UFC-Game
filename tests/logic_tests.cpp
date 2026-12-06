@@ -1,4 +1,4 @@
-#include "ReplayTrace.h"
+﻿#include "ReplayTrace.h"
 #include "ReplayStatus.h"
 #include "NativeController.h"
 #include "AIController.h"
@@ -24,6 +24,7 @@
 #include <iomanip>
 #include <exception>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -1726,6 +1727,82 @@ void run(const char* name, void (*test)()) {
 }
 }
 // --replay exit status: verified, mismatch, load failure, interruption, ordinary exit (v2.2.1).
+// Trace command floats: exact round trip of edge values, rejection of invalid text, and a checked-in
+// fixture that every C++ standard library must write byte-identically and read back bit-exactly
+// (the fixture was written by one standard library and is read by the others in CI/tests).
+static std::uint32_t floatBits(float v) { std::uint32_t b; std::memcpy(&b, &v, 4); return b; }
+static float bitsFloat(std::uint32_t b) { float v; std::memcpy(&v, &b, 4); return v; }
+static void traceFloatSerialization() {
+    const std::uint32_t edges[] = {
+        0x00000000u, 0x80000000u,              // +0, -0
+        0x00000001u, 0x80000001u,              // smallest subnormals
+        0x007FFFFFu, 0x00400000u,              // largest and a mid subnormal
+        0x00800000u, 0x80800000u,              // FLT_MIN
+        0x7F7FFFFFu, 0xFF7FFFFFu, 0x7F7FFFFEu, // FLT_MAX, -FLT_MAX, just below
+        0x3DCCCCCDu, 0x3EAAAAABu, 0x3F800001u, // 0.1f, 1/3, nextafter(1)
+        0xBF800000u, 0x3F7FFFFFu, 0x34000000u};// -1, nextbefore(1), 2^-23
+    FightTrace trace;
+    trace.header.engineVersion = "test"; trace.header.buildId = "float-edges"; trace.header.nativeSeed = 7;
+    trace.header.label = "float edge cases"; trace.header.metadataJson = "{}";
+    const int n = static_cast<int>(sizeof(edges) / sizeof(edges[0]));
+    for (int i = 0; i < n; ++i) {
+        TraceStep s; s.a.moveDir = bitsFloat(edges[i]); s.b.moveDir = bitsFloat(edges[n - 1 - i]);
+        s.a.attack = AttackType::Jab; s.b.guard = true; s.stateHash = UINT64_C(0x0123456789abcdef) + i;
+        trace.steps.push_back(s);
+    }
+    std::string error;
+    const auto temp = std::filesystem::temp_directory_path() / "ufc_float_edges.ufctrace";
+    CHECK(trace.save(temp.u8string(), &error));
+    FightTrace loaded;
+    CHECK(FightTrace::load(temp.u8string(), loaded, &error));
+    CHECK(loaded.steps.size() == trace.steps.size());
+    for (int i = 0; i < n && i < static_cast<int>(loaded.steps.size()); ++i) {
+        CHECK(floatBits(loaded.steps[i].a.moveDir) == edges[i]);           // bit-exact, keeps the sign of zero
+        CHECK(floatBits(loaded.steps[i].b.moveDir) == edges[n - 1 - i]);
+        CHECK(loaded.steps[i].stateHash == trace.steps[i].stateHash);
+    }
+    const auto readAll = [](const std::filesystem::path& p) {
+        std::ifstream in(p, std::ios::binary); std::ostringstream ss; ss << in.rdbuf(); return ss.str(); };
+    const std::string written = readAll(temp);
+
+    // checked-in fixture: identical bytes from this standard library, identical bits when read
+    const auto fixture = std::filesystem::u8path(UFC_SOURCE_DIR) / "tests" / "data" / "float_edge_cases.ufctrace";
+    if (envFlagSet("UFC_WRITE_FIXTURE")) {
+        std::filesystem::create_directories(fixture.parent_path());
+        CHECK(trace.save(fixture.u8string(), &error));
+    }
+    CHECK(std::filesystem::exists(fixture));
+    if (std::filesystem::exists(fixture)) {
+        CHECK(readAll(fixture) == written);
+        FightTrace fromFixture;
+        CHECK(FightTrace::load(fixture.u8string(), fromFixture, &error));
+        for (int i = 0; i < n && i < static_cast<int>(fromFixture.steps.size()); ++i)
+            CHECK(floatBits(fromFixture.steps[i].a.moveDir) == edges[i]);
+    }
+
+    // invalid numeric text in a command field is rejected (never parsed as some other value)
+    const auto body = written.find("---\n") + 4;
+    const auto tokenEnd = written.find(' ', body);
+    for (const char* bad : {"nan", "NaN", "inf", "-inf", "infinity", "1e39", "-1e39", "3.5e38", "abc", "0x1p-3",
+                            "1.0.0", "--1", "1e", "+", "0.5f"}) {
+        const std::string text = written.substr(0, body) + bad + written.substr(tokenEnd);
+        const auto badPath = std::filesystem::temp_directory_path() / "ufc_float_bad.ufctrace";
+        { std::ofstream out(badPath, std::ios::binary); out << text; }
+        FightTrace rejected;
+        const bool ok = FightTrace::load(badPath.u8string(), rejected, &error);
+        if (ok) std::cout << "  accepted invalid float text: " << bad << '\n';
+        CHECK(!ok);
+        std::filesystem::remove(badPath);
+    }
+    // non-finite commands are never written
+    for (float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                      -std::numeric_limits<float>::infinity()}) {
+        FightTrace invalid = trace; invalid.steps[0].a.moveDir = bad;
+        CHECK(!invalid.save(temp.u8string(), &error));
+    }
+    std::filesystem::remove(temp);
+}
+
 static void replayExitStatus() {
     {   // no --replay: the ordinary exit code passes through unchanged
         ReplayCompletion c;
@@ -1792,6 +1869,7 @@ static void replayExitStatus() {
 
 int main() {
     run("replay exit status: verified, mismatch, load failure, interruption", replayExitStatus);
+    run("trace floats: edge round trip, invalid text, cross-library fixture", traceFloatSerialization);
     run("SDK trace, isolation, seed mapping and controller reset", sdkNative);
     run("opponent habits, half-life, passive reads and special chains", opponentHabits);
     run("adaptive scaling, deterministic commands and masher counters", adaptiveControllers);

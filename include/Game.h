@@ -14,7 +14,7 @@
 #include <memory>
 #include <string>
 
-constexpr const char* kGameVersion = "2.2.1";
+constexpr const char* kGameVersion = "2.2.2";
 
 // Command-line options (see main.cpp).
 struct GameOptions {

@@ -140,6 +140,8 @@ endif()
 if(UFC_BUILD_TESTS)
 add_executable(logic_tests tests/logic_tests.cpp)
 target_link_libraries(logic_tests PRIVATE ufc_core)
+# fixtures under tests/data are found from any working directory
+target_compile_definitions(logic_tests PRIVATE UFC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 enable_testing()
 add_test(NAME logic_tests COMMAND logic_tests)

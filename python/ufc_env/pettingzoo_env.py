@@ -1,6 +1,8 @@
 """PettingZoo simultaneous-action ParallelEnv adapter."""
 from __future__ import annotations
 from copy import deepcopy
+from gymnasium.utils import seeding
+import numpy as np
 from pettingzoo import ParallelEnv
 from .core import MatchSession
 from .schema import action_space, observation_space
@@ -14,6 +16,7 @@ class UFCParallelEnv(ParallelEnv):
         self.render_mode = render_mode
         self.session = MatchSession(fighter_a, fighter_b, rounds, max_steps=max_steps, reward_config=reward_config)
         self.agents = []
+        self._np_random = None          # per-instance episode-seed generator, see reset()
         self.observation_spaces = {a: observation_space() for a in self.possible_agents}
         self.action_spaces = {a: action_space() for a in self.possible_agents}
 
@@ -21,11 +24,33 @@ class UFCParallelEnv(ParallelEnv):
     def action_space(self, agent): return self.action_spaces[agent]
 
     def reset(self, seed=None, options=None):
-        obs = self.session.reset(seed)
+        """Seeded episodes, with the same rules as ``UFCGymEnv.reset``.
+
+        ``reset(seed=n)`` plays episode seed ``n`` (explicit seeds, including 0, are unchanged) and
+        (re)initialises this environment's own episode-seed generator from ``n``. ``reset()`` without a
+        seed draws the next episode seed from that generator, so equal initial seeds and equal reset
+        schedules give equal episode sequences, and a later ``reset(seed=n)`` restarts the sequence.
+        An environment that was never seeded initialises its generator once from OS entropy. Each
+        instance owns its generator; instances never share random state. The episode seed actually
+        played is ``infos[agent]["seeds"]["root"]`` and ``episode_seed_source`` says where it came
+        from. ``MatchSession.reset(None)`` keeps its own "new random match" contract.
+        """
+        if seed is not None:
+            if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or not 0 <= seed < 2**64:
+                raise ValueError("seed must be an unsigned 64-bit integer or None")
+            self._np_random, _ = seeding.np_random(int(seed))
+            episode_seed, source = int(seed), "explicit"
+        else:
+            if self._np_random is None:
+                self._np_random, _ = seeding.np_random(None)
+            episode_seed = int(self._np_random.integers(0, 2**64, dtype=np.uint64))
+            source = "wrapper_rng"
+        obs = self.session.reset(episode_seed)
         self.agents = self.possible_agents.copy()
         for i, a in enumerate(self.agents): self.action_spaces[a].seed(self.session.seeds["policies"][i])
+        seeds = deepcopy(self.session.seeds); seeds["episode_seed_source"] = source
         return ({a: obs[i].vector.copy() for i, a in enumerate(self.agents)},
-                {a: {"seeds": deepcopy(self.session.seeds)} for a in self.agents})
+                {a: {"seeds": deepcopy(seeds)} for a in self.agents})
 
     def step(self, actions):
         if not self.agents:

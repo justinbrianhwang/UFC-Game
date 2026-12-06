@@ -1,7 +1,7 @@
 #pragma once
 #include <string>
 
-inline constexpr const char* kEngineVersion = "2.2.1";
+inline constexpr const char* kEngineVersion = "2.2.2";
 inline constexpr int kNativeApiVersion = 1;
 #ifndef UFC_GIT_DESCRIBE
 #define UFC_GIT_DESCRIBE "unknown"
