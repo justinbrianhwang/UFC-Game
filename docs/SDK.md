@@ -68,8 +68,11 @@ trace equivalence between different CPU architectures. Wheels remain GitHub arti
 packages. Install the downloaded wheel matching your interpreter and architecture:
 
 ```bash
-python -m pip install /path/to/downloaded/ufc_env-2.2.2.dev0-cp312-cp312-manylinux_2_28_x86_64.whl
+python -m pip install /path/to/downloaded/ufc_env-2.2.2.dev0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
 ```
+
+The verified Linux artifacts have both `manylinux_2_27` and `manylinux_2_28` compatibility tags;
+use the complete downloaded filename rather than removing one of those tags.
 
 ### Install from the release (Windows, PowerShell)
 

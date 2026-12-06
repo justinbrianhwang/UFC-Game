@@ -223,8 +223,34 @@ The first SDK matrix run exposed additional portability defects before the Pytho
   It still requires exactly one terminal reward, with a tight absolute tolerance of 1e-12 for that
   arithmetic check. Combat and reward calculations were not changed.
 
-The full local results above include these fixes. The latest PR checks provide the platform-run
-results; the initial failed matrix must not be cited as successful twelve-wheel validation.
+The full local results above include these fixes. The initial failed matrix is retained as evidence
+of the portability problems; it is not the successful twelve-wheel verification below.
+
+### Completed platform run
+
+Code commit `d0b961fb81d032167a560f657d11da4b39cce509` passed the complete
+[SDK workflow](https://github.com/justinbrianhwang/UFC-Game/actions/runs/47674869111).
+All twelve wheels were built from the same sdist and tested after installation outside the source
+checkout. The run contains the sdist and four platform-specific wheel artifact bundles.
+
+| Platform | Python | Installed-wheel pytest, each ABI | Native checks, each ABI |
+| --- | --- | --- | --- |
+| Windows x64 | 3.11, 3.12, 3.13 | 100 passed, 13 training tests deselected | 562,520 checks, zero failures |
+| manylinux_2_28 x86_64 | 3.11, 3.12, 3.13 | 100 passed, 13 training tests deselected | 562,520 checks, zero failures |
+| macOS Intel | 3.11, 3.12, 3.13 | 100 passed, 13 training tests deselected | 561,632 checks, zero failures |
+| macOS ARM64 | 3.11, 3.12, 3.13 | 100 passed, 13 training tests deselected | 561,632 checks, zero failures |
+
+Native totals include looped simulation assertions; they are not counts of independent test cases.
+Linux wheels have both `manylinux_2_27_x86_64` and `manylinux_2_28_x86_64` tags after auditwheel repair.
+Final macOS wheel tags are `macosx_11_0_x86_64` and `macosx_11_0_arm64`.
+
+The Windows Python 3.11 Unicode editable job also passed: UTF-8 mode disabled, system locale cp1252,
+ASCII/CP949/CP1252 `.pth` decoding, import from outside the checkout and a real simulation step.
+This is not a claim that the Windows system locale itself was changed to CP949.
+
+The same code commit's [Linux graphical replay workflow](https://github.com/justinbrianhwang/UFC-Game/actions/runs/47674869118)
+passed all five actual-process cases again, including a normal window-close interruption returning 4.
+Later documentation-only changes record these completed runs without changing the tested code.
 
 CI execution results are recorded separately from the workflow configuration. In particular, a
 macOS wheel test is not a Windows-to-ARM64 bitwise replay equivalence claim, and a skipped CUDA test
