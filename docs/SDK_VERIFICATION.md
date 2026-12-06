@@ -19,7 +19,7 @@ fights), *steps* (1/60 s control steps), *timesteps* (RL training).
 | `ufc_env-2.3.0.tar.gz` (sdist) | Windows | `823b903` | scikit-build-core 1.1.2 via the in-tree backend |
 | wheels cp311 / cp312 / cp313 `win_amd64` | Windows | the sdist | MSVC 19.50 (VS 2022), Python 3.11.6 / 3.12.16 (uv) / 3.13 |
 | wheels cp311 / cp312 `linux_x86_64` | Ubuntu 24.04 | the sdist | GCC 13.3.0, glibc 2.39 (not manylinux) |
-| game `UFC_Championship.exe`, `trace_verify.exe` | Windows | `823b903`, clean build directory | MSVC 19.50, static runtime |
+| game `UFC_Championship.exe`, `trace_verify.exe` | Windows | `823b903`, clean build directory | MSVC 19.44 (VS 2022 generator default toolset), static runtime |
 | game from the Ubuntu package (`run.sh`) | Ubuntu 24.04 | fresh extract of the package | GCC 13.3.0 |
 
 Not built: manylinux_2_28 wheels (no container runtime available on this machine; downloading a tool to
