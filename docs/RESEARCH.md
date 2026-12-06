@@ -268,3 +268,24 @@ the fixed control dt; changing dt during recording is rejected before stepping.
 reset clears a recording and refreshes its header. Legacy seed zero remains
 random; SDK explicit seeds use SplitMix64 (increment then finalizer), low 32 bits,
 with zero replaced by 0x6d2b79f5. No combat RNG algorithm is replaced.
+
+## Live control, parallel runs and local tooling (v2.3.0)
+
+- **Live control:** `src/LiveServer.cpp` hosts sessions of the same `FightEnv` behind a local protocol
+  ([PROTOCOL.md](PROTOCOL.md)); the game's `--live` mode is that server plus a renderer of the session's
+  authoritative state ([LIVE_SIMULATION.md](LIVE_SIMULATION.md)). Simultaneous action semantics are the
+  same as in `MatchSession`: both sides' commands for step t come from the same pre-action state and are
+  applied together in one `FightEnv::step`. Server-side `native:*` controllers are the privileged
+  reference AI; external clients see only the public observation.
+- **Parallel evaluation and vectorized training:** [PARALLEL_SIMULATION.md](PARALLEL_SIMULATION.md). The
+  canonical schedule (ids, pairs, gameplay ids, seeds) is independent of the worker count.
+- **Model registry** ([MODEL_REGISTRY.md](MODEL_REGISTRY.md)) and **dashboard**
+  ([EXPERIMENT_DASHBOARD.md](EXPERIMENT_DASHBOARD.md)): local JSON and self-contained HTML.
+- **Research runs never touch player data:** the SDK, the live server and `ufc-eval` do not read or
+  write the game profile or career records; the game in `--live` or `--replay` mode does not record
+  fights in the profile.
+- **Reproducibility scope:** results are identical within a build for the same seeds and actions, across
+  worker counts and between the in-process and live interfaces (tested). Across operating systems and
+  compilers, traces recorded with MSVC replayed with every state hash matching under GCC for the builds in
+  [SDK_VERIFICATION.md](SDK_VERIFICATION.md); this is observed, not guaranteed for other compilers, CPUs or
+  GPUs.
