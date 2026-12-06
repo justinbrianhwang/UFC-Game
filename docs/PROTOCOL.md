@@ -41,11 +41,11 @@ connection is closed. A connection that sends no `hello` within 10 s is closed (
 | `hello` | any | `protocol` (= 1), `client` (name, optional) | server, `engine_version`, `build_id`, schema versions, `control_dt`, `max_message_bytes`, `recording` |
 | `ping` | any | | `{}` |
 | `sessions` | any | | list of session summaries (never tokens) |
-| `create` | any | `fighter_a`, `fighter_b` (roster 0..7), `rounds` (1..5, default 3), `max_steps` (default 20000), `controllers` (two of `"external"`, `"native:<Easy\|Normal\|Hard\|Champion>[:adaptive]"`), `names` (display names), `claim` (which external sides the creator controls, default both), `record` | `session`, `owner_token`, `side_tokens`, `controllers` |
+| `create` | any | `fighter_a`, `fighter_b` (roster 0..7), `rounds` (1..5, default 3), `max_steps` (default 20000), `controllers` (two of `"external"`, `"native:<Easy\|Normal\|Hard\|Champion>[:adaptive]"`), `names` (display names), `claim` (which external sides the creator controls, default both), `record`; at least one controller must be external | `session`, `owner_token`, `side_tokens`, `controllers` |
 | `attach` | any | `session`, `token`, `name` | `role` (`owner` / `side`), `sides`, `summary` |
 | `reset` | owner | `session`, `seed` (uint64, **required**, 0 allowed), `policy_seeds` (two uint64, optional) | `step` = 0, `observation`, `hash`, `seeds`, `stats`, `category` |
 | `step` | side controller | `session`, `step`, `actions` (`{"0": command}` and/or `{"1": command}`) | `transition` (when the step has been applied), `replayed` |
-| `observe` | any | `session` | summary, `observation`, `hash`, `stats`, `result` |
+| `observe` | any | `session` | summary, `observation`, `hash`, `stats`, `result`, `seeds` (after the first reset) |
 | `pause` / `resume` | owner | `session` | `paused` |
 | `save_trace` | owner | `session` | `trace` (file name in the server's trace directory), `steps` |
 | `close` | owner | `session` | `trace` (if one was saved) |
@@ -55,9 +55,12 @@ connection is closed. A connection that sends no `hello` within 10 s is closed (
 `create` returns an **owner token** and one **side token** per external side. Tokens are 128-bit random
 values from the operating system; the server never logs them or writes them to traces. The creating
 connection is the owner and, unless `claim` says otherwise, controls all external sides. Another
-connection takes a side with `attach` and that side's token (or the owner role with the owner token).
-A side can be controlled by only one connection at a time (`side_in_use`). Rights belong to the
-connection: requests do not repeat the token.
+connection takes a side with `attach` and that side's token. Attaching with the owner token restores
+the owner role and those sides the creator claimed that nobody else holds at that moment; it never
+takes a side from another connection. A side can be controlled by only one connection at a time
+(`side_in_use`). Rights belong to the connection: requests do not repeat the token. A rejected
+`attach` changes nothing. A client that attaches to a running session adopts its current state with
+`observe` (the Python client does this in `attach()` and `LiveMatch.sync()`).
 
 ### Seeds
 
@@ -92,7 +95,7 @@ independent of inference time, network delay or rendering.
 | `step == t`, valid | stored; answered when the step is applied |
 | same side, same action, `step == t`, before the step is applied | treated as a duplicate; answered too, applied once |
 | same side, different action, `step == t` | `conflict` |
-| `step == t - 1` with exactly the actions that produced `t` (a network retry) | the cached transition, `replayed: true`; nothing is applied |
+| `step == t - 1` with exactly the actions that produced `t` (a network retry), from the connection controlling those sides | the cached transition, `replayed: true`; nothing is applied |
 | `step == t - 1` with other actions, or `step < t - 1` | `stale_step` |
 | `step > t` | `future_step` |
 | episode over | `episode_over` (the retry of the final step is still answered from the cache) |

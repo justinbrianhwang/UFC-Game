@@ -98,7 +98,8 @@ token = match.side_tokens[1]                  # give this to the other program
 other = SimulationClient(port=8765).attach(match.id, token, name="model B")
 ```
 
-The owner calls `reset`; each program then submits its own side's actions with `step`. A step is applied
+The owner calls `reset`; the other program calls `match.sync()` to adopt the started episode (it gets the
+observations and the episode seeds), then each program submits its own side's actions with `step`. A step is applied
 only when both actions for that step have arrived; both were computed from the same pre-action state,
 so neither side gains anything by answering first.
 
