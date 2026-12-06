@@ -68,18 +68,26 @@ def _windows_children(parent_pid: int) -> list[int]:
     return pids
 
 
-def _close_child(parent_pid: int) -> int:
-    """Close windows of direct children (ufc-watch -> game)."""
-    total = 0
+def _children(pid: int) -> list[int]:
     if sys.platform == "win32":
-        pids = _windows_children(parent_pid)
-    else:
-        try:
-            pids = [int(p) for p in Path(f"/proc/{parent_pid}/task/{parent_pid}/children").read_text().split()]
-        except OSError:
-            pids = []
-    for pid in pids:
-        total += request_close(pid)
+        return _windows_children(pid)
+    try:
+        return [int(p) for p in Path(f"/proc/{pid}/task/{pid}/children").read_text().split()]
+    except OSError:
+        return []
+
+
+def _close_child(parent_pid: int) -> int:
+    """Close windows of descendants (ufc-watch -> game; on Windows a venv python.exe is itself a
+    launcher, so the game can be a grandchild)."""
+    total, queue, seen = 0, [parent_pid], set()
+    while queue:
+        pid = queue.pop()
+        if pid in seen: continue
+        seen.add(pid)
+        for child in _children(pid):
+            total += request_close(child)
+            queue.append(child)
     return total
 
 

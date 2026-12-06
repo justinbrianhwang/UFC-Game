@@ -132,7 +132,7 @@ class SimulationClient:
             except socket.timeout as exc:
                 raise TimeoutError("No response from the simulation server") from exc
             if not chunk:
-                self.closed = True
+                self.close()
                 raise ConnectionError("The simulation server closed the connection")
             self._buffer += chunk
         line, self._buffer = self._buffer.split(b"\n", 1)
@@ -183,10 +183,10 @@ class SimulationClient:
         return self.request("sessions")["sessions"]
 
     def close(self) -> None:
-        if not self.closed:
-            self.closed = True
-            try: self._sock.close()
-            except OSError: pass
+        """Close the connection (also after the server dropped it); safe to call more than once."""
+        self.closed = True
+        try: self._sock.close()
+        except OSError: pass
 
     def __enter__(self): return self
     def __exit__(self, *exc): self.close()
