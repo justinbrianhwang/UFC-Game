@@ -138,7 +138,7 @@ class SB3PolicyAgent(NoopAgent):
             import torch
             devices = [self.device.index] if self.device.type == 'cuda' else []
             # fork_rng always preserves the CPU generator; include the selected CUDA generator too.
-            with torch.random.fork_rng(devices=devices, device_type='cuda'):
+            with torch.random.fork_rng(devices=devices):
                 torch.set_rng_state(self.rng_state)
                 if self.cuda_rng_state is not None:
                     torch.cuda.set_rng_state(self.cuda_rng_state, self.device)

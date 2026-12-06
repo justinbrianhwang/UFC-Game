@@ -24,9 +24,11 @@ _JSON_FILES = ("manifest.json", "source_manifest.json", "correction.json", "summ
 _JSONL_FILES = ("matches.jsonl", "excluded_duplicates.jsonl")
 _TRACE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.ufctrace\Z")
 _TRACE_REFERENCE = re.compile(r"traces/[A-Za-z0-9][A-Za-z0-9_.-]*\.ufctrace\Z")
+# A slash after a closing parenthesis can continue a relative identifier, such
+# as Clang's compiler version followed by /macOS/ref; it does not start a path.
 _ABSOLUTE_PATH = re.compile(
     r"(?i)(?:\bfile:[/\\]|(?<![\w])[a-z]:[/\\]|"
-    r"(?<![:/\\])(?:\\\\|//)[^/\\\s]+[/\\]|(?<![\w:/\\])/(?:[^\s]|$))"
+    r"(?<![:/\\])(?:\\\\|//)[^/\\\s]+[/\\]|(?<![\w:/\\)])/(?:[^\s]|$))"
 )
 _RAW_CONFIG_MARKER = "[raw configuration omitted; see sanitized config]"
 _ERROR_MARKER = "[error text omitted from shared export]"
@@ -199,6 +201,7 @@ def export_results(source_dir: str | Path, out_dir: str | Path) -> dict:
         target.write_bytes(data)
         report["exported_files"][name] = {"sha256": _sha256(data), "bytes": len(data)}
 
+    stage = "metadata"
     try:
         summary = None
         for name in _JSON_FILES:
@@ -215,6 +218,7 @@ def export_results(source_dir: str | Path, out_dir: str | Path) -> dict:
                                           "config_is_sanitized_reference": True,
                                           "source_file_sha256": _sha256(data)}
             write(name, _json_bytes(value))
+        stage = "match_rows"
         for name in _JSONL_FILES:
             if not (source / name).exists() and not (source / name).is_symlink():
                 continue
@@ -222,13 +226,16 @@ def export_results(source_dir: str | Path, out_dir: str | Path) -> dict:
             if not all(isinstance(row, dict) for row in rows):
                 raise ValueError("Evaluation rows must contain JSON objects")
             write(name, b"".join((json.dumps(row, ensure_ascii=True, allow_nan=False) + "\n").encode("utf-8") for row in rows))
+        stage = "match_csv"
         if (source / "matches.csv").exists() or (source / "matches.csv").is_symlink():
             write("matches.csv", _csv_bytes(read("matches.csv"), sanitizer))
+        stage = "summary"
         if (source / "summary.md").exists() or (source / "summary.md").is_symlink():
             read("summary.md")  # Preserve its source hash, never its unstructured text.
         if summary is not None:
             write("summary.md", b"# Shared evaluation summary\n\nDerived metadata; original simulation results preserved.\n\n```json\n"
                   + _json_bytes(summary) + b"```\n")
+        stage = "trace_directory"
         traces = source / "traces"
         if traces.is_symlink():
             raise ValueError("Trace directory must not be a symbolic link")
@@ -239,14 +246,14 @@ def export_results(source_dir: str | Path, out_dir: str | Path) -> dict:
                 if not _TRACE_NAME.fullmatch(path.name):
                     continue
                 name = "traces/" + path.name
+                stage = "trace_header"
                 data = _trace_bytes(read(name), sanitizer)
                 write(name, data)
                 # The native parser checks counts, commands and hash syntax without
                 # replaying the fight or changing any command/hash bytes.
-                try:
-                    _core.TracePlayer(str(staging / name))
-                except Exception:
-                    raise ValueError("Invalid trace; no shared export was created") from None
+                stage = "trace_validation"
+                _core.TracePlayer(str(staging / name))
+        stage = "export_report"
         report["redactions"] = sanitizer.counts
         report["raw_config_source_sha256"] = sorted(set(sanitizer.config_hashes))
         report["notes"] = ["Original engine and run provenance are retained; this export did not rerun matches.",
@@ -254,6 +261,7 @@ def export_results(source_dir: str | Path, out_dir: str | Path) -> dict:
                            "Raw configuration text, error messages, archives, weights and unknown files are omitted.",
                            "Absolute-path sanitization is not a detector for every secret in arbitrary user-authored text."]
         (staging / "export_report.json").write_bytes(_json_bytes(report))
+        stage = "publish"
         removed_empty_destination = out.exists()
         if removed_empty_destination:
             out.rmdir()  # Only an empty destination can be replaced.
@@ -264,8 +272,11 @@ def export_results(source_dir: str | Path, out_dir: str | Path) -> dict:
                 out.mkdir()
             raise
         return report
-    except (OSError, ValueError, TypeError, UnicodeError):
-        raise ValueError("Unable to export results safely; input and destination were not modified") from None
+    except (OSError, ValueError, TypeError, UnicodeError, RuntimeError) as exc:
+        # The stage and exception class help diagnose failures without exposing
+        # the original exception message, which may contain private paths.
+        raise ValueError("Unable to export results safely; input and destination were not modified "
+                         f"(stage={stage}, error={type(exc).__name__})") from None
     finally:
         if staging.exists():
             shutil.rmtree(staging)

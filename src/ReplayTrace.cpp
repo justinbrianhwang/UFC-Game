@@ -38,9 +38,21 @@ void command(std::ostream& out, const FighterCommand& c) {
         << int(c.attack) << ' ' << c.special << ' ';
 }
 void command(std::istream& in, FighterCommand& c) {
+    std::string movement;
     int fast, guard, slip, duck, has, attack, special;
-    require(bool(in >> c.moveDir >> fast >> guard >> slip >> duck >> has >> attack >> special), "Malformed command");
-    require(std::isfinite(c.moveDir), "Nonfinite movement");
+    require(bool(in >> movement >> fast >> guard >> slip >> duck >> has >> attack >> special), "Malformed command");
+    // libc++ can set failbit when extracting a valid subnormal directly into a
+    // float. Parse in double precision, then round once to the recorded float.
+    const double parsed = number<double>(movement);
+    require(std::isfinite(parsed), "Nonfinite movement");
+    const float largest = std::numeric_limits<float>::max();
+    const double max = largest;
+    const double overflow = max + (max - double(std::nextafter(largest, 0.0f))) / 2;
+    require(std::abs(parsed) < overflow, "Movement outside float range");
+    // The writer's 9-digit decimal for FLT_MAX is slightly above its exact value.
+    // Values below the overflow midpoint still round to FLT_MAX; avoid an
+    // out-of-range floating conversion when handling that interval.
+    c.moveDir = std::abs(parsed) > max ? std::copysign(largest, parsed) : static_cast<float>(parsed);
     for (int b : {fast, guard, slip, duck, has, special}) require(b == 0 || b == 1, "Invalid boolean");
     require(attack >= 0 && attack < int(AttackType::Count), "Invalid attack");
     c.fastStep = fast != 0; c.guard = guard != 0; c.slip = slip != 0; c.duck = duck != 0;

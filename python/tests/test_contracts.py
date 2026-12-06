@@ -20,7 +20,11 @@ def test_natural_win_single_terminal_reward_and_damage():
         if t.terminated:
             terminal_rewards.append(t.rewards[0]-expected)
     assert s.category=='natural'
-    assert terminal_rewards==[1. if s.raw.winner==0 else -1. if s.raw.winner==1 else 0.]
+    # Removing the floating-point shaping term can leave a one-ULP remainder.
+    # Keep the exact single-terminal-delivery check, with a tight numeric tolerance.
+    assert len(terminal_rewards)==1
+    assert terminal_rewards[0]==pytest.approx(1. if s.raw.winner==0 else -1. if s.raw.winner==1 else 0.,
+                                             rel=0,abs=1e-12)
     assert s.returns[0]==pytest.approx(damage_return+terminal_rewards[0])
     assert s.stats[0]['damage_dealt']==s.stats[1]['damage_taken']
     if s.raw.round==1 and s.raw.fighters[1].health==0:
@@ -49,7 +53,8 @@ def test_damage_healing_and_overkill_semantics():
     assert env.stats(1)['damage_taken']==damage
 
 
-@pytest.mark.parametrize('corruption', ['truncate','count','nan_move','bad_bool','bad_attack','extra','schema','negative_seed'])
+@pytest.mark.parametrize('corruption', ['truncate','count','nan_move','huge_move','negative_huge_move',
+                                      'bad_bool','bad_attack','extra','schema','negative_seed'])
 def test_trace_parser_rejects_corruption(tmp_path,corruption):
     env=_core.FightEnv(0,1);env.reset(1);env.start_recording()
     env.step(_core.FighterCommand(),_core.FighterCommand())
@@ -57,8 +62,10 @@ def test_trace_parser_rejects_corruption(tmp_path,corruption):
     lines=text.splitlines();index=lines.index('---')+1
     if corruption=='truncate':lines=lines[:-1]
     elif corruption=='count':lines[-1]='END 2'
-    elif corruption in ('nan_move','bad_bool','bad_attack'):
-        parts=lines[index].split(); field,value={'nan_move':(0,'nan'),'bad_bool':(1,'2'),'bad_attack':(6,'11')}[corruption]
+    elif corruption in ('nan_move','huge_move','negative_huge_move','bad_bool','bad_attack'):
+        parts=lines[index].split()
+        field,value={'nan_move':(0,'nan'),'huge_move':(0,'1e100'),'negative_huge_move':(0,'-1e100'),
+                     'bad_bool':(1,'2'),'bad_attack':(6,'11')}[corruption]
         parts[field]=value;lines[index]=' '.join(parts)
     elif corruption=='extra':lines.append('extra')
     elif corruption=='schema':lines[0]='UFCTRACE 99'
@@ -106,11 +113,13 @@ def test_base_import_does_not_load_training_stack():
 
 def test_low_level_trace_snapshot_float_bits_and_readonly_observation(tmp_path):
     env=_core.FightEnv(0,1);env.reset(1);env.start_recording('float round trip','{}')
-    values=[np.float32(-0.),np.nextafter(np.float32(0),np.float32(1)),np.finfo(np.float32).max,np.float32(.123456789)]
+    smallest=np.nextafter(np.float32(0),np.float32(1))
+    values=[np.float32(-0.),smallest,-smallest,np.finfo(np.float32).max,
+            -np.finfo(np.float32).max,np.float32(.123456789)]
     for value in values:
         cmd=_core.FighterCommand();cmd.moveDir=float(value);env.step(cmd,_core.FighterCommand())
     snapshot=env.trace()
-    assert snapshot['header']['native_seed']==1 and len(snapshot['steps'])==4
+    assert snapshot['header']['native_seed']==1 and len(snapshot['steps'])==len(values)
     snapshot['steps'][0]['a'].moveDir=1
     assert np.signbit(env.trace()['steps'][0]['a'].moveDir)
     path=tmp_path/'float.ufctrace';env.save_trace(str(path))

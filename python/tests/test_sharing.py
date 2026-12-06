@@ -17,7 +17,7 @@ def _write_json(path, value):
 
 
 def _snapshot(directory):
-    return {str(path.relative_to(directory)): path.read_bytes()
+    return {path.relative_to(directory).as_posix(): path.read_bytes()
             for path in directory.rglob("*") if path.is_file() and not path.is_symlink()}
 
 
@@ -243,3 +243,40 @@ def test_publish_failure_restores_empty_destination(result_run, tmp_path, monkey
     assert _snapshot(source) == before
     assert out.is_dir() and list(out.iterdir()) == []
     assert not list(tmp_path.glob(".ufc-export-*"))
+    assert "stage=publish, error=PermissionError" in str(error.value)
+
+
+@pytest.mark.parametrize("build_id", [
+    "GCC-14.2.1 20250110 (Red Hat 14.2.1-9)/Linux/unknown",
+    "Clang-17.0.0 (clang-1700.0.13.3)/macOS/unknown",
+    "MSVC-1944/Windows/v2.2.2.dev0",
+])
+def test_compiler_build_identifiers_are_not_absolute_paths(result_run, tmp_path, build_id):
+    source, _, _, _ = result_run
+    trace = source / "traces/m000000.ufctrace"
+    original_lines = trace.read_bytes().splitlines(keepends=True)
+    trace.write_bytes(b"".join(b"build_id=" + build_id.encode() + b"\n"
+                               if line.startswith(b"build_id=") else line for line in original_lines))
+    manifest = json.loads((source / "manifest.json").read_text())
+    manifest["build_id"] = build_id
+    _write_json(source / "manifest.json", manifest)
+    out = tmp_path / "shared"
+    export_results(source, out)
+    assert json.loads((out / "manifest.json").read_text())["build_id"] == build_id
+    exported_trace = out / "traces/m000000.ufctrace"
+    assert b"build_id=" + build_id.encode() + b"\n" in exported_trace.read_bytes()
+    assert _core.replay_and_verify(str(exported_trace))["verified"]
+
+
+def test_real_absolute_path_in_trace_provenance_is_rejected(result_run, tmp_path):
+    source, _, _, _ = result_run
+    trace = source / "traces/m000000.ufctrace"
+    lines = trace.read_bytes().splitlines(keepends=True)
+    trace.write_bytes(b"".join(b"build_id=Clang (source=/home/private/build)/macOS/unknown\n"
+                               if line.startswith(b"build_id=") else line for line in lines))
+    out = tmp_path / "shared"
+    with pytest.raises(ValueError) as error:
+        export_results(source, out)
+    assert "stage=trace_header" in str(error.value)
+    assert "/home/private" not in str(error.value)
+    assert not out.exists()

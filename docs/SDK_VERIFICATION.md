@@ -185,10 +185,11 @@ scikit-build-core 1.1.2 and pybind11 3.1.0. The wheel was installed into a separ
 | Check | Result |
 | --- | --- |
 | Native `logic_tests`, fresh build | 41 groups, 562,520 checks, zero failures |
-| New seeding/export/selection/packaging regressions against the new installed wheel | 37 passed, warnings treated as errors |
-| Full non-training SDK suite copied outside the checkout, installed wheel, warnings as errors | 94 passed, 14 training tests deselected |
-| Full SDK suite including CPU training, installed wheel, warnings as errors | 106 passed, 2 CUDA tests skipped because hardware is unavailable |
+| New seeding/export/selection/packaging regressions against the new installed wheel | 41 passed within the full suite, warnings treated as errors |
+| Full non-training SDK suite copied outside the checkout, installed wheel, warnings as errors | 100 passed, 14 training tests deselected |
+| Full SDK suite including CPU training, installed wheel, warnings as errors | 112 passed, 2 CUDA tests skipped because hardware is unavailable |
 | Unicode-path editable install from an extracted sdist, new interpreter outside checkout, UTF-8 mode off | Import, simulation step and `.pth` decoding passed on Linux |
+| Installed-only CLI: init, plan, two complete matches, export, replay both shared traces | Both matches ended naturally; each exported trace verified all 816 steps |
 
 The full training check used Torch 2.15.0+cpu and Stable-Baselines3 2.9.2. External pytest-plugin
 autoloading was disabled to keep unrelated environment plugins out of the suite. Actual
@@ -206,6 +207,24 @@ separate Windows 3.11 job runs a real Unicode-path editable installation with `P
 Xvfb. `tools/check_replay_linux.py` checks exit 0 for a verified replay, 3 for a changed state hash,
 2 for invalid input, 4 for interruption via a normal X11 `WM_DELETE_WINDOW` request, and 0 for
 an ordinary game closed the same way. Forced termination is used only for failed-test cleanup.
+
+The first [Linux graphical process run](https://github.com/justinbrianhwang/UFC-Game/actions/runs/47674030241)
+passed all five cases: verified 0, mismatch 3, load failure 2, interrupted 4 and ordinary exit 0.
+The first SDK matrix run exposed additional portability defects before the Python 3.12/3.13 builds:
+
+- libc++ rejected valid subnormal movements during float extraction. Trace parsing now reads the
+  decimal in double precision and rounds into the float range, including the writer's decimal for
+  FLT_MAX. Positive/negative subnormals and maxima round-trip; out-of-range inputs remain rejected.
+- Compiler descriptions ending in parentheses were mistaken for local paths by the sharing
+  exporter. GCC Red Hat, AppleClang and MSVC provenance now have explicit regression coverage.
+- Windows test paths mixed short/long aliases or backslashes/POSIX separators. The verification
+  helpers now compare canonical paths and use portable manifest keys.
+- One reward assertion compared a value after floating-point subtraction with exact equality.
+  It still requires exactly one terminal reward, with a tight absolute tolerance of 1e-12 for that
+  arithmetic check. Combat and reward calculations were not changed.
+
+The full local results above include these fixes. The latest PR checks provide the platform-run
+results; the initial failed matrix must not be cited as successful twelve-wheel validation.
 
 CI execution results are recorded separately from the workflow configuration. In particular, a
 macOS wheel test is not a Windows-to-ARM64 bitwise replay equivalence claim, and a skipped CUDA test

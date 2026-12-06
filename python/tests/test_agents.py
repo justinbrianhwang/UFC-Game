@@ -34,7 +34,7 @@ def test_sb3_save_reload(tmp_path):
     torch.set_num_threads(1)
     from ufc_env.gym_env import UFCGymEnv
     env=UFCGymEnv(max_steps=64, opponent=ScriptedAgent())
-    model=sb3.PPO('MlpPolicy',env,n_steps=32,batch_size=32,n_epochs=1,seed=31,verbose=0)
+    model=sb3.PPO('MlpPolicy',env,n_steps=32,batch_size=32,n_epochs=1,seed=31,device='cpu',verbose=0)
     model.learn(64)
     path=tmp_path/'model.zip';model.save(path)
     manifest={'observation_schema_version':1,'action_schema_version':1,'reward_config':RewardConfig().to_dict()}

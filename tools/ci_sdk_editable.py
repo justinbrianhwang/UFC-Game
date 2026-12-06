@@ -47,7 +47,7 @@ for p in pths:
     data.decode('ascii')
     data.decode('cp949')
     data.decode('cp1252')
-assert pathlib.Path(ufc_env.__file__).resolve().is_relative_to(pathlib.Path(sys.argv[1]))
+assert pathlib.Path(ufc_env.__file__).resolve().is_relative_to(pathlib.Path(sys.argv[1]).resolve())
 s = MatchSession(0, 1, agents=(ScriptedAgent(), NativeAIAgent('Easy')))
 s.reset(seed=0)
 s.step()

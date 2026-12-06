@@ -474,6 +474,8 @@ library versions. `CUBLAS_WORKSPACE_CONFIG` is recorded without being overwritte
 require an appropriate value for a particular strict CUDA operation. CPU execution and the missing
 CUDA error path are tested locally. The two actual-CUDA tests skip with an explicit reason when
 hardware is absent; those skips are not successful GPU checks.
+SB3 may display its performance advisory for PPO with an MLP on a GPU; CUDA availability does not
+imply that this small policy trains faster than on a CPU.
 
 `SB3PolicyAgent(checkpoint=...)` requires the adjacent `.manifest.json` (or explicit
 manifest path), validates observation/action schema versions, spaces and reward

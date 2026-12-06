@@ -15,6 +15,14 @@ from ufc_env.core import MatchSession
 
 pytestmark = pytest.mark.train
 
+# SB3 emits this performance advisory for every GPU MlpPolicy construction/reload. Keep it
+# visible in CUDA tests even under -W error; every other warning still follows the strict policy.
+_SB3_GPU_MLP_ADVISORY = (
+    r'default:^You are trying to run PPO on the GPU, but it is primarily intended to run on the CPU '
+    r'when not using a CNN policy \(you are using ActorCriticPolicy which should be a MlpPolicy\)\.'
+    r':UserWarning:^stable_baselines3\.common\.on_policy_algorithm$'
+)
+
 
 @pytest.fixture(scope='module')
 def torch():
@@ -152,6 +160,7 @@ def test_failed_stochastic_prediction_restores_global_rng(torch, cpu_checkpoint,
         agent.close(); session.close()
 
 
+@pytest.mark.filterwarnings(_SB3_GPU_MLP_ADVISORY)
 def test_cuda_training_checkpoint_reload_and_evaluation(torch, training_example, tmp_path):
     if not torch.cuda.is_available():
         pytest.skip('CUDA hardware is unavailable; no GPU training was executed')
@@ -172,6 +181,7 @@ def test_cuda_training_checkpoint_reload_and_evaluation(torch, training_example,
         gpu_agent.close(); cpu_agent.close()
 
 
+@pytest.mark.filterwarnings(_SB3_GPU_MLP_ADVISORY)
 def test_cuda_stochastic_agents_preserve_global_rng_and_private_sequences(torch, cpu_checkpoint):
     if not torch.cuda.is_available():
         pytest.skip('CUDA hardware is unavailable; no GPU inference was executed')
