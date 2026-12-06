@@ -139,7 +139,9 @@ within one build; bitwise equality across operating systems and compilers is obs
 ## Limitations
 
 - Local only: loopback TCP, no remote hosting or authentication beyond session tokens.
-- One step per round trip: a live match is slower than in-process simulation (see the measured numbers in
-  [SDK_VERIFICATION.md](SDK_VERIFICATION.md)); use `ufc-eval` or the Gymnasium environments for bulk work.
+- One step per round trip: a live match is slower than in-process simulation. Measured with
+  `tools/live_throughput.py` (scripted agent vs native Hard, one client): Windows 11 2,494 steps/s live vs
+  4,868 in-process; Ubuntu 24.04 (WSL2) 3,095 vs 6,028 - still about 40-50 times real time. Use `ufc-eval`
+  or the Gymnasium environments for bulk work.
 - The game window shows the most recently active session; other sessions run normally but are not drawn.
 - The game window has no in-window controls for sessions; pause/reset/close come from the owning client.

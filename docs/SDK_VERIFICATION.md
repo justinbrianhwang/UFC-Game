@@ -1,9 +1,151 @@
 # SDK verification record
 
 This record separates test cases, C++ checks, simulation bouts, training timesteps,
-and replay steps. Commands were executed in the repository on Windows x64 with the
-prepared `.venv-sdk`; no network access was used. Viewer source changes visible in
-the shared working tree belong to the parallel front-end work, not this SDK task.
+and replay steps, and states for every release what was executed, mocked, configured or not run.
+Newest release first; the v2.2.0 and v2.2.1 sections are historical records and are kept unchanged.
+
+## v2.3.0 release candidate verification
+
+Local release candidate, **not published**. Code commit `823b903` (later commits change only docs and one
+test, see the end of this section). Everything below was executed on one laptop (Intel Core i5-1235U,
+12 logical CPUs, 31.7 GB RAM): Windows 11 (build 26300) and Ubuntu 24.04 under WSL2 with WSLg. Counts
+are separated by kind: *test cases* (pytest), *checks* (C++ `CHECK` assertions), *matches* (simulated
+fights), *steps* (1/60 s control steps), *timesteps* (RL training).
+
+### Builds
+
+| Artifact | Built on | From | Toolchain |
+|---|---|---|---|
+| `ufc_env-2.3.0.tar.gz` (sdist) | Windows | `823b903` | scikit-build-core 1.1.2 via the in-tree backend |
+| wheels cp311 / cp312 / cp313 `win_amd64` | Windows | the sdist | MSVC 19.50 (VS 2022), Python 3.11.6 / 3.12.16 (uv) / 3.13 |
+| wheels cp311 / cp312 `linux_x86_64` | Ubuntu 24.04 | the sdist | GCC 13.3.0, glibc 2.39 (not manylinux) |
+| game `UFC_Championship.exe`, `trace_verify.exe` | Windows | `823b903`, clean build directory | MSVC 19.50, static runtime |
+| game from the Ubuntu package (`run.sh`) | Ubuntu 24.04 | fresh extract of the package | GCC 13.3.0 |
+
+Not built: manylinux_2_28 wheels (no container runtime available on this machine; downloading a tool to
+export the official image was not permitted here), macOS wheels (no macOS machine), Linux cp313.
+These are configured in `pyproject.toml` / `.github/workflows/wheels.yml` (manual trigger only, never run).
+
+### Automated tests (execution)
+
+| Suite | Where | Result |
+|---|---|---|
+| C++ `logic_tests` (43 groups) | Windows MSVC, release build | 562,664 checks, 0 failures |
+| C++ `logic_tests` | Ubuntu GCC 13.3 | 562,664 checks, 0 failures |
+| pytest, release wheel in a fresh venv, tests copied outside the source tree, `-m "not train" -W error` | Windows py3.11 / 3.12 / 3.13 | 107 passed, 1 skipped (needs torch), 5 deselected (training) - each |
+| same | Ubuntu py3.11 / 3.12 | 106 passed, 2 skipped (needs torch; needs `examples/`), 5 deselected - each |
+| pytest full suite with SB3 | Windows py3.11, torch 2.15.0 CPU, SB3 2.9.2 (editable install of `823b903`) | 113 passed |
+| pytest full suite with SB3 | Ubuntu py3.12, torch 2.15.0 CPU, SB3 2.9.2, release wheel | 113 passed |
+| pytest full suite, **oldest allowed versions** (torch 2.0.1 CPU, SB3 2.4.0, gymnasium 1.0.0, pettingzoo 1.24.0, numpy 1.26.4) | Windows py3.11, release wheel | 113 passed (after the test fix noted below; before it: 112 passed, 1 failed - the test passed `num_cycles` to PettingZoo 1.24's `parallel_seed_test`, which does not accept it) |
+| path-sensitive tests with pytest's temporary directory given as an 8.3 short path (`1C4992~1\...`) | Windows py3.11 | 17 passed |
+
+What the new tests cover, by area (the C++ group `liveProtocol` and the Python files `test_live.py`,
+`test_v222_stabilization.py`, `test_v230_features.py`):
+
+- **Live protocol:** handshake, protocol mismatch, malformed JSON, non-object request, unknown op, oversized
+  line (connection closed), invalid actions, `not_external`, stale / future / conflicting steps,
+  duplicate submissions applied once, retry returning the cached transition, terminal sessions,
+  pause / resume, ownership and tokens (wrong token, side in use, owner reattach without taking another
+  client's side), rejected attach changing nothing, native-only sessions refused, disconnect without
+  substitution, reattach, reattach timeout, action timeout (and none after the submitter disconnects),
+  client timeout without advancing, server shutdown with the partial trace saved and verified,
+  non-loopback bind refused, the `ufc-server` CLI.
+- **Consistency of three interfaces** (same configuration and action sequence): direct C++ `FightEnv` +
+  `NativeController` vs the protocol, step by step through a natural finish (C++ test); `MatchSession`
+  vs the live client for seeds 0 and 42 (all per-step hashes, rewards, returns, statistics, category,
+  result); two external models on two connections vs `MatchSession`; a live-recorded trace vs a
+  `MatchSession`-recorded trace (identical command and hash lines) and direct C++ `trace_verify` on it.
+  No difference was found, so no tolerance is used anywhere.
+- **Parallel execution:** 1 vs 2 workers (identical rows apart from latency, identical summaries,
+  traces verify), worker count bounds, a worker process killed by a plug-in (only its matches fail,
+  all other rows present and in order), `KeyboardInterrupt` with 1 and 2 workers (status interrupted,
+  the file is an exact prefix of the schedule, no remaining worker processes).
+- **Vectorized environments:** Gymnasium `SyncVectorEnv` vs a single environment (episode returns equal,
+  final observations equal, the reset step carries no reward, independent seed streams); episode return
+  vs the reward formula on the final statistics; SB3 `DummyVecEnv` and `SubprocVecEnv` training.
+- **PettingZoo seeding:** equal sequences, seed 0, reseeding, interleaved instances, entropy for an
+  unseeded instance, `parallel_api_test`, `parallel_seed_test`, `MatchSession.reset(None)` unchanged.
+- **Evaluation:** `plan` uses the run's schedule, gameplay selectors survive renumbering, legacy selectors
+  and clear errors, `init` outside the repository, checkpoint identity by content, combat aggregates,
+  `compute_summary` purity.
+- **Export:** paths of every supported kind removed, source untouched, summaries reproduced from the copy,
+  trace bodies byte-identical and verified, weights / binaries / unknown formats / symbolic links
+  excluded, no mapping of original paths in the report.
+- **Registry and dashboard:** register / update / validate (tampered checkpoint detected) / remove without
+  deleting files, registry models in an evaluation, offline HTML (no scripts, no external URLs), loopback
+  server.
+- **Devices:** device string validation; `cuda` / `cuda:0` raise `DeviceUnavailable` on this machine (no
+  CUDA). Stochastic inference uses a private RNG and leaves the global Torch RNG unchanged (CPU).
+- **Trace floats:** ±0, subnormals, values near `FLT_MAX` round-trip bit-exactly; NaN/Inf/overflow/
+  hexadecimal/garbled text rejected; the checked-in fixture written by MSVC is written byte-identically and
+  read bit-exactly by GCC (both runs above).
+
+### Real processes (execution, not mocked)
+
+| Check | Windows 11 (release exe) | Ubuntu 24.04 WSLg (GCC build; package build) |
+|---|---|---|
+| replay exit codes with the game: verified 0, load failure 2, mismatch 3, window closed mid-replay 4 (normal close request: `WM_CLOSE` / `WM_DELETE_WINDOW`, never a kill), ordinary session closed 0 | all pass | all pass |
+| the same through `ufc-watch --wait` (0, 2, 3, 4) | all pass | all pass |
+| live viewer: Python agent vs server-side native Hard in the game window, full recorded match (4,431 steps) | identical to the headless server; trace verifies | identical; trace verifies |
+| live viewer: a 1.5 s policy delay at step 600 | step 600 and fight clock 7.99996 s unchanged | same |
+| live viewer: window closed mid-match | client sees the disconnect, game exits 0, partial trace (300 steps) verifies and matches the client's hashes | same |
+| Windows-recorded live trace replayed by the GCC build (`trace_verify` and the game) | - | 4,431 / 4,431 verified, same final hash |
+| Ubuntu package: fresh extract, `run.sh --build-only`, `--replay ... --replay-exit` | - | builds; replay verified, exit 0; live viewer check passes with the packaged binary |
+
+`ufc-watch --wait` is also covered by mocked unit tests (`test_contracts.py`); the table above is the real
+process.
+
+### Compatibility (execution)
+
+- v2.2.0 example traces: 5 / 5 verify with 2.3.0 (Windows).
+- v2.2.0 PPO checkpoint: loads; reproduces 6 / 6 of its v2.2.0 evaluation matches (Windows).
+- v2.2.1 corrected reference configuration, seed 20000 (128 matches), run with 2.3.0 and 4 workers:
+  128 / 128 matches found by gameplay id and identical to the corrected v2.2.0 rows.
+- First-match example from each fresh Windows wheel environment: side 1 KO after 2,512 steps, the same as
+  v2.2.0 and v2.2.1; its trace verifies.
+- Gymnasium automatic-reset sequence for seed 123: `[123, 12587170189557361101, 992822559630912803, ...]`,
+  the same as recorded for v2.2.1.
+
+### Installation paths (execution)
+
+- sdist → wheel → fresh venv → tests from outside the source tree: Windows 3.11, 3.12, 3.13; Ubuntu 3.11,
+  3.12 (tables above). From each fresh Windows environment also: `ufc-eval init`, `plan`, `run --workers 2`
+  on the generated starter configuration (4 matches, complete).
+- Editable install, Windows, Python 3.11.6, cp949, UTF-8 mode off, checkout path with Hangul and a space:
+  install, import from another directory, first match, a new module and an edited module visible without
+  reinstalling, uninstall (`.pth` and hook removed, interpreter still starts), reinstall, and a regular
+  (non-editable) install of the same tree - all pass. Before the fix the interpreter of that environment
+  failed to start (`UnicodeDecodeError: 'cp949' codec can't decode ...` in `site.addpackage`).
+
+### Offline operation (execution)
+
+`tools/offline_check.py --with-training` on Windows (Python 3.11): a Python audit hook in every process
+(including the server and the evaluation workers) refuses non-loopback connections and name lookups.
+The sanity probe (`example.org`) was refused; then local server + Python agent live match with recording,
+parallel evaluation (2 workers), training (128 timesteps) and reloading a local SB3 policy on the CPU,
+registry, dashboard (file and 127.0.0.1 server) and export all succeeded with **zero** refused attempts.
+
+### Measurements (execution)
+
+Parallel evaluation throughput, live protocol overhead and vectorized PPO timings are in
+[PARALLEL_SIMULATION.md](PARALLEL_SIMULATION.md) and [LIVE_SIMULATION.md](LIVE_SIMULATION.md). In every
+benchmark run all 128 matches completed with no failures or truncations and the rows equalled the
+1-worker rows apart from timing fields.
+
+### Not executed
+
+- manylinux_2_28 build, `auditwheel` repair and an install on a glibc 2.28 system.
+- macOS x86_64 and arm64 builds and tests (SDK; there is no macOS game package).
+- Linux CPython 3.13.
+- Any CUDA run: no NVIDIA GPU. Only the error path (CUDA requested, unavailable) was executed.
+- The GitHub Actions workflow (written, never run).
+- Human keyboard/gamepad playtesting (out of scope).
+
+### Commits after `823b903`
+
+Documentation, `tools/live_throughput.py`, and the PettingZoo-1.24-compatible call in
+`test_pettingzoo_official_checks`. The released sdist/wheels are from `823b903`; the sdist therefore
+contains the test file before that fix (the wheels contain no tests).
 
 ## v2.2.0 (historical)
 

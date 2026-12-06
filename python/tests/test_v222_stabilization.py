@@ -82,7 +82,9 @@ def test_pettingzoo_unseeded_instance_uses_entropy_once():
 def test_pettingzoo_official_checks():
     from pettingzoo.test import parallel_api_test, parallel_seed_test
     env = _pz(); parallel_api_test(env, num_cycles=20); env.close()
-    parallel_seed_test(lambda: UFCParallelEnv(max_steps=20), num_cycles=20)
+    import inspect                                         # num_cycles exists from PettingZoo 1.25 on
+    kwargs = {'num_cycles': 20} if 'num_cycles' in inspect.signature(parallel_seed_test).parameters else {}
+    parallel_seed_test(lambda: UFCParallelEnv(max_steps=20), **kwargs)
 
 
 def test_matchsession_reset_none_contract_unchanged():
