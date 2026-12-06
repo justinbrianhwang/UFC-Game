@@ -17,10 +17,10 @@ The ordinary game has `UFC_BUILD_PYTHON=OFF` and does not require Python.
 
 | Platform | Python | Wheel on the release page | Tested in a fresh virtual environment |
 |---|---|---|---|
-| Windows 10/11 x64 | 3.11 | `ufc_env-2.2.0-cp311-cp311-win_amd64.whl` | install + 41 SDK tests |
-| Windows 10/11 x64 | 3.13 | `ufc_env-2.2.0-cp313-cp313-win_amd64.whl` | install + 41 SDK tests |
-| Ubuntu 24.04 x86_64 | 3.11 | `ufc_env-2.2.0-cp311-cp311-linux_x86_64.whl` | install + 41 SDK tests |
-| Ubuntu 24.04 x86_64 | 3.12 | `ufc_env-2.2.0-cp312-cp312-linux_x86_64.whl` | install + 41 SDK tests, + 2 training tests with SB3 |
+| Windows 10/11 x64 | 3.11 | `ufc_env-2.2.0-cp311-cp311-win_amd64.whl` | install + 42 SDK tests, + 2 training tests with SB3 |
+| Windows 10/11 x64 | 3.13 | `ufc_env-2.2.0-cp313-cp313-win_amd64.whl` | install + 42 SDK tests |
+| Ubuntu 24.04 x86_64 | 3.11 | `ufc_env-2.2.0-cp311-cp311-linux_x86_64.whl` | install + 42 SDK tests |
+| Ubuntu 24.04 x86_64 | 3.12 | `ufc_env-2.2.0-cp312-cp312-linux_x86_64.whl` | install + 42 SDK tests, + 2 training tests with SB3 |
 | other (source) | 3.11+ | `ufc_env-2.2.0.tar.gz` (sdist) | the wheels above were built from this sdist |
 
 The Linux wheels are plain `linux_x86_64` wheels built with GCC 13 on Ubuntu 24.04 (glibc 2.39);
@@ -319,6 +319,12 @@ A partial final JSONL record can be ignored on summarize, with that fact recorde
 A hard kill/power loss can leave status running; Ctrl+C recovery was exercised by
 an injected KeyboardInterrupt test, not a manual console signal.
 
+**Before sharing results:** `manifest.json` and the `metadata=` line of recorded traces store the
+paths you used, for example the absolute path of a checkpoint, which can contain your user name.
+Review or rewrite them before publishing. Trace metadata is not part of the per-step hashes, so
+editing it does not affect replay verification (the example results bundle on the release page was
+published this way, with paths rewritten to `<repo>/...`).
+
 ## Training and frozen policies
 
 Executed CPU run:
@@ -425,9 +431,10 @@ An earlier 100,000-timestep run with the terminal reward only (`runs/ppo_easy_10
 |---|---|---|
 | C++ regression + SDK native tests (`logic_tests`) | Windows MSVC, Ubuntu GCC 13.3 | 40 groups, 562,504 assertions, 0 failures |
 | `balance_sim --quick` | Windows | 2,176 simulated bouts, none capped |
-| SDK pytest, installed wheel in a fresh venv, `-m "not train"` | Windows py3.11, py3.13; Ubuntu 24.04 py3.11, py3.12 | all passed on each (see the release notes for the exact count) |
-| SDK pytest incl. SB3 training integration | Windows py3.11 (`.venv-sdk`), Ubuntu py3.12 | all passed |
+| SDK pytest, installed release wheel in a fresh venv, `-m "not train" -W error` | Windows py3.11, py3.13; Ubuntu 24.04 py3.11, py3.12 | 42 passed, 2 deselected, on each of the four |
+| SDK pytest incl. SB3 training integration | Windows py3.11, Ubuntu py3.12 | 44 passed on each |
 | Replay of a Windows-recorded trace on Linux wheels | Ubuntu py3.11 and py3.12 | 2,512 / 2,512 state hashes matched |
+| Replay of a Linux-recorded trace on Windows (wheel and game viewer) | Windows py3.13, game | 2,031 / 2,031 matched; `ufc-watch --wait` exit code 0 |
 | Game viewer replay (`--replay --replay-exit`) | Windows | 2,512 / 2,512 steps verified, exit code 0 |
 
 The pytest suite covers: native C++ vs Python stepping with identical commands (a natively generated
@@ -441,9 +448,9 @@ are different units and are reported separately.
 
 ### Reproducibility scope
 
-- Tested: identical observation hashes for the same seed and commands within one build; a trace
-  recorded with the Windows MSVC build replayed with matching hashes on the Ubuntu GCC 13.3 build;
-  the game's renderer replaying a trace without changing it.
+- Tested: identical observation hashes for the same seed and commands within one build; traces
+  recorded with the Windows MSVC build replayed with matching hashes on the Ubuntu GCC 13.3 build and
+  vice versa; the game's renderer replaying a trace without changing it.
 - Not promised: bitwise equality on other compilers, CPU architectures, future engine versions or
   different control frequencies; GPU training reproducibility; identical wall-clock latencies.
 - Policies: SB3 inference is deterministic in evaluation (`deterministic=True`); training itself was

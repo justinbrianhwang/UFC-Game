@@ -131,3 +131,26 @@ To produce a viewer-ready trace from Python, run `examples/first_match.py`, or c
 then `env.save_trace(path)`. Claude's viewer can use TracePlayer::stepOnce unchanged.
 `ufc-watch TRACE --game PATH_TO_EXE` passes `--replay` and honors UFC_GAME. Front-end
 files and the pre-existing build/ and build-linux/ directories were not edited here.
+
+## Release verification (v2.2.0 artifacts)
+
+Performed after the SDK milestones above, on the release commit `a601baf` (the wheels report
+`build_id` `.../v2.2.0-a601baf`; later commits only changed documentation).
+
+| Step | Environment | Result |
+| --- | --- | --- |
+| sdist build (`python -m build --sdist`), 90 files, no assets/PDF/non-English names | Windows, Python 3.11 | ok |
+| Wheels built from that sdist (`pip wheel --no-deps sdist`) | Windows py3.11, py3.13; Ubuntu 24.04 py3.11, py3.12 (GCC 13.3) | 4 wheels |
+| Fresh venv + `pip install <wheel> pytest`, tests copied outside the checkout, `pytest -m "not train" -W error` | each of the 4 | 42 passed, 2 deselected |
+| Full suite incl. SB3 training integration | Windows py3.11, Ubuntu py3.12 | 44 passed |
+| `ufc-eval replay` of a Windows-recorded trace | Ubuntu py3.11, py3.12 | 2,512/2,512 hashes verified |
+| `ufc-eval replay` + game viewer (`ufc-watch --wait`) of a Linux-recorded trace | Windows py3.13 + game | 2,031/2,031 verified, exit code 0 |
+| Game viewer `--replay --replay-exit` | Windows | 2,512/2,512 steps verified, exit code 0 |
+| C++ `logic_tests` | Windows MSVC (game build) | 40 groups, 562,504 checks, 0 failures |
+| Reference benchmark `examples/benchmark_reference.toml` | Windows py3.11 | 672 matches, all natural |
+| PPO 1,000,000 timesteps + held-out evaluation, generalization config | Windows py3.11, CPU | see docs/SDK.md (40/40 vs Easy in the training pairing; 0/10 vs Hard and vs the scripted agent) |
+
+Fixed during release verification: Windows `os.replace` PermissionError on result files (retry),
+viewer start-up while the menu fade was running, a C++ test writing a fixture into the working
+directory, and the pytest suite now registers its marker in `conftest.py` so it runs outside the
+repository. `ufc-watch` gained `--speed`, `--exit-when-done` and `--wait`.
