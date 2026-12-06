@@ -124,7 +124,7 @@ def test_interrupted_run_keeps_valid_rows_and_cleans_up(tmp_path, workers):
     ids = [r['id'] for r in rows]
     assert len(ids) == len(set(ids)) and all(r['root_seed'] != 13 for r in rows)
     order = [j['id'] for j in schedule(c)]
-    assert [i for i in order if i in ids] == ids                     # schedule order, no duplicates
+    assert ids == order[:len(ids)]                                    # an exact prefix of the schedule (no gaps)
     assert json.loads((tmp_path / 'run' / 'manifest.json').read_text())['completed_matches'] == len(rows)
     assert (tmp_path / 'run' / 'summary.json').is_file()
     assert not multiprocessing.active_children()

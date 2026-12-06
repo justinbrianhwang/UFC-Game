@@ -110,12 +110,11 @@ def test_two_external_models_on_two_connections(server):
         obs = m_left.reset(5)
         result = {}
         def run_right():
-            agent = ScriptedAgent(cadence=22); agent.reset(policy_seeds_for(5)[1], {})
-            o = m_right.observe()
+            agent = ScriptedAgent(cadence=22)
+            observation = m_right.sync()['fighter_1']          # adopt the episode the owner started
+            assert m_right.seeds['root'] == 5
+            agent.reset(m_right.seeds['policies'][1], {})
             step = 0
-            from ufc_env.schema import encode_observation
-            observation = encode_observation(o['observation'], 1, m_right.fighters)
-            m_right.raw = o['observation']; m_right.stats = o['stats']; m_right.step_index = o['step']; m_right.category = 'running'
             while not m_right.done:
                 t = m_right.step({'fighter_1': agent.act(observation)})
                 observation = t.observations['fighter_1']; step += 1
@@ -337,3 +336,65 @@ def test_server_cli_starts_and_reports_port(tmp_path):
     bad = subprocess.run([sys.executable, '-m', 'ufc_env.server', '--host', '0.0.0.0', '--port', '0'],
                          capture_output=True, text=True, timeout=30)
     assert bad.returncode == 2 and 'loopback' in bad.stderr
+
+
+# ------------------------------------------------------------------ review findings (2.3.0)
+
+def test_rejected_attach_changes_nothing(server):
+    with _client(server) as a, _client(server) as b, _client(server) as c:
+        m = a.create_match(claim=(True, False))
+        with pytest.raises(ProtocolError) as e:
+            b.request('attach', session=m.id, token=m.side_tokens[1], name=123)
+        assert e.value.code == 'bad_request'
+        assert [x for x in a.sessions() if x['session'] == m.id][0]['attached'] == [True, False]
+        assert c.attach(m.id, m.side_tokens[1]).sides == (1,)          # still free for a valid attach
+
+
+def test_owner_reattach_keeps_other_clients_side(server):
+    a = _client(server)
+    m = a.create_match(claim=(True, False))
+    with _client(server) as b:
+        mb = b.attach(m.id, m.side_tokens[1])
+        owner_token = m.owner_token
+        a.close(); time.sleep(0.3)
+        with _client(server) as a2:
+            again = a2.attach(m.id, owner_token)
+            assert again.owner and again.sides == (0,)                   # side 1 stays with b
+            again.reset(3)
+            assert mb.sync() is not None and mb.seeds['root'] == 3
+            done = {}
+            t = threading.Thread(target=lambda: done.setdefault('b', mb.step({'fighter_1': {}})))
+            t.start(); again.step({'fighter_0': {}}); t.join(timeout=20)
+            assert done['b'].info['step'] == 1
+
+
+def test_native_only_sessions_are_refused(server):
+    with _client(server) as c:
+        with pytest.raises(ProtocolError) as e:
+            c.create_match(controllers=('native:Easy', 'native:Hard'))
+        assert e.value.code == 'bad_request'
+
+
+def test_disconnected_submitter_does_not_trigger_action_timeout():
+    with LocalServer(port=0, action_timeout=0.5, reattach_timeout=30) as s:
+        a, b = _client(s), _client(s)
+        m = a.create_match(claim=(True, False))
+        mb = b.attach(m.id, m.side_tokens[1])
+        m.reset(1); mb.sync()
+        b._send({'id': 99, 'op': 'step', 'session': m.id, 'step': 0,
+                                  'actions': {'1': {'moveDir': 0.0, 'fastStep': False, 'guard': False, 'slip': False,
+                                                    'duck': False, 'hasAttack': False, 'attack': 0, 'special': False}}})
+        time.sleep(0.2); b.close()                                         # submitted, then dropped
+        time.sleep(1.2)                                                    # longer than the action timeout
+        state = a.request('observe', session=m.id)
+        assert state['category'] == 'running' and state['step'] == 0       # no failure, nothing applied
+        a.close()
+
+
+def test_retry_of_another_sides_step_is_unauthorized(server):
+    with _client(server) as a, _client(server) as b:
+        m = a.create_match(controllers=('external', 'native:Easy'))
+        m.reset(2); m.step({'fighter_0': {}})
+        with pytest.raises(ProtocolError) as e:
+            b.request('step', **m._last_request)
+        assert e.value.code == 'unauthorized'

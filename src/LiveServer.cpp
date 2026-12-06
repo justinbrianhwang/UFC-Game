@@ -315,7 +315,10 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
         }
         if (const json::Value* r = req.find("record"); r && !r->isNull()) s->record = r->asBool();
         if (s->record && options_.traceDir.empty()) reject("recording_disabled", "Start the server with a trace directory to record");
+        if (!s->controllers[0].external && !s->controllers[1].external)
+            reject("bad_request", "At least one controller must be \"external\" (a client advances the match)");
         s->id = "s" + std::to_string(nextSession_++);
+        for (int i = 0; i < 2; ++i) s->ownerClaims[i] = s->controllers[i].external && claim[i];
         s->ownerToken = randomToken(); s->ownerConn = conn; s->createdAt = now;
         json::Value sideTokens = json::Value::array(), controllers = json::Value::array();
         for (int i = 0; i < 2; ++i) {
@@ -337,14 +340,14 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
     LiveSession& s = session(req);
     if (op == "attach") {
         const std::string token = shortString(&field(req, "token"), "token");
+        const std::string name = shortString(req.find("name"), "name");    // validated before any change
         json::Value sides = json::Value::array();
         if (token == s.ownerToken) {
+            // the owner role plus the sides the creator claimed, as far as nobody else holds them now
             if (s.ownerConn >= 0 && s.ownerConn != conn) reject("side_in_use", "The session owner is connected elsewhere");
-            for (int i = 0; i < 2; ++i)
-                if (s.controllers[i].external && s.sideConn[i] >= 0 && s.sideConn[i] != conn)
-                    reject("side_in_use", "Side " + std::to_string(i) + " is controlled by another connection");
             s.ownerConn = conn;
-            for (int i = 0; i < 2; ++i) if (s.controllers[i].external) { s.sideConn[i] = conn; sides.push(json::Value::integer(i)); }
+            for (int i = 0; i < 2; ++i)
+                if (s.ownerClaims[i] && (s.sideConn[i] < 0 || s.sideConn[i] == conn)) { s.sideConn[i] = conn; sides.push(json::Value::integer(i)); }
             body.set("role", json::Value::string("owner"));
         } else {
             int side = -1;
@@ -354,8 +357,7 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
             s.sideConn[side] = conn; sides.push(json::Value::integer(side));
             body.set("role", json::Value::string("side"));
         }
-        if (const json::Value* n = req.find("name"); n && !n->isNull())
-            for (const auto& v : sides.items()) s.controllers[v.asInt()].name = shortString(n, "name");
+        if (!name.empty()) for (const auto& v : sides.items()) s.controllers[v.asInt()].name = name;
         bool complete = s.ownerConn >= 0;
         for (int i = 0; i < 2; ++i) complete &= !s.controllers[i].external || s.sideConn[i] >= 0;
         if (complete) s.detachedSince = -1;
@@ -370,6 +372,14 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
         body.set("hash", json::Value::string(hex64(hashObservation(o))));
         json::Value stats = json::Value::array(); stats.push(statsJson(*s.env, 0)); stats.push(statsJson(*s.env, 1));
         body.set("stats", stats); body.set("result", resultJson(s.env->match().result()));
+        if (s.episode > 0) {
+            json::Value seeds = json::Value::object(), policies = json::Value::array();
+            policies.push(json::Value::unsignedInteger(s.policySeeds[0])); policies.push(json::Value::unsignedInteger(s.policySeeds[1]));
+            seeds.set("root", json::Value::unsignedInteger(s.rootSeed));
+            seeds.set("native", json::Value::integer(FightEnv::nativeSeedFor(s.rootSeed)));
+            seeds.set("policies", policies);
+            body.set("seeds", seeds);
+        }
         return body;
     }
     // everything below changes the session and is reserved for the owner connection, except step
@@ -389,8 +399,11 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
         }
         // a retry of the request that produced the current state returns the cached transition
         if (requested == s.step - 1 && !s.lastTransition.empty()) {
+            for (int side : sides)
+                if (!s.controllers[side].external || s.sideConn[side] != conn)
+                    reject("unauthorized", "This connection does not control side " + std::to_string(side));
             bool same = true;
-            for (int side : sides) same &= canonical[side] == s.lastCanonical[side] && s.controllers[side].external;
+            for (int side : sides) same &= canonical[side] == s.lastCanonical[side];
             if (!same) reject("stale_step", "Step " + std::to_string(requested) + " was already applied with different actions");
             deferred = false;
             json::Value b = json::Value::object();
@@ -561,15 +574,19 @@ void LiveProtocol::connectionClosed(int conn, double now, std::vector<LiveOutgoi
         }
         s.waiters.erase(std::remove_if(s.waiters.begin(), s.waiters.end(), [&](const LiveSession::Waiter& w) { return w.conn == conn; }),
                         s.waiters.end());
+        if (!s.pending[0] && !s.pending[1]) s.stepStartedAt = -1;   // no step in progress any more
         if (touched && s.detachedSince < 0) s.detachedSince = now;
     }
     (void)out;
 }
 
 void LiveProtocol::tick(double now, std::vector<LiveOutgoing>& out) {
-    for (auto& [conn, c] : conns_)
-        if (!c.hello && now - c.openedAt > options_.handshakeTimeout)
-            out.push_back({conn, errorResponse(json::Value(), "handshake_timeout", "No hello received"), true});
+    for (auto it = conns_.begin(); it != conns_.end();) {
+        if (!it->second.hello && now - it->second.openedAt > options_.handshakeTimeout) {
+            out.push_back({it->first, errorResponse(json::Value(), "handshake_timeout", "No hello received"), true});
+            it = conns_.erase(it);   // reported once; the transport closes the connection
+        } else ++it;
+    }
     std::vector<std::string> remove;
     for (auto& [id, sp] : sessions_) {
         LiveSession& s = *sp;
@@ -610,6 +627,7 @@ struct LiveServer::Client {
     SocketHandle socket = kInvalidSocket;
     std::string in, out;
     bool closing = false;
+    double closingSince = -1;           // a closing client gets 5 s to read its last message
 };
 
 double LiveServer::monotonicSeconds() {
@@ -716,7 +734,8 @@ void LiveServer::deliver(std::vector<LiveOutgoing>& out) {
             dead.push_back(id); break;
         }
         if (c.out.size() > (16u << 20)) dead.push_back(id);          // a client that never reads
-        else if (c.closing && c.out.empty()) dead.push_back(id);
+        else if (c.closing && (c.out.empty() || (c.closingSince >= 0 && monotonicSeconds() - c.closingSince > 5.0))) dead.push_back(id);
+        else if (c.closing && c.closingSince < 0) c.closingSince = monotonicSeconds();
     }
     std::vector<LiveOutgoing> more;
     for (int id : dead) dropClient(id, more);

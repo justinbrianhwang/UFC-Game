@@ -48,6 +48,7 @@ struct LiveSession {
     std::array<std::string, 2> sideTokens;
     int ownerConn = -1;
     std::array<int, 2> sideConn{-1, -1};
+    std::array<bool, 2> ownerClaims{false, false};   // external sides the creator claimed (owner reattach)
     std::unique_ptr<FightEnv> env;
     std::array<std::unique_ptr<NativeController>, 2> natives;
     std::string category = "created";   // created | running | natural | truncated | failed | closed

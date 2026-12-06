@@ -176,8 +176,10 @@ class SimulationClient:
         if name is not None: fields["name"] = name[:64]
         r = self.request("attach", **fields)
         summary = r["summary"]
-        return LiveMatch(self, session, tuple(summary["fighters"]), tuple(summary["controllers"]), tuple(r["sides"]),
-                         owner=r["role"] == "owner", max_steps=summary["max_steps"], reward_config=reward_config)
+        match = LiveMatch(self, session, tuple(summary["fighters"]), tuple(summary["controllers"]), tuple(r["sides"]),
+                          owner=r["role"] == "owner", max_steps=summary["max_steps"], reward_config=reward_config)
+        match.sync()
+        return match
 
     def sessions(self) -> list[dict]:
         return self.request("sessions")["sessions"]
@@ -281,6 +283,21 @@ class LiveMatch:
                                     terminated, truncated, info)
         self.last_transition = transition
         return transition
+
+    def sync(self) -> dict[str, AgentObservation] | None:
+        """Adopt the session's current state (after ``attach`` or after another client reset it).
+
+        Returns the current observations, or None before the first reset. Rewards of this client are
+        accumulated from here on (``returns`` restarts at 0 when a new episode is adopted)."""
+        state = self.observe()
+        new_episode = state.get("seeds") != (self.seeds or None) or state["step"] < self.step_index
+        self.raw, self.stats = state["observation"], state["stats"]
+        self.step_index, self.category = state["step"], state["category"]
+        if new_episode:
+            self.seeds = state.get("seeds") or {}
+            self.returns = [0.0, 0.0]; self.last_transition = None; self._last_request = None
+        self._result = state["result"] if state["category"] not in ("created", "running") else {}
+        return self._observations() if state["category"] != "created" else None
 
     def observe(self) -> dict:
         r = self.client.request("observe", session=self.id)

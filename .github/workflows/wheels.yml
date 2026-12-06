@@ -1,0 +1,61 @@
+# Builds and tests the SDK wheels for the 12 target combinations with cibuildwheel:
+#   CPython 3.11 / 3.12 / 3.13  x  Windows x64, manylinux_2_28 x86_64, macOS x86_64, macOS arm64.
+# Configuration only: this workflow has never been run. It starts only manually (workflow_dispatch)
+# and uses GitHub's free standard hosted runners; it uploads build artifacts to the workflow run
+# (no release, no PyPI). See docs/SDK.md "Platform support" for what was verified locally.
+name: sdk-wheels
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sdist:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install build
+      - run: python -m build --sdist --outdir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  wheels:
+    needs: sdist
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022          # Windows x64 (MSVC)
+          - os: ubuntu-24.04          # manylinux_2_28 x86_64 container, auditwheel repair
+          - os: macos-13              # macOS x86_64 (Intel runner)
+          - os: macos-14              # macOS arm64 (Apple Silicon runner)
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4     # tests and pyproject settings; wheels are built from the sdist
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - name: Build and test wheels from the sdist
+        uses: pypa/cibuildwheel@v2.22.0
+        with:
+          package-dir: dist/ufc_env-2.3.0.tar.gz
+          output-dir: wheelhouse
+        env:
+          UFC_GIT_DESCRIBE: ${{ github.sha }}
+      - name: Show external library dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install auditwheel
+          for w in wheelhouse/*.whl; do auditwheel show "$w"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl

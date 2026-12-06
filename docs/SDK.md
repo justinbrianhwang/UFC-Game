@@ -1,54 +1,94 @@
-# Python Agent SDK 2.2.1
+# Python Agent SDK 2.3.0
 
 This is an unofficial, non-commercial research and education platform. It is not
 endorsed by UFC, Zuffa, TKO, or any athlete. Apache-2.0 covers original code, not
 third-party names, likenesses, trademarks, photos, or assets. See README and NOTICE.
 The Python SDK contains no assets and never reads or writes the game profile.
 
+Everything in this SDK runs on your own computer: simulation, training, inference, evaluation, the
+live server and the dashboard. No account, API key, hosted service, paid GPU or upload is involved,
+and nothing is sent anywhere (see "Offline use" below).
+
+New in 2.3.0 (each has its own guide): live control of a running match from Python, also watched in
+the game window ([LIVE_SIMULATION.md](LIVE_SIMULATION.md), [PROTOCOL.md](PROTOCOL.md)); parallel
+evaluation and vectorized training ([PARALLEL_SIMULATION.md](PARALLEL_SIMULATION.md)); a local model
+registry ([MODEL_REGISTRY.md](MODEL_REGISTRY.md)); an offline experiment dashboard
+([EXPERIMENT_DASHBOARD.md](EXPERIMENT_DASHBOARD.md)). Included stabilization work (prepared as 2.2.2,
+not released separately): seeded PettingZoo resets, editable installs from non-ASCII paths,
+`ufc-eval plan` / `init`, stable `gameplay:` trace selectors, `ufc-eval export`, explicit CPU/CUDA devices.
+
 ## Installation and build
 
 Python 3.11 or newer is required. The base package depends on NumPy, Gymnasium and
-PettingZoo. Torch and Stable-Baselines3 are only needed for the `train` extra.
+PettingZoo. Torch and Stable-Baselines3 are only needed for the `train` extra
+(`stable-baselines3>=2.4`, `torch>=2.0`; the oldest allowed combination was tested, see below).
 The combat implementation is the C++17 `ufc_core`; Python does not implement combat.
 The SDK needs no raylib, window, display server, audio device, or game installation.
 The ordinary game has `UFC_BUILD_PYTHON=OFF` and does not require Python.
 
-### Supported and tested platforms (v2.2.1)
+Commands installed with the wheel: `ufc-eval` (plan / run / summarize / replay / dedupe / export / init),
+`ufc-server` (local live server), `ufc-watch` (open a trace in the game), `ufc-dashboard`, `ufc-models`.
 
-| Platform | Python | Wheel on the release page | Tested in a fresh virtual environment |
-|---|---|---|---|
-| Windows 10/11 x64 | 3.11 | `ufc_env-2.2.1-cp311-cp311-win_amd64.whl` | install + 57 SDK tests, + 2 training tests with SB3 |
-| Windows 10/11 x64 | 3.13 | `ufc_env-2.2.1-cp313-cp313-win_amd64.whl` | install + 57 SDK tests |
-| Ubuntu 24.04 x86_64 | 3.11 | `ufc_env-2.2.1-cp311-cp311-linux_x86_64.whl` | install + 57 SDK tests |
-| Ubuntu 24.04 x86_64 | 3.12 | `ufc_env-2.2.1-cp312-cp312-linux_x86_64.whl` | install + 57 SDK tests, + 2 training tests with SB3 |
-| other (source) | 3.11+ | `ufc_env-2.2.1.tar.gz` (sdist) | the wheels above were built from this sdist |
+### Platform support (v2.3.0)
 
-The Linux wheels are plain `linux_x86_64` wheels built with GCC 13 on Ubuntu 24.04 (glibc 2.39);
-they are not manylinux wheels and are not expected to load on older distributions. On other Linux
-systems build from the sdist (needs CMake >= 3.20 and a C++17 compiler). The Windows wheels link
-the Microsoft C++ runtime dynamically (`/MD`), which is installed with Python itself.
+The SDK (Python wheel) and the game (graphical executable) are separate: macOS rows below are about the
+SDK only; there is no macOS game package.
 
-### Install from the release (Windows, PowerShell)
+"Executed" means a wheel was built from the sdist on that platform, installed in a new virtual
+environment and tested from outside the source tree. "Configured" means the build is set up
+(`pyproject.toml` `[tool.cibuildwheel]`, `.github/workflows/wheels.yml`) but has not been run.
+
+| OS / architecture | Python | Compiler | Status | Evidence |
+|---|---|---|---|---|
+| Windows 10/11 x64 | 3.11 | MSVC 19.50 | **executed** | see [SDK_VERIFICATION.md](SDK_VERIFICATION.md#v230-release-candidate-verification) |
+| Windows 10/11 x64 | 3.12 | MSVC 19.50 | **executed** | same |
+| Windows 10/11 x64 | 3.13 | MSVC 19.50 | **executed** | same |
+| Linux x86_64, Ubuntu 24.04 (glibc 2.39), plain `linux_x86_64` wheel | 3.11, 3.12 | GCC 13.3 | **executed** | same |
+| Linux x86_64 manylinux_2_28 (glibc >= 2.28) | 3.11, 3.12, 3.13 | gcc-toolset (manylinux image) | configured, **not executed** | no container runtime was available locally |
+| macOS x86_64 (10.15+) | 3.11, 3.12, 3.13 | Apple Clang | configured, **not executed** | no macOS machine |
+| macOS arm64 (11.0+) | 3.11, 3.12, 3.13 | Apple Clang | configured, **not executed** | no macOS machine |
+| Linux x86_64 Ubuntu 24.04 | 3.13 | GCC 13.3 | not verified | no interpreter installed there |
+
+The locally built Linux wheels are plain `linux_x86_64` wheels (Ubuntu 24.04, glibc 2.39). They are
+not manylinux wheels and are not renamed as such; they are not expected to load on older
+distributions. manylinux_2_28 wheels are produced by `cibuildwheel` inside the official
+`quay.io/pypa/manylinux_2_28_x86_64` image and repaired/checked with `auditwheel repair --plat
+manylinux_2_28_x86_64`, which fails if the extension needs a library outside the policy (the SDK links
+only libstdc++/libgcc/libc/libm; it has no GUI dependencies). That has not been run yet.
+
+The Windows wheels link the Microsoft C++ runtime dynamically (`/MD`), which is installed with Python.
+
+### Install
+
+From a release wheel (Windows PowerShell; pick the file for your Python version):
 
 ```powershell
-py -3.11 -m venv .venv
-.venv\Scripts\python.exe -m pip install https://github.com/justinbrianhwang/UFC-Game/releases/download/v2.2.1/ufc_env-2.2.1-cp311-cp311-win_amd64.whl
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install ufc_env-2.3.0-cp312-cp312-win_amd64.whl
 .venv\Scripts\python.exe -c "import ufc_env, ufc_env._core as c; print(ufc_env.__version__, c.build_id())"
 ```
 
-### Install from the release (Ubuntu 24.04, bash)
+Ubuntu 24.04:
 
 ```bash
 python3.12 -m venv .venv
-.venv/bin/python -m pip install https://github.com/justinbrianhwang/UFC-Game/releases/download/v2.2.1/ufc_env-2.2.1-cp312-cp312-linux_x86_64.whl
-.venv/bin/python -c "import ufc_env, ufc_env._core as c; print(ufc_env.__version__, c.build_id())"
+.venv/bin/python -m pip install ufc_env-2.3.0-cp312-cp312-linux_x86_64.whl
 ```
 
-Training extra (Stable-Baselines3 + PyTorch, CPU build shown):
+Training extra (Stable-Baselines3 + PyTorch, CPU build shown; pick a CUDA build of PyTorch to train on
+your own NVIDIA GPU):
 
 ```bash
 .venv/bin/python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 .venv/bin/python -m pip install stable-baselines3
+```
+
+Without cloning the repository you can still start an evaluation:
+
+```bash
+ufc-eval init --out my_eval.toml       # a valid starter configuration from the installed package
+ufc-eval plan my_eval.toml             # the exact schedule, pair ids and gameplay ids
+ufc-eval run my_eval.toml --out runs/first --workers 2
 ```
 
 ### Build from source
@@ -56,27 +96,33 @@ Training extra (Stable-Baselines3 + PyTorch, CPU build shown):
 ```bash
 python -m pip install build
 python -m build                    # sdist, then a wheel built from that sdist
-python -m pip install dist/ufc_env-2.2.1-*.whl
+python -m pip install dist/ufc_env-2.3.0-*.whl
 ```
 
 Set `UFC_GIT_DESCRIBE` (for example to the release commit) when building from the sdist; otherwise
 `build_id()` reports `unknown` for the commit because the sdist contains no git metadata.
 
-Editable installs (`pip install -e .`) work, with one known limitation: Python 3.11 on a Windows
-system whose code page is not UTF-8 (for example CP949) cannot read scikit-build-core's editable
-`.pth` file when the checkout path contains non-ASCII characters. Use a regular wheel, or an
-ASCII-only checkout path, for editable development on such systems. Regular wheels installed in a
-non-ASCII path were tested and work.
+### Editable installs (`pip install -e .`)
 
-### How the release wheels were verified
+Supported, including checkouts whose path contains non-ASCII characters and spaces on Windows systems
+with a legacy code page (for example Korean Windows, CP949, Python 3.11/3.12 with UTF-8 mode off).
+Before 2.2.2 this failed: Python before 3.13 reads `.pth` files in the locale encoding, and the editable
+`.pth` written by scikit-build-core contains the raw UTF-8 checkout path, so the environment's
+interpreter could not even start. The project now builds through a thin in-tree PEP 517 backend
+(`python/build_backend/ufc_build_backend.py`) that rewrites only that path line as an ASCII-escaped
+Python statement with the same effect and updates the wheel's `RECORD` hash, so `pip uninstall`
+removes it normally. No system setting, code page, `site.py` or third-party package is changed.
+Verified lifecycle (Python 3.11, cp949, UTF-8 mode off, path with Hangul and a space): install, import
+from elsewhere, first match, a new and an edited source module picked up without reinstalling,
+uninstall (the `.pth` and hook removed, interpreter still starts), reinstall, and a regular wheel install.
 
-For each row of the table (v2.2.1 release wheels): a new virtual environment was created, the wheel
-was installed (pulling NumPy, Gymnasium and PettingZoo from PyPI), and `python -m pytest -m "not train"
--W error` was run from a copy of `python/tests` outside the source tree, so the installed wheel - not
-the checkout - was tested (57 passed each). With SB3 installed (Windows py3.11, Ubuntu py3.12) the full
-suite passed (59). In each fresh environment the first-match example, explicit seed 0, multi-episode
-Gymnasium resets, and replay of all v2.2.0 example traces were also checked; see
-[SDK_VERIFICATION.md](SDK_VERIFICATION.md#v221-release-verification).
+### Offline use
+
+After installation nothing needs the Internet. `tools/offline_check.py` runs the whole workflow - local
+server and a Python agent playing a recorded live match, parallel evaluation with 2 workers, training
+and reloading a small SB3 policy on the CPU, the model registry, the dashboard (file and 127.0.0.1
+server) and `ufc-eval export` - while a Python audit hook in every process refuses any connection or
+name lookup that is not loopback. It passed with zero refused attempts (Windows, Python 3.11).
 
 ## First match and custom agents
 
@@ -242,6 +288,21 @@ were not reproducible. Runs that passed an explicit seed to every reset were not
 `examples/train_ppo.py` (its `TrainingSeeds` wrapper passes explicit episode seeds) and every `ufc-eval`
 match. `MatchSession.reset(None)` keeps its documented "new random match" behaviour.
 
+**PettingZoo automatic resets (fixed in 2.2.2).** `UFCParallelEnv` follows the same rules: `reset(seed=n)`
+plays episode seed `n` (0 included) and seeds the environment's own generator from `n`; `reset()` draws the
+next episode seed from that generator, so equal initial seeds and reset schedules give equal episode
+sequences, an explicit seed later restarts the sequence, and an environment that was never seeded
+initialises its generator once from OS entropy. Every instance owns its generator (two environments
+stepped alternately do not influence each other). `infos[agent]["seeds"]` contains the episode seed
+actually played (`root`), the native and policy seeds and `episode_seed_source`. Verified with
+PettingZoo's `parallel_api_test` and `parallel_seed_test` plus tests for long reset sequences, seed 0,
+reseeding and interleaved instances.
+
+**Vectorized environments.** In the Gymnasium adapter the seed values in `info["seeds"]` are an `int`
+subclass (`ufc_env.gym_env.Seed`): they behave as ordinary integers (arithmetic, `json.dumps`), but
+Gymnasium's vector environments store them in object arrays instead of int64 arrays, which would
+overflow for uint64 seeds >= 2**63 (half of all generator-drawn seeds; found while testing 2.3.0).
+
 ## Gymnasium, PettingZoo and episode categories
 
 `UFCGymEnv(fighter_a=0, fighter_b=1, side=0, opponent=agent_or_spec, rounds=3,
@@ -312,9 +373,34 @@ the repeat but marks it `duplicate_of`, and summaries exclude it from all outcom
 Pair ids name the assignment actually played (`p<matchup>-a<fighter>-b<fighter>-s<seed index>`), so each
 pair holds exactly the two side assignments. Match IDs are deterministic `m000000`, numbered after
 duplicates are removed (configurations that produced duplicates in 2.2.0 get different numbers now;
-`record_traces` refers to the new numbering). Traces can
-be `"none"`, `"all"`, or a list of these IDs. Relative checkpoint/manifest paths in
+`record_traces` refers to the new numbering). Relative checkpoint/manifest paths in
 TOML resolve relative to that config file.
+
+Checkpoints enter the gameplay identity through their **content** (SHA-256), not their path (2.2.2): the
+same model file moved elsewhere, or the repository checked out somewhere else, keeps every gameplay id.
+Agent specs without files have the same ids as in 2.2.1. A checkpoint path that does not exist keeps
+its path in the identity (marked `unresolved_path`).
+
+**Plan, stable selectors and starter configs (2.2.2).**
+
+```bash
+ufc-eval init --out my_eval.toml        # valid starter configuration, written from the installed package
+ufc-eval plan my_eval.toml              # what `run` will execute (same scheduling function)
+ufc-eval plan my_eval.toml --json       # machine-readable
+```
+
+`plan` lists every match with its current id, its stable `gameplay:<id>` selector, pair id, agents,
+fighters, side, seeds and whether its trace will be recorded, plus dropped or timing-only duplicates.
+`record_traces` accepts `"none"`, `"all"` or a list mixing current match ids (`"m000012"`) and stable
+selectors (`"gameplay:1a2b3c4d"`, a unique prefix of at least 8 hex digits). Gameplay selectors keep
+pointing at the same simulation when matchups are added or reordered or duplicates are removed; match ids
+do not. Unknown, ambiguous or malformed selectors are errors before anything runs. A selector that
+names a gameplay with a timing repeat records the counted (first) row.
+
+**Workers (2.3.0).** `ufc-eval run CONFIG --out DIR --workers N` runs matches in N separate processes
+(default 1; at most the number of logical CPUs). The schedule, seeds, ids, pairs and duplicate handling
+do not depend on N; rows are written by one writer in schedule order, so `matches.jsonl` differs between
+worker counts only in timing fields. See [PARALLEL_SIMULATION.md](PARALLEL_SIMULATION.md).
 
 Outputs:
 
@@ -344,13 +430,41 @@ Ctrl+C marks the manifest interrupted and preserves flushed rows. The interrupte
 in-flight match has no completed row; the full schedule identifies remaining work.
 A partial final JSONL record can be ignored on summarize, with that fact recorded.
 A hard kill/power loss can leave status running; Ctrl+C recovery was exercised by
-an injected KeyboardInterrupt test, not a manual console signal.
+an injected KeyboardInterrupt test (serial and with 2 workers), not a manual console signal.
 
-**Before sharing results:** `manifest.json` and the `metadata=` line of recorded traces store the
-paths you used, for example the absolute path of a checkpoint, which can contain your user name.
-Review or rewrite them before publishing. Trace metadata is not part of the per-step hashes, so
-editing it does not affect replay verification (the example results bundle on the release page was
-published this way, with paths rewritten to `<repo>/...`).
+Rows also contain `final_a` / `final_b` (health and stamina at the end) since 2.3.0, and summaries add
+per-agent combat means (damage dealt/taken, strikes landed/thrown, accuracy, knockdowns, final stamina).
+
+### Sharing results: `ufc-eval export`
+
+`manifest.json` and the `metadata=` line of recorded traces store the paths you used, for example the
+absolute path of a checkpoint, which can contain your user name. Make a sharing copy instead of
+publishing the run directory:
+
+```bash
+ufc-eval export runs/my_run --out share/my_run
+```
+
+- The run directory is only read.
+- JSON, JSONL, CSV (also JSON inside cells), Markdown, TOML, text and trace headers are rewritten: Windows
+  drive paths (also with escaped backslashes, as inside TOML or Python error messages), UNC paths,
+  `file:` URIs, absolute POSIX paths with two or more components and `~/` paths are replaced. Paths inside
+  the run become `<run>/relative/path`; any other path becomes `<local-path-N>` (consistent within one
+  export). Slashes in ordinary text (`W / D / L`, `1/60`, URLs, build ids) are left alone.
+- Results, seeds, policy and checkpoint hashes, engine/build provenance, pair and gameplay ids are
+  unchanged: `summarize` on the exported rows reproduces the original summary exactly (tested).
+- Traces: only header lines are rewritten; the command and state-hash lines are copied byte for byte and
+  every exported trace is replay-verified.
+- Not copied (listed with the reason): model weights and other binary files, symbolic links (never
+  followed), temporary files, unknown formats.
+- `export_report.json` lists the SHA-256 of every source and exported file and the number of replacements
+  per category; it never contains the original paths. `residual_warnings` flags remaining occurrences of
+  your home directory or user name; the export fails (`ok: false`, exit code 1) if there are any.
+- Scope: only the path patterns above are recognised. Names, e-mail addresses or host names in free text
+  are not detected; review a copy before publishing it.
+- A sharing copy is for reading and auditing. It cannot be re-run as is (checkpoint paths are
+  placeholders; checkpoints are identified by `checkpoint_sha256`). Re-run experiments from the original
+  configuration with the original files.
 
 ## Training and frozen policies
 
@@ -363,9 +477,10 @@ Executed CPU run:
 
 The script accepts --timesteps, --seed, --fighter-a, --fighter-b, --side,
 --opponent (JSON spec or @JSON-file), --reward-config (JSON or @JSON-file),
---eval-seeds, --max-steps, --rollout-steps, and --out. Arguments other than the
-shown/default run were not all individually exercised. It uses PPO + MLP, CPU,
-one Torch thread, rollout 500, batch 100, four epochs and learning rate 0.0003.
+--eval-seeds, --max-steps, --rollout-steps, --device and --out. Arguments other than the
+shown/default run were not all individually exercised. It uses PPO + MLP, one Torch thread,
+rollout 500, batch 100, four epochs and learning rate 0.0003. The parallel variant
+`examples/train_ppo_parallel.py` (N environments) is described in [PARALLEL_SIMULATION.md](PARALLEL_SIMULATION.md).
 SB3 may round other budgets up to whole rollouts; actual and requested counts are
 both recorded. No claim is made that these are good hyperparameters.
 
@@ -381,9 +496,37 @@ it held out. The final partial training episode is not counted as a completed bo
 manifest path), validates observation/action schema versions, spaces and reward
 config, freezes weights and uses deterministic inference by default. It resets
 state/episode_start and supports a policy reset_recurrent_state hook; an LSTM training
-example is not provided. Optional stochastic CPU inference saves/restores a private
-Torch RNG state; concurrent stochastic inference needs separate processes because
-Torch's RNG itself is process-global. Inference never trains or updates weights.
+example is not provided. Inference never trains or updates weights.
+
+### Devices: CPU and CUDA (2.2.2)
+
+`SB3PolicyAgent(..., device=...)`, `examples/train_ppo.py --device` and
+`examples/train_ppo_parallel.py --device` accept `cpu` (the default), `cuda` (the current CUDA device) and
+`cuda:N`. There is no `auto`: requesting CUDA where it is not available raises `DeviceUnavailable` instead
+of silently using the CPU, so a benchmark never changes execution path unnoticed. CPU-based tests pass
+`device="cpu"` explicitly, so a GPU host runs the same path. Training reports and evaluation manifests
+record the device actually used and `torch`, `stable_baselines3`, the CUDA version torch was built for,
+cuDNN, `torch.are_deterministic_algorithms_enabled()`, `cudnn.deterministic`, `cudnn.benchmark` and the
+thread count (`torch_runtime` in `manifest.json`, `runtime` in `training_report.json`).
+
+Stochastic inference (`deterministic=False`) uses a private RNG state seeded by `reset(seed)`: the CPU
+generator and, on CUDA, the generator of the policy's device are saved and restored around each call
+(`torch.random.fork_rng`), so the caller's and other agents' global Torch RNG streams are untouched
+(tested on the CPU: the global state is unchanged and equal seeds give equal action sequences). Torch's
+RNG state is process-global; this isolation holds for sequential use within a thread. Do not run
+stochastic policies concurrently in threads of one process; use processes (`--workers`).
+
+Inference latency on CUDA: `predict` copies the action back to the host, which waits for queued GPU work,
+so the wall-clock latency measured around `act` includes the GPU time.
+
+Reproducibility: short repeated runs on the same machine, build and device gave identical results in our
+tests. That is not a promise of bitwise equality across operating systems, CPU models, GPUs, drivers or
+library versions; enabling Torch's deterministic algorithms does not make results identical across
+different hardware either. **No CUDA run has been executed** for this release (no NVIDIA GPU was
+available); the CUDA code paths are tested only for the error raised when CUDA is unavailable.
+
+Minimum versions: the training tests passed with the oldest allowed combination (torch 2.0.1 CPU,
+stable-baselines3 2.4.0, gymnasium 1.0.0, pettingzoo 1.24.0, numpy 1.26.4) on Windows Python 3.11.
 
 ## Measured results and reproducibility limits
 

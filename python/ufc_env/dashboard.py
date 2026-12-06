@@ -77,8 +77,9 @@ def load_experiment(directory: Path, root: Path) -> dict | None:
             wall = (datetime.now(timezone.utc) - datetime.fromisoformat(manifest["started_at"])).total_seconds()
         except ValueError:
             wall = None
-    try: name = directory.relative_to(root).as_posix() or directory.name
+    try: name = directory.relative_to(root).as_posix()
     except ValueError: name = directory.name
+    if name in ("", "."): name = directory.resolve().name
     return {"name": name, "dir": directory, "manifest": manifest, "summary": summary, "rows": rows,
             "status": manifest.get("status", "unknown"), "scheduled": scheduled, "completed": len(rows),
             "steps": steps, "wall": wall, "partial_line": partial,

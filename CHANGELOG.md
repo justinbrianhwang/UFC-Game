@@ -1,5 +1,49 @@
 ﻿# Changelog
 
+## 2.3.0 - Live Agent Control & Parallel Simulation
+
+Everything runs locally on the user's computer; no hosted service, account, API key or paid resource
+is used or required.
+
+### Added
+- **Local simulation server and live protocol 1** (`ufc-server`, docs/PROTOCOL.md): loopback-only TCP,
+  newline-delimited JSON with bounded message size and strict validation, session ownership tokens,
+  monotonic step ids, duplicate/stale/future/conflicting step handling (a retry never applies a step
+  twice), pause / resume / reset / close, server-side native AI opponents, recording into a trace
+  directory, reattach and action timeouts. One authoritative C++ `FightEnv` per session; both sides'
+  commands are validated and applied in a single 1/60 s step; waiting never advances simulated time.
+- **Python live client** (`ufc_env.client`): `SimulationClient`, `LiveMatch.reset/step/observe/
+  pause/resume/save_trace/close/retry_last`, `play_live_match`; schema-1 observations and actions,
+  rewards with `RewardConfig`. A live match equals the `MatchSession` match with the same seeds and
+  actions (observations, rewards, statistics, state hashes, trace body).
+- **Live graphical mode** (`UFC_Championship --live`): the game hosts the server and draws the active
+  session's authoritative state with policy names, controller types, connection state, step,
+  steps/s, policy wait time and a "waiting for policy" indicator; recording and `--live-exit`.
+- **Parallel evaluation** (`ufc-eval run --workers N`): spawn-based worker processes, bounded in-flight
+  window, a single writer in schedule order, identical results for every worker count, worker-crash
+  isolation (only the crashing match fails), clean interruption. `tools/bench_parallel.py` measures it.
+- **Vectorized PPO example** (`examples/train_ppo_parallel.py`): SB3 `SubprocVecEnv`/`DummyVecEnv`,
+  independent per-environment episode seed streams, explicit device, save / reload / evaluate.
+- **Local model registry** (`ufc-models`, docs/MODEL_REGISTRY.md) and `model = "name"` in evaluation
+  configurations; built-in entries for the scripted agent and all native AI levels.
+- **Experiment dashboard** (`ufc-dashboard`, docs/EXPERIMENT_DASHBOARD.md): self-contained offline HTML
+  or a 127.0.0.1 server, built on the same summary function as `summary.json`.
+- Examples: `live_agent.py`, `live_two_models.py`, `numpy_policy_agent.py` (non-PyTorch adapter),
+  `parallel_benchmark.toml`. Tools: `trace_verify` (direct C++ replay), `replay_exit_check.py`,
+  `live_viewer_check.py`, `offline_check.py`, `window_close.py`.
+- Summaries: per-agent combat means (damage, strikes, accuracy, knockdowns, final stamina); rows record
+  final health and stamina. `compute_summary` is a pure function.
+
+### Fixed
+- Gymnasium vector environments overflowed on uint64 seeds >= 2**63 in `info["seeds"]` (int64 info
+  arrays); seeds are now an `int` subclass that Gymnasium stores in object arrays.
+- The client closes its socket when the server drops the connection.
+
+### Unchanged
+- Combat rules, fighter statistics, input buffering, simultaneous action semantics, career/profile
+  data, observation schema 1, action schema 1, `reward_v1`, trace schema 1, Gymnasium and PettingZoo
+  interfaces. v2.2.x checkpoints and traces load and replay.
+
 ## 2.2.2 - SDK stabilization (local, not released separately; included in 2.3.0)
 
 ### Fixed

@@ -543,15 +543,18 @@ def _execute(config: dict, jobs: list[dict], out: Path, selected: set[str], work
             while next_write in ready:
                 emit(ready.pop(next_write)); next_write+=1
     except BaseException:
+        # stop the workers first, then write what can still be written
         for future in pending: future.cancel()
         processes=list((getattr(pool,'_processes',None) or {}).values())
-        # finished rows that were waiting for an earlier job are still complete matches: keep them
-        for index in sorted(ready): emit(ready[index])
-        ready.clear()
-        pool.shutdown(wait=False,cancel_futures=True)
-        for process in processes:
-            if process.is_alive(): process.terminate()
-        for process in processes: process.join(timeout=10)
+        try: pool.shutdown(wait=False,cancel_futures=True)
+        finally:
+            for process in processes:
+                if process.is_alive(): process.terminate()
+            for process in processes: process.join(timeout=10)
+        # only the contiguous run of finished rows: the file stays a prefix of the schedule (no gaps,
+        # no split pairs); rows after an unfinished job are discarded with the interrupted run
+        while next_write in ready:
+            emit(ready.pop(next_write)); next_write+=1
         raise
     pool.shutdown(wait=True)
 

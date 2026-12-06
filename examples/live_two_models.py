@@ -15,17 +15,14 @@ import threading
 
 from ufc_env.agents import ScriptedAgent
 from ufc_env.client import SimulationClient
-from ufc_env.schema import encode_observation
 
 
 def run_side(port, session, token, side, agent, results):
     """The second program: attach with its token and play its side until the episode ends."""
     with SimulationClient(port=port, name=f"model-{side}") as client:
         match = client.attach(session, token, name=f"{type(agent).__name__} (side {side})")
-        state = match.observe()                            # already reset by the owner
-        match.raw, match.stats, match.step_index, match.category = state["observation"], state["stats"], state["step"], state["category"]
-        agent.reset(0, {"side": side})
-        observation = encode_observation(state["observation"], side, match.fighters)
+        observation = match.sync()[f"fighter_{side}"]      # adopt the episode the owner already started
+        agent.reset(match.seeds["policies"][side], {"side": side})
         while not match.done:
             t = match.step({f"fighter_{side}": agent.act(observation)})
             observation = t.observations[f"fighter_{side}"]
