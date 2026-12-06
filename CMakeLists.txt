@@ -67,11 +67,16 @@ file(GLOB CORE_SOURCES CONFIGURE_DEPENDS
     src/NativeController.cpp
     src/FightEnv.cpp
     src/CornerAdvisor.cpp
+    src/MiniJson.cpp
+    src/LiveServer.cpp
     src/fighters/*.cpp
 )
 add_library(ufc_core STATIC ${CORE_SOURCES})
 target_include_directories(ufc_core PUBLIC include src/fighters)
 set_target_properties(ufc_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(WIN32)
+    target_link_libraries(ufc_core PUBLIC ws2_32)   # local live-simulation server (loopback TCP)
+endif()
 find_package(Git QUIET)
 set(UFC_GIT_DESCRIBE "unknown")
 if(DEFINED ENV{UFC_GIT_DESCRIBE} AND NOT "$ENV{UFC_GIT_DESCRIBE}" STREQUAL "")
@@ -153,4 +158,8 @@ target_link_libraries(balance_sim PRIVATE ufc_core)
 
 add_executable(fight_env_demo tools/fight_env_demo.cpp)
 target_link_libraries(fight_env_demo PRIVATE ufc_core)
+
+# direct C++ verification of a trace (no Python): used by the cross-interface consistency checks
+add_executable(trace_verify tools/trace_verify.cpp)
+target_link_libraries(trace_verify PRIVATE ufc_core)
 endif()

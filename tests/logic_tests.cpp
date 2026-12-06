@@ -1,5 +1,7 @@
 ﻿#include "ReplayTrace.h"
 #include "ReplayStatus.h"
+#include "LiveServer.h"
+#include "MiniJson.h"
 #include "NativeController.h"
 #include "AIController.h"
 #include "AttackData.h"
@@ -1803,6 +1805,178 @@ static void traceFloatSerialization() {
     std::filesystem::remove(temp);
 }
 
+// ------------------------------------------------------------------------ live protocol (no sockets)
+// LCHECK: like CHECK but without stringizing (MSVC cannot stringize raw string literals in macros)
+#define LCHECK(condition) do { ++checks; if (!(condition)) { ++failures; \
+    std::cout << "  FAIL " << __FILE__ << ":" << __LINE__ << '\n'; } } while (0)
+namespace livetest {
+struct Peer {
+    LiveProtocol& p; int conn; double* clock; std::vector<LiveOutgoing> outbox;
+    // sends one line and returns every response addressed to this connection
+    std::vector<json::Value> send(const std::string& line) {
+        std::vector<LiveOutgoing> out; p.handle(conn, line, *clock, out);
+        std::vector<json::Value> mine;
+        for (auto& o : out) {
+            json::Value v; std::string e;
+            if (o.conn == conn) { json::parse(o.text, v, &e); mine.push_back(v); }
+            else outbox.push_back(o);
+        }
+        return mine;
+    }
+    json::Value one(const std::string& line) {
+        auto r = send(line);
+        return r.size() == 1 ? r[0] : json::Value::object();
+    }
+};
+bool ok(const json::Value& v) { const auto* o = v.find("ok"); return o && o->isBool() && o->asBool(); }
+std::string code(const json::Value& v) {
+    const auto* e = v.find("error"); return e && e->find("code") ? e->at("code").asString() : std::string();
+}
+std::string cmd(float move, bool attack = false, int type = 0, bool guard = false) {
+    char buf[200];
+    std::snprintf(buf, sizeof buf, "{\"moveDir\":%.9g,\"fastStep\":false,\"guard\":%s,\"slip\":false,\"duck\":false,"
+                  "\"hasAttack\":%s,\"attack\":%d,\"special\":false}", move, guard ? "true" : "false", attack ? "true" : "false", type);
+    return buf;
+}
+FighterCommand native(float move, bool attack = false, int type = 0, bool guard = false) {
+    FighterCommand c; c.moveDir = move; c.hasAttack = attack; c.attack = static_cast<AttackType>(type); c.guard = guard; return c;
+}
+}  // namespace livetest
+
+static void liveProtocol() {
+    using namespace livetest;
+    double now = 0.0;
+    LiveOptions options; options.reattachTimeout = 30.0;
+    LiveProtocol proto(options);
+    Peer a{proto, 1, &now}, b{proto, 2, &now}, c{proto, 3, &now};
+
+    // handshake rules
+    auto r = a.one(R"({"id":1,"op":"create"})");
+    LCHECK(!ok(r) && code(r) == "not_hello");
+    r = b.one(R"({"id":1,"op":"hello","protocol":2})");
+    LCHECK(!ok(r) && code(r) == "protocol_mismatch");
+    for (Peer* p : {&a, &b, &c}) LCHECK(ok(p->one(R"({"id":1,"op":"hello","protocol":1,"client":"test"})")));
+    LCHECK(code(a.one("{not json")) == "bad_json");
+    LCHECK(code(a.one(R"({"id":2,"op":"teleport"})")) == "unknown_op");
+
+    // external side 0 vs server-side native Hard AI on side 1, explicit policy seeds
+    r = a.one(R"({"id":3,"op":"create","fighter_a":2,"fighter_b":5,"controllers":["external","native:Hard"],"max_steps":100000})");
+    LCHECK(ok(r));
+    const std::string sid = r.at("session").asString();
+    LCHECK(code(a.one(R"({"id":4,"op":"step","session":")" + sid + R"(","step":0,"actions":{"0":)" + cmd(0) + "}}")) == "not_reset");
+    LCHECK(code(b.one(R"({"id":5,"op":"reset","session":")" + sid + R"(","seed":0})")) == "unauthorized");
+    LCHECK(code(a.one(R"({"id":5,"op":"reset","session":")" + sid + R"(","seed":null})")) == "bad_request");
+    r = a.one(R"({"id":6,"op":"reset","session":")" + sid + R"(","seed":0,"policy_seeds":[11,18446744073709551615]})");
+    LCHECK(ok(r) && r.at("seeds").at("native").asInt() == FightEnv::nativeSeedFor(0));
+    LCHECK(r.at("seeds").at("policies").items()[1].asUInt() == UINT64_C(18446744073709551615));
+
+    // the same game played directly through FightEnv + NativeController must hash identically
+    MatchConfig config; config.rounds = 3; config.seed = 1;
+    FightEnv direct(2, 5, config);
+    direct.reset(FightEnv::nativeSeedFor(0));
+    NativeController nativeAI(5, Difficulty::Hard, false, FightEnv::nativeSeedFor(UINT64_C(18446744073709551615)));
+    int steps = 0; bool sameAll = true; std::string lastHash;
+    for (; steps < 3000; ++steps) {
+        const float move = (steps / 40) % 3 == 0 ? 1.0f : (steps / 40) % 3 == 1 ? 0.0f : -1.0f;
+        const bool attack = steps % 23 == 0; const int type = (steps / 23) % 8;
+        const FighterCommand ext = native(move, attack, type, steps % 97 < 10);
+        const FighterCommand ai = nativeAI.act(direct, 1);
+        const StepResult d = direct.step(ext, ai, 1.0f / 60.0f);
+        r = a.one(R"({"id":7,"op":"step","session":")" + sid + R"(","step":)" + std::to_string(steps) +
+                  R"(,"actions":{"0":)" + cmd(move, attack, type, steps % 97 < 10) + "}}");
+        if (!ok(r)) { sameAll = false; break; }
+        const auto& t = r.at("transition");
+        char hex[17]; std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(hashObservation(d.observation)));
+        sameAll &= t.at("hash").asString() == hex && t.at("step").asInt() == steps + 1;
+        lastHash = hex;
+        if (d.done) { LCHECK(t.at("terminated").asBool() && t.at("category").asString() == "natural"); ++steps; break; }
+    }
+    LCHECK(sameAll);
+    LCHECK(steps > 100);
+
+    // the final step: a network retry returns the cached transition, anything else is rejected
+    const std::string last = std::to_string(steps - 1);
+    r = a.one(R"({"id":8,"op":"observe","session":")" + sid + "\"}");
+    const std::string hashBefore = r.at("hash").asString();
+    const long long stepBefore = r.at("step").asInt();
+    if (r.at("category").asString() == "natural") {
+        const float move = ((steps - 1) / 40) % 3 == 0 ? 1.0f : ((steps - 1) / 40) % 3 == 1 ? 0.0f : -1.0f;
+        const bool attack = (steps - 1) % 23 == 0; const int type = ((steps - 1) / 23) % 8;
+        r = a.one(R"({"id":9,"op":"step","session":")" + sid + R"(","step":)" + last + R"(,"actions":{"0":)" +
+                  cmd(move, attack, type, (steps - 1) % 97 < 10) + "}}");
+        LCHECK(ok(r) && r.at("replayed").asBool());
+        LCHECK(code(a.one(R"({"id":10,"op":"step","session":")" + sid + R"(","step":)" + std::to_string(steps) +
+                         R"(,"actions":{"0":)" + cmd(0) + "}}")) == "episode_over");
+    }
+    r = a.one(R"({"id":11,"op":"observe","session":")" + sid + "\"}");
+    LCHECK(r.at("hash").asString() == hashBefore && r.at("step").asInt() == stepBefore);
+    LCHECK(ok(a.one(R"({"id":12,"op":"close","session":")" + sid + "\"}")));
+
+    // two clients, one side each
+    r = a.one(R"({"id":20,"op":"create","controllers":["external","external"],"claim":[true,false],"names":["left","right"]})");
+    const std::string s2 = r.at("session").asString();
+    const std::string tok1 = r.at("side_tokens").items()[1].asString();
+    LCHECK(code(b.one(R"({"id":21,"op":"attach","session":")" + s2 + R"(","token":"wrong"})")) == "unauthorized");
+    LCHECK(ok(b.one(R"({"id":22,"op":"attach","session":")" + s2 + R"(","token":")" + tok1 + "\"}")));
+    LCHECK(code(c.one(R"({"id":23,"op":"attach","session":")" + s2 + R"(","token":")" + tok1 + "\"}")) == "side_in_use");
+    LCHECK(ok(a.one(R"({"id":24,"op":"reset","session":")" + s2 + R"(","seed":42})")));
+    const std::string step0 = R"(","step":0,"actions":{)";
+    LCHECK(code(b.one(R"({"id":25,"op":"step","session":")" + s2 + step0 + R"("0":)" + cmd(1) + "}}")) == "unauthorized");
+    LCHECK(code(a.one(R"({"id":26,"op":"step","session":")" + s2 + step0 + R"("0":{"moveDir":2,"fastStep":false,"guard":false,"slip":false,"duck":false,"hasAttack":false,"attack":0,"special":false}}})")) == "invalid_action");
+    LCHECK(code(a.one(R"({"id":26,"op":"step","session":")" + s2 + step0 + R"("0":{"moveDir":0,"fastStep":1,"guard":false,"slip":false,"duck":false,"hasAttack":false,"attack":0,"special":false}}})")) == "invalid_action");
+    LCHECK(code(a.one(R"({"id":26,"op":"step","session":")" + s2 + step0 + R"("0":{"moveDir":0}}})")) == "invalid_action");
+    LCHECK(a.send(R"({"id":27,"op":"step","session":")" + s2 + step0 + R"("0":)" + cmd(1) + "}}").empty());   // waits for side 1
+    LCHECK(a.send(R"({"id":28,"op":"step","session":")" + s2 + step0 + R"("0":)" + cmd(1) + "}}").empty());   // duplicate: waits too
+    LCHECK(code(a.one(R"({"id":29,"op":"step","session":")" + s2 + step0 + R"("0":)" + cmd(-1) + "}}")) == "conflict");
+    r = a.one(R"({"id":30,"op":"observe","session":")" + s2 + "\"}");
+    LCHECK(r.at("step").asInt() == 0);                                       // nothing advanced while waiting
+    // side 1's client disconnects: the step stays pending, nothing is substituted
+    std::vector<LiveOutgoing> sink;
+    proto.connectionClosed(2, now, sink);
+    now += 5.0; proto.tick(now, sink);
+    LCHECK(a.one(R"({"id":31,"op":"observe","session":")" + s2 + "\"}").at("step").asInt() == 0);
+    LCHECK(ok(c.one(R"({"id":32,"op":"attach","session":")" + s2 + R"(","token":")" + tok1 + "\"}")));
+    auto done = c.send(R"({"id":33,"op":"step","session":")" + s2 + step0 + R"("1":)" + cmd(-1) + "}}");
+    LCHECK(done.size() == 1 && ok(done[0]) && done[0].at("transition").at("step").asInt() == 1);
+    int answeredA = 0;
+    for (auto& o : c.outbox) if (o.conn == 1) ++answeredA;               // both of a's waiting requests answered
+    LCHECK(answeredA == 2);
+    LCHECK(code(a.one(R"({"id":34,"op":"step","session":")" + s2 + R"(","step":5,"actions":{"0":)" + cmd(0) + "}}")) == "future_step");
+    LCHECK(ok(a.one(R"({"id":35,"op":"pause","session":")" + s2 + "\"}")));
+    LCHECK(code(a.one(R"({"id":36,"op":"step","session":")" + s2 + R"(","step":1,"actions":{"0":)" + cmd(0) + "}}")) == "paused");
+    LCHECK(ok(a.one(R"({"id":37,"op":"resume","session":")" + s2 + "\"}")));
+    LCHECK(code(c.one(R"({"id":38,"op":"close","session":")" + s2 + "\"}")) == "unauthorized");
+
+    // truncation, then the session fails when its controller never comes back
+    r = a.one(R"({"id":40,"op":"create","controllers":["external","native:Easy"],"max_steps":3})");
+    const std::string s3 = r.at("session").asString();
+    LCHECK(ok(a.one(R"({"id":41,"op":"reset","session":")" + s3 + R"(","seed":7})")));
+    for (int i = 0; i < 3; ++i) {
+        r = a.one(R"({"id":42,"op":"step","session":")" + s3 + R"(","step":)" + std::to_string(i) + R"(,"actions":{"0":)" + cmd(0) + "}}");
+        LCHECK(ok(r));
+    }
+    LCHECK(r.at("transition").at("truncated").asBool() && r.at("transition").at("category").asString() == "truncated");
+    LCHECK(code(a.one(R"({"id":43,"op":"step","session":")" + s3 + R"(","step":3,"actions":{"0":)" + cmd(0) + "}}")) == "episode_over");
+    LCHECK(code(a.one(R"({"id":44,"op":"step","session":")" + s3 + R"(","step":0,"actions":{"0":)" + cmd(0) + "}}")) == "episode_over");
+    proto.connectionClosed(1, now, sink);
+    now += 31.0; proto.tick(now, sink);
+    LCHECK(code(c.one(R"({"id":45,"op":"observe","session":")" + s3 + "\"}")) == "unknown_session");
+    LCHECK(!LiveServer::monotonicSeconds() == false);
+
+    // a too long line is refused and the connection is closed
+    std::vector<LiveOutgoing> big;
+    proto.handle(3, std::string(kLiveMaxMessageBytes + 10, ' '), now, big);
+    LCHECK(big.size() == 1 && big[0].close);
+
+    // JSON details used by the protocol
+    json::Value v;
+    LCHECK(json::parse(R"({"a":18446744073709551615,"b":-0.0,"c":"\ud55c\u00e9"})", v));
+    LCHECK(v.at("a").asUInt() == UINT64_C(18446744073709551615));
+    LCHECK(!json::parse(R"({"a":1,"a":2})", v) && !json::parse("[1,]", v) && !json::parse("01", v) &&
+          !json::parse("NaN", v) && !json::parse("\"\\ud800\"", v) && !json::parse("[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]", v));
+    LCHECK(json::Value::number32(-0.0f).dump() == "-0.0" && json::Value::string("\xed\x95\x9c").dump() == "\"\\ud55c\"");
+}
+
 static void replayExitStatus() {
     {   // no --replay: the ordinary exit code passes through unchanged
         ReplayCompletion c;
@@ -1870,6 +2044,7 @@ static void replayExitStatus() {
 int main() {
     run("replay exit status: verified, mismatch, load failure, interruption", replayExitStatus);
     run("trace floats: edge round trip, invalid text, cross-library fixture", traceFloatSerialization);
+    run("live protocol: handshake, sync steps, retries, ownership, consistency", liveProtocol);
     run("SDK trace, isolation, seed mapping and controller reset", sdkNative);
     run("opponent habits, half-life, passive reads and special chains", opponentHabits);
     run("adaptive scaling, deterministic commands and masher counters", adaptiveControllers);

@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+class LiveServer;
+
 // The fight itself: runs the Match, turns MatchEvents into sound / particles / shake / text,
 // and draws the arena, fighters and broadcast-style HUD.
 class BattleScreen : public Screen {
@@ -72,6 +74,17 @@ private:
     bool replayReported_ = false;
     void updateReplay(float dt, float playbackScale);
     void drawReplayHud();
+    void updateEffects(float dt);            // particles, popups, banner, shake, camera (replay / live)
+    // --live: draws the authoritative session of the in-process LiveServer. This screen never steps
+    // it: only client requests advance the simulation, rendering only reads it.
+    LiveServer* live_ = nullptr;
+    std::string liveSession_;
+    int liveEpisode_ = -1;
+    long long liveStep_ = 0;
+    void updateLive(float dt);
+    void drawLiveHud();
+    void drawLiveWaiting();
+    bool externallyDriven() const { return replay_ != nullptr || live_ != nullptr; }
     std::array<AnimationController, 2> anim_;
     std::array<float, 2> hpGhost_{100, 100};
     std::array<std::string, 2> comboText_;

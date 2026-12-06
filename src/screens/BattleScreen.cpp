@@ -1,5 +1,6 @@
 #include "BattleScreen.h"
 #include "Game.h"
+#include "LiveServer.h"
 #include "CornerAdvisor.h"
 #include "PlaytestLog.h"
 #include "UI.h"
@@ -35,11 +36,13 @@ Color damageColor(float d) {   // body part damage 0..100 -> green / yellow / re
 void BattleScreen::onEnter() {
     GameSession& s = game_.session();
     replay_ = s.replaying() ? s.replay.get() : nullptr;
+    live_ = s.mode == GameMode::Live ? game_.live() : nullptr;
     spectateSpeed_ = replay_ ? std::max(0.25f, game_.options().replaySpeed) : 1.0f;
-    // Replay mode draws the TracePlayer's match. This screen never calls a mutating Match method in
-    // replay mode (no update/restart/drainEvents); the const_cast only lets the shared drawing code use
-    // the same pointer.
-    match_ = replay_ ? const_cast<Match*>(&replay_->match()) : s.match.get();
+    // Replay and live mode draw a match owned elsewhere (TracePlayer / LiveServer session). This screen
+    // never calls a mutating Match method then (no update/restart/drainEvents); the const_cast only
+    // lets the shared drawing code use the same pointer.
+    match_ = live_ ? nullptr : replay_ ? const_cast<Match*>(&replay_->match()) : s.match.get();
+    liveSession_.clear(); liveEpisode_ = -1; liveStep_ = 0;
     resetPresentation();
     game_.audio().playMusic("battle_music", 0.28f);   // optional track (assets/sounds/battle_music.*)
     game_.audio().playAmbience("crowd", 0.4f);
@@ -259,7 +262,7 @@ void BattleScreen::handleEvent(const MatchEvent& e) {
 
 void BattleScreen::updatePause() {
     InputManager& in = game_.input();
-    const int n = 3;
+    const int n = live_ ? 2 : 3;
     if (in.navDown()) pauseSel_ = (pauseSel_ + 1) % n;
     if (in.navUp()) pauseSel_ = (pauseSel_ + n - 1) % n;
     if (in.pausePressed() || in.back()) {
@@ -277,6 +280,11 @@ void BattleScreen::updatePause() {
     }
     if (activate < 0) return;
     game_.audio().play("ui_select", 0.8f);
+    if (live_) {   // RESUME / QUIT VIEWER (quitting stops the in-process server)
+        if (activate == 0) paused_ = false;
+        else game_.requestExit();
+        return;
+    }
     switch (activate) {
         case 0: paused_ = false; break;
         case 1:
@@ -316,8 +324,54 @@ void BattleScreen::updateReplay(float dt, float playbackScale) {
     }
     if (replay_->done()) replayAcc_ = 0.0;
     const float simAdvanced = static_cast<float>(steps * controlDt);
+    for (int i = 0; i < 2; ++i) anim_[i].update(match_->fighter(i), simAdvanced, match_->isOver());
+    updateEffects(dt);
+
+    if (replay_->done()) {
+        if (!replayReported_) {
+            replayReported_ = true;
+            const bool ok = replay_->verified() && replay_->stepIndex() == replay_->stepCount();
+            TraceLog(ok ? LOG_INFO : LOG_WARNING, "REPLAY: finished %d/%d steps, verified=%d, mismatch_at=%d, over=%d",
+                     replay_->stepIndex(), replay_->stepCount(), replay_->verified() ? 1 : 0, replay_->mismatchAt(),
+                     match_->isOver() ? 1 : 0);
+            game_.replayStatus().finished(replay_->stepIndex(), replay_->stepCount(), replay_->verified());
+        }
+        replayEndTimer_ += dt;
+        if (replayEndTimer_ > (match_->isOver() ? 4.2f : 2.0f)) {
+            if (game_.options().replayExit) {
+                game_.requestExit();
+            } else {
+                leaving_ = true;
+                game_.screens().change(match_->isOver() ? ScreenId::Result : ScreenId::MainMenu);
+            }
+        }
+    }
+}
+
+// Live: show whatever the authoritative session currently is. The pointer is fetched again every
+// frame because FightEnv::reset() rebuilds the Match and a closed session disappears. Effects come
+// from the events of the steps applied since the last frame; animation advances by the simulated
+// time of those steps, so a slow or fast policy changes only how quickly the picture moves.
+void BattleScreen::updateLive(float dt) {
+    const LiveSession* s = live_->protocol().viewSession();
+    if (!s) { match_ = nullptr; liveSession_.clear(); return; }
+    const bool newEpisode = s->id != liveSession_ || s->episode != liveEpisode_ || s->step < liveStep_;
+    match_ = const_cast<Match*>(&s->env->match());   // read-only use, see onEnter()
+    if (newEpisode) {
+        liveSession_ = s->id; liveEpisode_ = s->episode; liveStep_ = 0;
+        resetPresentation();
+        hpGhost_ = {match_->fighter(0).getHealth(), match_->fighter(1).getHealth()};
+    }
+    const long long advanced = s->step - liveStep_;
+    liveStep_ = s->step;
+    for (const MatchEvent& e : live_->protocol().drainViewerEvents(s->id)) handleEvent(e);
+    const float simAdvanced = static_cast<float>(advanced) / 60.0f;
+    for (int i = 0; i < 2; ++i) anim_[i].update(match_->fighter(i), simAdvanced, match_->isOver());
+    updateEffects(dt);
+}
+
+void BattleScreen::updateEffects(float dt) {
     for (int i = 0; i < 2; ++i) {
-        anim_[i].update(match_->fighter(i), simAdvanced, match_->isOver());
         float hp = match_->fighter(i).getHealth();
         if (hp > hpGhost_[i]) hpGhost_[i] = hp;
         else hpGhost_[i] = std::max(hp, hpGhost_[i] - 22.0f * dt);
@@ -343,26 +397,6 @@ void BattleScreen::updateReplay(float dt, float playbackScale) {
     shake_ = std::max(0.0f, shake_ - dt * 60.0f);
     shakeOffset_ = {frand(-1, 1) * shake_, frand(-1, 1) * shake_ * 0.6f};
     updateCamera(dt);
-
-    if (replay_->done()) {
-        if (!replayReported_) {
-            replayReported_ = true;
-            const bool ok = replay_->verified() && replay_->stepIndex() == replay_->stepCount();
-            TraceLog(ok ? LOG_INFO : LOG_WARNING, "REPLAY: finished %d/%d steps, verified=%d, mismatch_at=%d, over=%d",
-                     replay_->stepIndex(), replay_->stepCount(), replay_->verified() ? 1 : 0, replay_->mismatchAt(),
-                     match_->isOver() ? 1 : 0);
-            game_.replayStatus().finished(replay_->stepIndex(), replay_->stepCount(), replay_->verified());
-        }
-        replayEndTimer_ += dt;
-        if (replayEndTimer_ > (match_->isOver() ? 4.2f : 2.0f)) {
-            if (game_.options().replayExit) {
-                game_.requestExit();
-            } else {
-                leaving_ = true;
-                game_.screens().change(match_->isOver() ? ScreenId::Result : ScreenId::MainMenu);
-            }
-        }
-    }
 }
 
 void BattleScreen::updateCamera(float dt) {
@@ -383,6 +417,13 @@ void BattleScreen::updateCamera(float dt) {
 }
 
 void BattleScreen::update(float dt) {
+    if (live_ && !leaving_) {
+        time_ += dt;
+        if (paused_) { updatePause(); return; }    // viewer menu only: the session keeps its own state
+        if (game_.input().pausePressed()) { paused_ = true; pauseSel_ = 0; return; }
+        updateLive(dt);
+        return;
+    }
     if (!match_ || leaving_) return;
     time_ += dt;
     InputManager& in = game_.input();
@@ -513,7 +554,7 @@ void BattleScreen::drawWorld() {
             float hx = f.getX(), hy = kFloorY - kFighterHeight - 46;
             Color c = i == 0 ? ui::kRed : ui::kBlue;
             DrawTriangle({hx - 12, hy}, {hx, hy + 14}, {hx + 12, hy}, c);
-            const char* tag = replay_ ? (i == 0 ? "SIDE 0" : "SIDE 1")
+            const char* tag = externallyDriven() ? (i == 0 ? "SIDE 0" : "SIDE 1")
                               : match_->isSpectate() ? "AI" : i == 0 ? "P1" : match_->isVersus() ? "P2" : "CPU";
             ui::text(tag, hx, hy - 30, 24, c, ui::Align::Center, true);
         }
@@ -600,7 +641,7 @@ void BattleScreen::drawFighterPanel(int i) {
     DrawRectangle((int)mx, 146, 300, 8, Color{40, 40, 46, 255});
     DrawRectangle(left ? (int)mx : (int)(mx + 300 * (1 - ready)), 146, (int)(300 * ready), 8,
                   ready >= 1 ? ui::kGold : ui::fade(ui::kGold, 0.45f));
-    const bool human = !replay_ && !match_->isSpectate() && (i == 0 || match_->isVersus());
+    const bool human = !externallyDriven() && !match_->isSpectate() && (i == 0 || match_->isVersus());
     std::string sp = ready >= 1 && human ? f.profile().specialName + "  [" + specialKey(i) + "] READY"
                      : ready >= 1        ? f.profile().specialName + "  READY"
                                          : f.profile().specialName;
@@ -637,7 +678,7 @@ void BattleScreen::drawClock() {
     // billing under the clock
     const GameSession& s = game_.session();
     const ChampionshipLadder& lad = game_.profile().championship;
-    std::string tag = match_->isVersus() && !replay_ ? "VERSUS" : "";
+    std::string tag = match_->isVersus() && !externallyDriven() ? "VERSUS" : "";
     if (s.exhibition()) tag = "EXHIBITION";
     if (s.tournament() && s.tournamentBout >= 0) tag = std::string("TOURNAMENT ") + Tournament::stageName(s.tournamentBout);
     if (s.championship() && lad.active() && !lad.isChampion()) tag = lad.currentBout().billing;
@@ -677,6 +718,11 @@ void BattleScreen::drawBottomBar() {
         std::string label = replay_->trace().header.label.empty() ? "SDK REPLAY" : "REPLAY  |  " + replay_->trace().header.label;
         if (label.size() > 70) label = label.substr(0, 67) + "...";
         ui::text(label, W - 40, H - 46, 20, ui::kGold, ui::Align::Right, true, 2.0f);
+    } else if (live_) {
+        std::vector<KeyHint> k{{"ESC", "MENU"}};
+        drawKeyStrip(k.data(), (int)k.size(), 40, H - 52, false);
+        ui::text("LIVE  |  PYTHON-CONTROLLED  |  RENDERING NEVER ADVANCES THE SIMULATION", W - 40, H - 46, 20, ui::kGold,
+                 ui::Align::Right, true, 2.0f);
     } else if (match_->isSpectate()) {
         std::vector<KeyHint> k{{"TAB", "SPEED x" + std::to_string(static_cast<int>(spectateSpeed_))}, {"ESC", "PAUSE"}};
         drawKeyStrip(k.data(), (int)k.size(), 40, H - 52, false);
@@ -842,27 +888,101 @@ void BattleScreen::drawReplayHud() {
     ui::text(buf, cx, 196, 22, ok ? ui::kGreen : ui::kWhite, ui::Align::Center, true, 2.0f);
 }
 
+// Live status under the clock: session, step, throughput, policy wait, controllers and connection.
+void BattleScreen::drawLiveHud() {
+    const LiveSession* s = live_->protocol().viewSession();
+    if (!s) return;
+    const float cx = kVirtualWidth * 0.5f;
+    const double now = LiveServer::monotonicSeconds();
+    char buf[200];
+    Color bg = ui::fade(ui::kBlack, 0.85f), fg = ui::kGreen;
+    const int rate = static_cast<int>(s->stepTimes.size());
+    if (s->paused) {
+        std::snprintf(buf, sizeof(buf), "LIVE  |  %s  |  STEP %lld  |  PAUSED BY CLIENT", s->id.c_str(), s->step);
+        fg = ui::kGold;
+    } else if (s->category == "running" && s->waitingSince >= 0 && now - s->waitingSince > 0.25) {
+        std::snprintf(buf, sizeof(buf), "LIVE  |  %s  |  STEP %lld  |  WAITING FOR POLICY %.1f s (SIMULATED TIME FROZEN)",
+                      s->id.c_str(), s->step, now - s->waitingSince);
+        fg = ui::kGold;
+    } else if (s->category == "running") {
+        std::snprintf(buf, sizeof(buf), "LIVE  |  %s  |  STEP %lld  |  %d STEPS/S", s->id.c_str(), s->step, rate);
+    } else {
+        std::snprintf(buf, sizeof(buf), "LIVE  |  %s  |  STEP %lld  |  %s%s%s", s->id.c_str(), s->step,
+                      s->category == "natural" ? "FINISHED" : s->category == "truncated" ? "TRUNCATED (STEP BUDGET)"
+                      : s->category == "failed" ? "FAILED: " : s->category.c_str(),
+                      s->category == "failed" ? s->failure.c_str() : "", "");
+        if (s->category == "failed") { bg = ui::kRed; fg = ui::kWhite; }
+    }
+    float w = ui::measure(buf, 22, true, 2.0f).x + 40;
+    ui::slantRect(cx - w / 2, 192, w, 32, 10, bg);
+    ui::text(buf, cx, 196, 22, fg, ui::Align::Center, true, 2.0f);
+    for (int i = 0; i < 2; ++i) {
+        const LiveController& c = s->controllers[i];
+        const bool attached = !c.external || s->sideConn[i] >= 0;
+        std::string who = (c.name.empty() ? std::string(c.external ? "external policy" : "native AI") : c.name);
+        if (who.size() > 32) who = who.substr(0, 29) + "...";
+        std::snprintf(buf, sizeof(buf), "SIDE %d: %s  [%s%s]", i, who.c_str(), c.spec.c_str(),
+                      c.external ? (attached ? ", connected" : ", DISCONNECTED") : ", privileged reference");
+        ui::text(buf, i == 0 ? 60.0f : kVirtualWidth - 60.0f, 236, 20, attached ? ui::kWhite : ui::kRed,
+                 i == 0 ? ui::Align::Left : ui::Align::Right, true, 1.5f);
+    }
+    std::snprintf(buf, sizeof(buf), "SERVER %s:%d  |  CLIENTS %d  |  POLICY WAIT %.1f MS", live_->host().c_str(), live_->port(),
+                  live_->protocol().connectionCount(), s->lastPolicySeconds * 1000.0);
+    ui::text(buf, cx, 268, 18, ui::fade(ui::kWhite, 0.75f), ui::Align::Center, true, 1.5f);
+}
+
+void BattleScreen::drawLiveWaiting() {
+    const float W = kVirtualWidth, H = kVirtualHeight;
+    DrawRectangleGradientV(0, 0, (int)W, (int)H, Color{12, 14, 22, 255}, Color{30, 8, 12, 255});
+    ui::textShadow("LIVE SIMULATION", W / 2, 230, 96, ui::kWhite, ui::Align::Center);
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "Listening on %s:%d  (protocol %d, local only)", live_->host().c_str(), live_->port(),
+                  kLiveProtocolVersion);
+    ui::text(buf, W / 2, 380, 34, ui::kGold, ui::Align::Center, true);
+    std::snprintf(buf, sizeof(buf), "Connected clients: %d   |   waiting for a Python client to create a session",
+                  live_->protocol().connectionCount());
+    ui::text(buf, W / 2, 440, 26, ui::kWhite, ui::Align::Center, true);
+    const char* lines[] = {
+        "from ufc_env.client import SimulationClient",
+        "client = SimulationClient(port=PORT)",
+        "match = client.create_match(0, 1, controllers=(\"external\", \"native:Hard\"))",
+        "observations = match.reset(seed=42)",
+        "transition = match.step({\"fighter_0\": action})",
+    };
+    for (int i = 0; i < 5; ++i) ui::text(lines[i], W / 2 - 520, 540 + i * 44.0f, 26, ui::kGreen, ui::Align::Left, false);
+    ui::text("The window only shows the authoritative session; simulation advances only on client requests.",
+             W / 2, H - 120, 22, ui::fade(ui::kWhite, 0.7f), ui::Align::Center, true);
+    ui::text("ESC: menu", W / 2, H - 80, 22, ui::fade(ui::kWhite, 0.7f), ui::Align::Center, true);
+}
+
 void BattleScreen::drawPause() {
     float W = kVirtualWidth, H = kVirtualHeight;
     DrawRectangle(0, 0, (int)W, (int)H, ui::fade(BLACK, 0.72f));
     ui::textShadow("PAUSED", W / 2, 260, 110, ui::kWhite, ui::Align::Center);
-    const char* items[] = {"RESUME", replay_ ? "RESTART REPLAY" : "RESTART FIGHT", "MAIN MENU"};
-    for (int i = 0; i < 3; ++i) {
+    const char* items[] = {"RESUME", live_ ? "QUIT VIEWER (STOPS SERVER)" : replay_ ? "RESTART REPLAY" : "RESTART FIGHT",
+                           "MAIN MENU"};
+    for (int i = 0; i < (live_ ? 2 : 3); ++i) {
         Rectangle r{W * 0.5f - 300, 430 + i * 120.0f, 600, 96};
         ui::menuButton(game_, r, items[i], pauseSel_ == i);
     }
 }
 
 void BattleScreen::draw() {
+    if (live_ && !match_) {
+        drawLiveWaiting();
+        if (paused_) drawPause();
+        return;
+    }
     if (!match_) return;
     drawWorld();
     drawFighterPanel(0);
     drawFighterPanel(1);
     drawClock();
     drawBottomBar();
-    if (!replay_) drawAdaptiveReads();
+    if (!externallyDriven()) drawAdaptiveReads();
     drawRoundBreak();
     if (replay_) drawReplayHud();
+    if (live_) drawLiveHud();
     drawBanner();
     if (match_->isTraining()) {
         ui::text("TRAINING MODE  |  the opponent never goes down  |  ESC for menu", kVirtualWidth * 0.5f,

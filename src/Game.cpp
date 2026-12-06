@@ -1,4 +1,5 @@
 #include "Game.h"
+#include "LiveServer.h"
 #include "FighterFactory.h"
 #include "Match.h"
 #include "UI.h"
@@ -84,6 +85,22 @@ Game::Game(GameOptions options) : options_(std::move(options)) {
             if (options_.replayExit) exitRequested_ = true;
         }
     }
+    // --live: host the local simulation server in this process and show its active session
+    if (options_.live) {
+        try {
+            LiveOptions liveOptions;
+            liveOptions.traceDir = options_.liveTraceDir;
+            live_ = std::make_unique<LiveServer>(options_.liveHost, options_.livePort, liveOptions);
+            TraceLog(LOG_INFO, "LIVE: listening on %s:%d (protocol %d)", live_->host().c_str(), live_->port(),
+                     kLiveProtocolVersion);
+            session_.mode = GameMode::Live;
+            livePending_ = true;   // switched to the battle screen once the start-up fade is over
+        } catch (const std::exception& e) {
+            TraceLog(LOG_ERROR, "LIVE: %s", e.what());
+            exitCode_ = 2;
+            exitRequested_ = true;
+        }
+    }
 }
 
 void Game::saveProfile() {
@@ -94,8 +111,10 @@ void Game::saveProfile() {
 void Game::applySettings() { audio_->setMusicMuted(profile_.musicMuted); }
 
 Game::~Game() {
-    // Reverse order of construction: screens (may reference match/resources) first.
+    // Reverse order of construction: screens (may reference match/resources/live server) first.
     screens_.reset();
+    if (live_) live_->close();   // disconnects clients, saves traces of recorded open sessions
+    live_.reset();
     session_.match.reset();
     art_.reset();
     renderer_.reset();
@@ -136,6 +155,17 @@ void Game::run() {
         if (replayPending_ && !screens_->isTransitioning()) {
             replayPending_ = false;
             screens_->change(ScreenId::Battle);
+        }
+        if (live_) {
+            // one bounded, non-blocking server iteration per frame; only client requests step sessions
+            live_->poll(0);
+            const bool any = live_->protocol().viewSession() != nullptr;
+            liveHadSession_ |= any;
+            if (options_.liveExit && liveHadSession_ && !any) exitRequested_ = true;
+            if (livePending_ && !screens_->isTransitioning()) {
+                livePending_ = false;
+                screens_->change(ScreenId::Battle);
+            }
         }
         screens_->update(dt);
 

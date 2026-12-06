@@ -14,7 +14,9 @@
 #include <memory>
 #include <string>
 
-constexpr const char* kGameVersion = "2.2.2";
+class LiveServer;
+
+constexpr const char* kGameVersion = "2.3.0";
 
 // Command-line options (see main.cpp).
 struct GameOptions {
@@ -26,10 +28,16 @@ struct GameOptions {
     std::string replayPath;      // --replay <file.ufctrace>: watch a recorded SDK/benchmark match (UTF-8)
     bool replayExit = false;     // --replay-exit: quit when the replay has finished (automation)
     float replaySpeed = 1.0f;    // --replay-speed <x>: control steps per rendered 1/60 s
+    // --live: host the local simulation server (docs/LIVE_SIMULATION.md) and show its active session
+    bool live = false;
+    std::string liveHost = "127.0.0.1";   // --live-host (loopback only)
+    int livePort = 8765;                  // --live-port (0 = any free port, printed in the log)
+    std::string liveTraceDir;             // --live-trace-dir: enables recording (UTF-8)
+    bool liveExit = false;                // --live-exit: quit once a session existed and all are closed
 };
 
 // What kind of fight the player picked on the main menu.
-enum class GameMode { VsCpu, Championship, Versus, Training, Tournament, Exhibition, Replay };
+enum class GameMode { VsCpu, Championship, Versus, Training, Tournament, Exhibition, Replay, Live };
 
 // Choices carried between screens (select -> loading -> battle -> result).
 struct GameSession {
@@ -69,6 +77,7 @@ public:
     int exitCode() const { return replayStatus_.exitCode(exitCode_); }
     void setExitCode(int code) { exitCode_ = code; }
     ReplayCompletion& replayStatus() { return replayStatus_; }
+    LiveServer* live() { return live_.get(); }   // --live only
     void toggleFullscreen();
 
     ResourceManager& resources() { return *resources_; }
@@ -109,6 +118,9 @@ private:
     GameSession session_;
     PlayerProfile profile_;
     std::string profilePath_;
+    std::unique_ptr<LiveServer> live_;         // outlives the screens that read it
+    bool livePending_ = false;
+    bool liveHadSession_ = false;
     std::unique_ptr<ScreenManager> screens_;   // destroyed first (declared last)
     bool exitRequested_ = false;
     int exitCode_ = 0;

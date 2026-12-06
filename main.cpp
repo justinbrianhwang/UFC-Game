@@ -27,6 +27,16 @@ int runGame(const std::vector<std::string>& args) {
             opt.replayExit = true;                    // close the game when the replay has finished
         } else if (a == "--replay-speed" && i + 1 < args.size()) {
             opt.replaySpeed = static_cast<float>(std::atof(args[++i].c_str()));
+        } else if (a == "--live") {
+            opt.live = true;                          // host the local simulation server and watch it
+        } else if (a == "--live-host" && i + 1 < args.size()) {
+            opt.live = true; opt.liveHost = args[++i];
+        } else if (a == "--live-port" && i + 1 < args.size()) {
+            opt.live = true; opt.livePort = std::atoi(args[++i].c_str());
+        } else if (a == "--live-trace-dir" && i + 1 < args.size()) {
+            opt.live = true; opt.liveTraceDir = args[++i];   // UTF-8
+        } else if (a == "--live-exit") {
+            opt.liveExit = true;                      // quit when the last session has been closed
         }
     }
     Game game(opt);   // RAII: window, audio and resources are opened here and released on exit

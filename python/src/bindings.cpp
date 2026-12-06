@@ -5,6 +5,7 @@
 #include "NativeController.h"
 #include "FighterFactory.h"
 #include "Version.h"
+#include "LiveServer.h"
 #include <stdexcept>
 namespace py = pybind11;
 
@@ -274,4 +275,25 @@ PYBIND11_MODULE(_core, m) {
         return d;
     }, py::arg("fighter_a"),py::arg("fighter_b"),py::arg("difficulty_a"),py::arg("difficulty_b"),py::arg("seed"),
        py::arg("adaptive")=false,py::arg("rounds")=3,py::arg("max_seconds")=900.0f);
+
+    // local live-simulation server (docs/PROTOCOL.md); poll() releases the GIL while waiting
+    m.attr("LIVE_PROTOCOL_VERSION") = kLiveProtocolVersion;
+    m.attr("LIVE_MAX_MESSAGE_BYTES") = static_cast<int>(kLiveMaxMessageBytes);
+    py::class_<LiveOptions>(m, "LiveOptions")
+        .def(py::init<>())
+        .def_readwrite("trace_dir", &LiveOptions::traceDir)
+        .def_readwrite("max_sessions", &LiveOptions::maxSessions)
+        .def_readwrite("max_connections", &LiveOptions::maxConnections)
+        .def_readwrite("handshake_timeout", &LiveOptions::handshakeTimeout)
+        .def_readwrite("reattach_timeout", &LiveOptions::reattachTimeout)
+        .def_readwrite("action_timeout", &LiveOptions::actionTimeout);
+    py::class_<LiveServer>(m, "LiveServer")
+        .def(py::init<const std::string&, int, LiveOptions>(), py::arg("host") = "127.0.0.1", py::arg("port") = 8765,
+             py::arg("options") = LiveOptions())
+        .def_property_readonly("port", &LiveServer::port)
+        .def_property_readonly("host", &LiveServer::host)
+        .def_property_readonly("closed", &LiveServer::closed)
+        .def_property_readonly("connection_count", [](const LiveServer& s) { return s.protocol().connectionCount(); })
+        .def("poll", &LiveServer::poll, py::arg("timeout_ms") = 100, py::call_guard<py::gil_scoped_release>())
+        .def("close", &LiveServer::close);
 }
