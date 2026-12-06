@@ -174,6 +174,14 @@ void MainMenuScreen::draw() {
 
     // ---- title block (left)
     float tx = 120, ty = 110;
+    {
+        // status badge: this is not an official product
+        const char* badge = u8"UNOFFICIAL · NON-COMMERCIAL · RESEARCH PROJECT";
+        float bw = ui::measure(badge, 22, true, 2.5f).x + 44;
+        ui::slantRect(tx - 6, 44, bw, 38, 10, ui::fade(ui::kBlack, 0.75f));
+        ui::slantRectLines(tx - 6, 44, bw, 38, 10, 2.0f, ui::kGold);
+        ui::text(badge, tx + 16, 51, 22, ui::kGold, ui::Align::Left, true, 2.5f);
+    }
     ui::slantRect(tx - 10, ty + 8, 150, 92, 18, ui::kRed);
     ui::text("UFC", tx + 72, ty + 6, 92, ui::kWhite, ui::Align::Center, true, 2.0f);
     ui::textShadow("OCTAGON", tx + 170, ty - 8, 104, ui::kWhite, ui::Align::Left, true);
@@ -223,7 +231,7 @@ void MainMenuScreen::draw() {
     hint("F11", "FULLSCREEN");
     hint("F2", "MUTE");
     drawProfileNotice();
-    ui::text("NON-COMMERCIAL RESEARCH PROJECT  |  NOT AFFILIATED WITH OR ENDORSED BY THE UFC OR ANY ATHLETE",
+    ui::text("NOT AFFILIATED WITH OR ENDORSED BY THE UFC, ZUFFA, LLC OR ANY ATHLETE",
              kVirtualWidth - 120, kVirtualHeight - 92, 18, ui::kDim, ui::Align::Right, true, 1.5f);
     ui::text("SUNJUN HWANG  |  WWW.SJHWANG.COM", kVirtualWidth - 120, kVirtualHeight - 46, 24,
              ui::kDim, ui::Align::Right);

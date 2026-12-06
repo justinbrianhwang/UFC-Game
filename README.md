@@ -6,7 +6,9 @@
 
 **A 2D real-time MMA fighting game and fighting-simulation research platform, written in modern C++17 with raylib**
 
-*Non-commercial research and educational project. Not affiliated with or endorsed by the UFC or any athlete — see [Purpose, license and third-party rights](#purpose-license-and-third-party-rights).*
+**Unofficial · Non-Commercial · Research Project**
+
+*For research and education only. Not affiliated with, sponsored or endorsed by the UFC, Zuffa, LLC, TKO Group Holdings or any athlete. The Apache-2.0 license covers only the original source code — see [Purpose, license and third-party rights](#purpose-license-and-third-party-rights).*
 
 Eight fighters with their own styles and signature moves · real-time striking with stamina, guard, dodges and counters · combinations · body-part damage · style-based AI with four difficulty levels · **championship mode** · **local 2-player versus** · **career records and fighter mastery** · beginner-friendly **4-button controls** and gamepad support
 
@@ -16,6 +18,7 @@ Eight fighters with their own styles and signature moves · real-time striking w
 ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?logo=windows&logoColor=white)
 ![Ubuntu](https://img.shields.io/badge/Ubuntu-22.04%2B-E95420?logo=ubuntu&logoColor=white)
 ![License](https://img.shields.io/badge/license-Apache--2.0-D20A0A)
+![Unofficial](https://img.shields.io/badge/unofficial-non--commercial%20research-555555)
 
 <a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.1.0"><img src="https://img.shields.io/badge/Download-v2.1.0-D20A0A?style=for-the-badge&logo=github&logoColor=white" alt="Download v2.1.0"></a>
 
