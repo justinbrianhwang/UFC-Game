@@ -154,7 +154,7 @@ The code is split into a **game-logic core** (`ufc_core`, no raylib dependency, 
 
 ## Play
 
-Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0)** is the recommended way to play — no build tools needed.
+Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0)** is the recommended way to play — no build tools needed. (The link works once the v2.3.0 release is published; a checkout can always be built as shown in [Build](#build).)
 
 | Platform | File | Run |
 |---|---|---|
@@ -244,7 +244,7 @@ x86_64 manylinux_2_28, Python 3.11-3.13):
 
 ```bash
 python3.12 -m venv .venv
-.venv/bin/python -m pip install ufc_env-2.3.0-cp312-cp312-manylinux_2_28_x86_64.whl
+.venv/bin/python -m pip install ufc_env-2.3.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
 ```
 
 Or build it from a checkout of this repository (needs a C++17 compiler and CMake; works on any platform the
