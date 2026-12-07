@@ -1,4 +1,6 @@
 #pragma once
+#include "Commentary.h"
+#include <deque>
 #include "AnimationController.h"
 #include "Match.h"
 #include "ReplayTrace.h"
@@ -87,6 +89,24 @@ private:
     void drawLiveWaiting();
     bool externallyDriven() const { return replay_ != nullptr || live_ != nullptr; }
     std::array<AnimationController, 2> anim_;
+    // ---- commentary (event-driven text; never touches the match)
+    Commentary commentary_;
+    std::deque<CommentaryLine> commentaryLines_;
+    void drawCommentary();
+    // ---- finishing highlight: re-simulation of the recorded update stream in a separate Match, shown only if
+    // its final state hash equals the real match's (never re-runs a policy, never changes results or records)
+    struct HighlightStep { float dt; FighterCommand a, b; };
+    std::vector<HighlightStep> hlLog_;
+    bool hlOverflow_ = false;
+    std::unique_ptr<Match> hlMatch_;
+    std::array<AnimationController, 2> hlAnim_;
+    std::size_t hlIndex_ = 0, hlEnd_ = 0;
+    int hlState_ = 0;                 // 0 not started, 1 playing, 2 finished / skipped / unavailable
+    float hlClock_ = 0.0f;
+    std::string hlTitle_;
+    bool prepareHighlight();
+    void updateHighlight(float dt);
+    void drawHighlight();
     std::array<float, 2> hpGhost_{100, 100};
     std::array<std::string, 2> comboText_;
     std::array<float, 2> comboTimer_{0, 0};

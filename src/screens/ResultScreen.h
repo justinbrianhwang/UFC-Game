@@ -20,6 +20,8 @@ private:
     const class Match* shownMatch() const;
     void activate(int i);
     void drawProgressStrip(float x, float y, float w);
+    void drawAnalysis(const Match& m);
+    bool analysis_ = false;
     const char* buttonLabel(int i) const;
 
     float time_ = 0.0f;

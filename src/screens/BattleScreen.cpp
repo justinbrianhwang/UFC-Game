@@ -1,5 +1,7 @@
 #include "BattleScreen.h"
 #include "SceneRenderer.h"
+#include "FighterFactory.h"
+#include "ReplayTrace.h"
 #include "Game.h"
 #include "LiveServer.h"
 #include "CornerAdvisor.h"
@@ -45,12 +47,20 @@ void BattleScreen::onEnter() {
     match_ = live_ ? nullptr : replay_ ? const_cast<Match*>(&replay_->match()) : s.match.get();
     liveSession_.clear(); liveEpisode_ = -1; liveStep_ = 0;
     resetPresentation();
+    {
+        const PlayerProfile& p = game_.profile();
+        commentary_.reset(match_ ? match_->config().seed ^ 0x9E3779B9u : 1u);   // own stream, never the match's
+        commentary_.setEnabled(p.commentary != 0);
+        commentary_.setMinGap(p.commentary == 2 ? Commentary::kMinGap * 0.5f : Commentary::kMinGap);
+    }
     game_.audio().playMusic("battle_music", 0.28f);   // optional track (assets/sounds/battle_music.*)
     game_.audio().playAmbience("crowd", 0.4f);
 }
 
 void BattleScreen::resetPresentation() {
     for (auto& a : anim_) a.reset();
+    commentaryLines_.clear();
+    hlLog_.clear(); hlOverflow_ = false; hlMatch_.reset(); hlIndex_ = hlEnd_ = 0; hlState_ = 0; hlClock_ = 0.0f;
     for (auto& s : simple_) s.reset();
     demoAI_.reset();
     demoAI2_.reset();
@@ -103,6 +113,37 @@ FighterCommand BattleScreen::playerCommand(int side, float dt) {
         if (dist > 120.0f) (self.getFacing() > 0 ? pad.right : pad.left) = true;
         if (std::fmod(t, 0.22f) < dt) pad.punch = true;
         return simple_[0].translate(pad, self.getFacing(), dt);
+    }
+    if (game_.options().capture && game_.captureTag() == "pads" && match_->isVersus()) {
+        // capture only: scripted pads for BOTH players through the real advanced control translation
+        static float t[2] = {0.0f, 0.0f};
+        t[side] += dt;
+        const float s = t[side];
+        PadState pad;
+        const bool toward = other.getX() > self.getX();
+        const float dist = std::abs(other.getX() - self.getX());
+        const AdvancedControlContext ctx = AdvancedControlContext::from(match_->advanced(), side);
+        if (dist > 110.0f) (toward ? pad.right : pad.left) = true;
+        auto every = [&](float period, float phase) { return std::fmod(s + phase, period) < dt; };
+        if (side == 0) {                                     // a wrestler: shots, advances, ground strikes, submissions
+            if (ctx.position == CombatPosition::Standing) { pad.grapple = every(1.7f, 0.0f); pad.punch = every(0.5f, 0.2f); }
+            else if (ctx.position == CombatPosition::Clinch) { pad.grapple = every(0.9f, 0.0f); (toward ? pad.right : pad.left) = pad.grapple; }
+            else {
+                pad.punch = every(0.45f, 0.0f);
+                pad.grapple = every(1.3f, 0.3f);
+                pad.grappleHeld = std::fmod(s, 4.0f) > 2.5f;
+                (toward ? pad.right : pad.left) = pad.grapple && std::fmod(s, 3.0f) < 1.5f;
+                pad.up = pad.grapple && std::fmod(s, 3.0f) >= 1.5f;
+            }
+        } else {                                             // a striker: jabs, feints, a stance switch, sprawls, escapes
+            pad.punch = every(0.4f, 0.1f);
+            pad.dash = every(2.3f, 0.0f);
+            pad.kick = every(1.9f, 0.7f);
+            if (std::fmod(s, 6.0f) > 5.0f) { pad.guard = true; pad.down = true; }   // sprawl window
+            if (every(7.0f, 4.0f)) { pad.guard = true; pad.grapple = true; pad.punch = false; }   // stance switch
+            if (ctx.position == CombatPosition::Ground) { pad.grapple = every(0.8f, 0.0f); pad.grappleHeld = true; }
+        }
+        return simple_[side].translateAdvanced(pad, self.getFacing(), dt, ctx);
     }
     if (side == 0 && demoAI_) return demoAI_->update(self, other, dt);
     if (side == 1 && demoAI2_) return demoAI2_->update(self, other, dt);
@@ -478,8 +519,49 @@ void BattleScreen::update(float dt) {
 
     FighterCommand p1 = playerCommand(0, sim);
     FighterCommand p2 = match_->isVersus() ? playerCommand(1, sim) : FighterCommand{};
+    if (hlState_ == 1) { updateHighlight(dt); return; }
+    // every update is recorded (also the post-finish ones, so the verification compares the same state)
+    if (hlState_ == 0 && !hlOverflow_) {
+        if (hlLog_.size() < 60u * 60u * 30u) hlLog_.push_back({sim, p1, p2});
+        else hlOverflow_ = true;                     // bounded memory: very long fights get no highlight
+    }
     match_->update(sim, p1, p2);
-    for (const MatchEvent& e : match_->drainEvents()) handleEvent(e);
+    const std::vector<MatchEvent> events = match_->drainEvents();
+    for (const MatchEvent& e : events) handleEvent(e);
+    {   // post-match analysis: one sample per fight second and the important events, from the match itself
+        auto& an = game_.session().analysis;
+        const float t = match_->fightSeconds();
+        if (an.trend.size() < 3600 && t >= static_cast<float>(an.trend.size()))
+            an.trend.push_back({match_->fighter(0).getHealth(), match_->fighter(0).getStamina(),
+                                match_->fighter(1).getHealth(), match_->fighter(1).getStamina()});
+        for (const MatchEvent& e : events)
+            if (Commentary::priority(e.type) >= 3 && an.keyEvents.size() < 200) {
+                using T = MatchEvent::Type;
+                char clock[16]; std::snprintf(clock, sizeof clock, "%d:%02d", static_cast<int>(t) / 60, static_cast<int>(t) % 60);
+                std::string what;
+                switch (e.type) {
+                    case T::KO: what = "KO"; break;
+                    case T::TKO: what = "TKO"; break;
+                    case T::Submission: what = "SUBMISSION WIN"; break;
+                    case T::Decision: what = "DECISION"; break;
+                    case T::Knockdown: what = "KNOCKDOWN"; break;
+                    case T::TakedownLanded: what = "TAKEDOWN"; break;
+                    case T::Sweep: what = "SWEEP / REVERSAL"; break;
+                    case T::SubmissionAttempt: what = "SUBMISSION ATTEMPT" + (e.text.empty() ? std::string() : " (" + e.text + ")"); break;
+                    case T::SubmissionEscaped: what = "SUBMISSION ESCAPE"; break;
+                    case T::RoundEnd: what = "END OF ROUND"; break;
+                    default: what = e.text; break;
+                }
+                const bool neutral = e.type == T::RoundEnd || e.type == T::Decision;
+                const std::string who = !neutral && e.fighter >= 0 && e.fighter <= 1 ? match_->fighter(e.fighter).getName() + ": " : "";
+                an.keyEvents.push_back(std::string(clock) + "  " + who + what);
+            }
+    }
+    for (auto& line : commentary_.onEvents(events, match_->fightSeconds(),
+                                           {match_->fighter(0).getName(), match_->fighter(1).getName()})) {
+        commentaryLines_.push_back(line);
+        if (commentaryLines_.size() > 2) commentaryLines_.pop_front();
+    }
     for (int i = 0; i < 2; ++i) {
         anim_[i].update(match_->fighter(i), sim, match_->isOver());
         float hp = match_->fighter(i).getHealth();
@@ -534,7 +616,11 @@ void BattleScreen::update(float dt) {
     shakeOffset_ = {frand(-1, 1) * shake_, frand(-1, 1) * shake_ * 0.6f};
     updateCamera(dt);
 
-    if (match_->isOver() && !match_->isTraining() && match_->timeSinceEnd() > 4.2f) {
+    if (match_->isOver() && !match_->isTraining() && hlState_ == 0 && match_->timeSinceEnd() > 2.2f) {
+        hlState_ = prepareHighlight() ? 1 : 2;
+        if (hlState_ == 1) return;
+    }
+    if (match_->isOver() && !match_->isTraining() && match_->timeSinceEnd() > 4.2f && hlState_ != 1) {
         leaving_ = true;
         game_.screens().change(ScreenId::Result);
     }
@@ -687,12 +773,99 @@ void BattleScreen::drawClock() {
     if (s.exhibition()) tag = "EXHIBITION";
     if (s.tournament() && s.tournamentBout >= 0) tag = std::string("TOURNAMENT ") + Tournament::stageName(s.tournamentBout);
     if (s.championship() && lad.active() && !lad.isChampion()) tag = lad.currentBout().billing;
+    const bool title = tag == "TITLE FIGHT";
+    if (match_->advancedRules()) tag = tag.empty() ? "ADVANCED RULES" : tag + "  |  ADVANCED RULES";
     if (!tag.empty()) {
-        bool title = tag == "TITLE FIGHT";
         float w = ui::measure(tag, 22, true, 3.0f).x + 40;
         ui::slantRect(cx - w / 2, 156, w, 32, 10, title ? ui::kGold : ui::fade(ui::kBlack, 0.85f));
         ui::text(tag, cx, 160, 22, title ? ui::kBlack : ui::kGold, ui::Align::Center, true, 3.0f);
     }
+}
+
+void BattleScreen::drawCommentary() {
+    if (!commentary_.enabled() || commentaryLines_.empty()) return;
+    float y = 332.0f;
+    for (auto it = commentaryLines_.rbegin(); it != commentaryLines_.rend(); ++it) {
+        const float age = match_->fightSeconds() - it->time;
+        const float alpha = match_->isOver() ? 1.0f : std::clamp(1.0f - (age - 3.0f) / 1.0f, 0.0f, 1.0f);
+        if (alpha <= 0) continue;
+        ui::textShadow(it->text, kVirtualWidth * 0.5f, y, it->priority >= 4 ? 30.0f : 24.0f,
+                       ui::fade(it->priority >= 4 ? ui::kGold : ui::kWhite, alpha * (y > 332.0f ? 0.7f : 1.0f)), ui::Align::Center);
+        y += 36;
+    }
+}
+
+bool BattleScreen::prepareHighlight() {
+    const MatchResult& r = match_->result();
+    if (replay_ || live_ || hlOverflow_ || hlLog_.empty() || match_->config().seed == 0) return false;
+    if (game_.profile().highlight == 0) return false;
+    if (r.method != FinishMethod::KO && r.method != FinishMethod::TKO && r.method != FinishMethod::Submission) return false;
+    int index[2] = {-1, -1};
+    for (int i = 0; i < 2; ++i)
+        for (int k = 0; k < FighterFactory::count(); ++k)
+            if (FighterFactory::roster()[static_cast<std::size_t>(k)].id == match_->fighter(i).profile().id) index[i] = k;
+    if (index[0] < 0 || index[1] < 0) return false;
+    auto build = [&]() { return std::make_unique<Match>(FighterFactory::create(index[0]), FighterFactory::create(index[1]), match_->config()); };
+    // 1) verify: the recorded stream must reproduce the real final state exactly
+    auto check = build();
+    std::size_t finish = 0;                                  // index just after the update that ended the fight
+    for (std::size_t i = 0; i < hlLog_.size(); ++i) {
+        check->update(hlLog_[i].dt, hlLog_[i].a, hlLog_[i].b);
+        if (!finish && check->isOver()) finish = i + 1;
+    }
+    const Observation real = FightEnv::observe(*match_), again = FightEnv::observe(*check);
+    if (hashObservationV2(real, &match_->advanced()) != hashObservationV2(again, &check->advanced())) {
+        TraceLog(LOG_WARNING, "highlight skipped: re-simulation differs from the match");
+        return false;
+    }
+    // 2) re-simulate up to the start of the clip (1.8 s or 3.6 s of fight before the finish), then play the
+    //    clip and a short moment after the finish slowly
+    if (finish == 0) return false;
+    float after = 0.0f;
+    hlEnd_ = finish;
+    while (hlEnd_ < hlLog_.size() && after < 0.6f) after += hlLog_[hlEnd_++].dt;
+    float tail = 0.0f;
+    std::size_t start = finish;
+    const float length = game_.profile().highlight == 2 ? 3.6f : 1.8f;
+    while (start > 0 && tail < length) tail += hlLog_[--start].dt;
+    hlMatch_ = build();
+    for (std::size_t i = 0; i < start; ++i) { hlMatch_->update(hlLog_[i].dt, hlLog_[i].a, hlLog_[i].b); hlMatch_->drainEvents(); }
+    for (int i = 0; i < 2; ++i) { hlAnim_[i] = AnimationController{}; hlAnim_[i].update(hlMatch_->fighter(i), 1.0f, false); }
+    hlIndex_ = start; hlClock_ = 0.0f;
+    hlTitle_ = r.method == FinishMethod::KO ? "KO" : r.method == FinishMethod::TKO ? "TKO" : "SUBMISSION";
+    TraceLog(LOG_INFO, "HIGHLIGHT: verified re-simulation, playing steps %d..%d of %d", (int)start, (int)hlEnd_, (int)hlLog_.size());
+    return true;
+}
+
+void BattleScreen::updateHighlight(float dt) {
+    InputManager& in = game_.input();
+    hlClock_ += dt;
+    const bool scriptedSkip = game_.options().capture && game_.captureTag() == "skip_replay";   // capture only
+    if ((hlClock_ > 0.3f && (in.confirm() || in.back() || scriptedSkip)) || hlIndex_ >= hlEnd_) {
+        TraceLog(LOG_INFO, "HIGHLIGHT: %s at step %d of %d", hlIndex_ >= hlEnd_ ? "finished" : "skipped", (int)hlIndex_, (int)hlEnd_);
+        hlState_ = 2;                                        // skipped or finished; the real match is untouched
+        hlMatch_.reset();
+        return;
+    }
+    // slow motion: 0.35x of the recorded time
+    float budget = dt * 0.35f;
+    while (budget > 0 && hlIndex_ < hlEnd_) {
+        const auto& s = hlLog_[hlIndex_++];
+        hlMatch_->update(s.dt, s.a, s.b); hlMatch_->drainEvents();
+        for (int i = 0; i < 2; ++i) hlAnim_[i].update(hlMatch_->fighter(i), s.dt, hlMatch_->isOver());
+        budget -= s.dt;
+    }
+}
+
+void BattleScreen::drawHighlight() {
+    game_.art().drawArena(time_, {0, 0});
+    scene::drawFighters(game_.renderer().canvas(), *hlMatch_, hlAnim_.data());
+    game_.art().drawArenaForeground(time_, {0, 0});
+    DrawRectangle(0, 0, kVirtualWidth, 90, Color{0, 0, 0, 170});
+    DrawRectangle(0, kVirtualHeight - 90, kVirtualWidth, 90, Color{0, 0, 0, 170});
+    ui::textShadow("REPLAY - " + hlTitle_, kVirtualWidth * 0.5f, 26, 44, ui::kGold, ui::Align::Center);
+    ui::text("verified re-simulation of the recorded fight  |  any key to skip", kVirtualWidth * 0.5f, kVirtualHeight - 60, 22,
+             ui::kGray, ui::Align::Center);
 }
 
 // Advanced ruleset: position, stances, grappling progress, submission bar and context controls.
@@ -712,8 +885,7 @@ void BattleScreen::drawAdvancedHud() {
     } else if (s.position == CombatPosition::Ground) {
         position = "GROUND - " + who(s.top) + " ON TOP: " + upper(toString(s.ground));
     }
-    ui::text("ADVANCED RULES", cx, 160, 18, ui::kGold, ui::Align::Center, true);
-    ui::textShadow(position, cx, 184, 30, ui::kWhite, ui::Align::Center);
+    ui::textShadow(position, cx, 196, 30, ui::kWhite, ui::Align::Center);
     for (int i = 0; i < 2; ++i) {
         const Fighter& f = match_->fighter(i);
         const float x = i == 0 ? 180.0f : kVirtualWidth - 180.0f;
@@ -736,14 +908,14 @@ void BattleScreen::drawAdvancedHud() {
         }
     }
     if (s.submission.active()) {
-        const float w = 520, x = cx - w * 0.5f, y = 230;
+        const float w = 520, x = cx - w * 0.5f, y = 240;
         DrawRectangle((int)x - 4, (int)y - 4, (int)w + 8, 30, Color{0, 0, 0, 200});
         DrawRectangle((int)x, (int)y, (int)(w * std::min(1.0f, s.submission.progress)), 22, ui::kRed);
         ui::textShadow(upper(toString(s.submission.kind)) + " - " + who(s.submission.attacker) + " " +
                        std::to_string(static_cast<int>(s.submission.progress * 100)) + "%", cx, y + 30, 24, ui::kWhite, ui::Align::Center);
     }
-    // context-sensitive controls for a human SIMPLE player on side 0
-    if (!externallyDriven() && !match_->isSpectate() && !replay_) {
+    // context-sensitive controls for the solo human player (side 0); local versus shows the key strips only
+    if (!externallyDriven() && !match_->isSpectate() && !match_->isVersus() && !replay_) {
         std::string hint;
         const bool top = s.top == 0;
         if (s.submission.active()) hint = s.submission.attacker == 0 ? "KEEP HOLDING GRAB TO FINISH" : "HOLD GRAB OR GUARD: DEFEND THE SUBMISSION";
@@ -751,7 +923,7 @@ void BattleScreen::drawAdvancedHud() {
         else if (s.position == CombatPosition::Ground && top) hint = "HOLD GRAB: ADVANCE  |  + UP: CHOKE  |  + DOWN: ARMBAR  |  + BACK: STAND UP  |  PUNCH: GROUND STRIKE";
         else if (s.position == CombatPosition::Ground) hint = "HOLD GRAB: ESCAPE  |  GRAB + FORWARD: SWEEP  |  + BACK: STAND UP  |  + UP / DOWN: CHOKE / ARMBAR  |  GUARD: COVER";
         else hint = "GRAB: TAKEDOWN  |  GRAB + BACK: CLINCH  |  GUARD + DOWN: SPRAWL  |  GUARD + GRAB: SWITCH STANCE  |  DASH + STRIKE: FEINT";
-        ui::text(hint, cx, kVirtualHeight - 120, 20, ui::kGold, ui::Align::Center, true);
+        ui::text(hint, cx, kVirtualHeight - 84, 20, ui::kGold, ui::Align::Center, true);
     }
 }
 
@@ -1039,7 +1211,9 @@ void BattleScreen::draw() {
         return;
     }
     if (!match_) return;
+    if (hlState_ == 1) { drawHighlight(); return; }
     drawWorld();
+    drawCommentary();
     drawFighterPanel(0);
     drawFighterPanel(1);
     drawClock();

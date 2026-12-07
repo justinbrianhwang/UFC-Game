@@ -3,11 +3,14 @@
 // Legacy isolation. Counts are assertion checks, not test cases.
 #include "FightEnv.h"
 #include "LiveServer.h"
+#include "Commentary.h"
+#include "PlayerProfile.h"
 #include "MiniJson.h"
 #include "FighterFactory.h"
 #include "Match.h"
 #include "ReplayTrace.h"
 #include "SimpleControls.h"
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -780,9 +783,90 @@ void liveProtocol2() {
     CHECK(code(r) == "invalid_action");
     (void)token;
 }
+// The game's finishing highlight re-simulates the recorded (dt, command, command) stream of a match in a new Match.
+void highlightResimulation() {
+    for (Ruleset r : {Ruleset::Legacy, Ruleset::Advanced}) {
+        for (unsigned seed : {11u, 12u, 13u}) {
+            MatchConfig c = config(r, seed);                   // single player vs the built-in AI (side 1)
+            c.difficulty = Difficulty::Hard; c.adaptiveAI = true;
+            Match real(FighterFactory::create(kMakhachev), FighterFactory::create(kOliveira), c);
+            std::mt19937 rng(seed);
+            struct Step { float dt; FighterCommand a; };
+            std::vector<Step> log;
+            for (int i = 0; i < 60 * 240 && !real.isOver(); ++i) {
+                const float dt = std::uniform_real_distribution<float>(0.008f, 0.034f)(rng);   // irregular frames
+                FighterCommand a; a.moveDir = (i / 50) % 3 == 0 ? 1.0f : -0.3f;
+                a.hasAttack = rng() % 9 == 0; a.attack = static_cast<AttackType>(rng() % 8);
+                if (r == Ruleset::Advanced && rng() % 13 == 0) a.grapple = static_cast<GrappleAction>(1 + rng() % 12);
+                log.push_back({dt, a});
+                real.update(dt, a, FighterCommand{}); real.drainEvents();
+            }
+            Match again(FighterFactory::create(kMakhachev), FighterFactory::create(kOliveira), c);
+            for (const auto& s : log) { again.update(s.dt, s.a, FighterCommand{}); again.drainEvents(); }
+            CHECK(hashObservationV2(FightEnv::observe(real), &real.advanced()) ==
+                  hashObservationV2(FightEnv::observe(again), &again.advanced()));
+            CHECK(real.result().method == again.result().method && real.result().winner == again.result().winner);
+        }
+    }
+}
+
+void commentaryRules() {
+    std::vector<MatchEvent> ev;
+    auto e = [](MatchEvent::Type t, int f) { MatchEvent m{t, f, "", 0, 0, 0, AttackType::Jab, false}; return m; };
+    ev = {e(MatchEvent::Type::Hit, 0), e(MatchEvent::Type::ClinchEntered, 1), e(MatchEvent::Type::KO, 0), e(MatchEvent::Type::Knockdown, 0)};
+    Commentary a(7), b(7);
+    const std::array<std::string, 2> names{"Alpha", "Bravo"};
+    const auto la = a.onEvents(ev, 10.0f, names), lb = b.onEvents(ev, 10.0f, names);
+    CHECK(la.size() == 2 && la[0].source == MatchEvent::Type::KO && la[1].source == MatchEvent::Type::Knockdown);
+    CHECK(la[0].text == lb[0].text && la[1].text == lb[1].text);          // deterministic per seed
+    bool sourced = true;
+    for (const auto& l : la) sourced &= std::any_of(ev.begin(), ev.end(), [&](const MatchEvent& m) { return m.type == l.source; });
+    CHECK(sourced && la[0].text.find("Alpha") != std::string::npos);
+    // rate limit for low-priority lines, none for important ones
+    Commentary c(1);
+    CHECK(c.onEvents({e(MatchEvent::Type::ClinchEntered, 0)}, 1.0f, names).size() == 1);
+    CHECK(c.onEvents({e(MatchEvent::Type::ClinchEntered, 0)}, 1.5f, names).empty());
+    CHECK(c.onEvents({e(MatchEvent::Type::TakedownLanded, 1)}, 1.6f, names).size() == 1);
+    CHECK(c.onEvents({e(MatchEvent::Type::Hit, 0), e(MatchEvent::Type::Blocked, 1)}, 9.0f, names).empty());   // no template, no line
+    Commentary off(1); off.setEnabled(false);
+    CHECK(off.onEvents(ev, 1.0f, names).empty());
+    // frequent commentary halves the gap; important lines are never held back
+    Commentary often(1); often.setMinGap(Commentary::kMinGap * 0.5f);
+    CHECK(often.onEvents({e(MatchEvent::Type::ClinchEntered, 0)}, 1.0f, names).size() == 1);
+    CHECK(often.onEvents({e(MatchEvent::Type::CounterHit, 0)}, 1.9f, names).size() == 1);
+    CHECK(often.onEvents({e(MatchEvent::Type::CounterHit, 0)}, 2.2f, names).empty());
+    // simultaneous events: at most two lines, the most important first, each naming its own fighter
+    Commentary many(2);
+    const auto lm = many.onEvents({e(MatchEvent::Type::ClinchEntered, 0), e(MatchEvent::Type::TakedownLanded, 1),
+                                   e(MatchEvent::Type::SubmissionAttempt, 0), e(MatchEvent::Type::TKO, 1)}, 30.0f, names);
+    CHECK(lm.size() == 2 && lm[0].source == MatchEvent::Type::TKO && lm[0].fighter == 1 && lm[1].priority == 3);
+    // reset restores the template stream
+    Commentary r1(9), r2(9);
+    r1.onEvents(ev, 1.0f, names); r1.reset(9);
+    CHECK(r1.onEvents(ev, 1.0f, names)[0].text == r2.onEvents(ev, 1.0f, names)[0].text);
+    // profile settings: absent keys keep 2.3.0 files unchanged; values round-trip; bad values are rejected
+    PlayerProfile p;
+    CHECK(p.serialize().find("commentary=") == std::string::npos && p.serialize().find("highlight=") == std::string::npos);
+    p.commentary = 0; p.highlight = 2;
+    PlayerProfile q; CHECK(q.deserialize(p.serialize()) && q.commentary == 0 && q.highlight == 2);
+    std::string bad = p.serialize(); bad.replace(bad.find("commentary=0"), 12, "commentary=7");
+    PlayerProfile z; CHECK(!z.deserialize(bad));
+    // commentary never consumes simulation random numbers: a match with commentary equals one without
+    MatchConfig cfg = config(Ruleset::Advanced, 5); cfg.spectate = true;
+    Match m1(FighterFactory::create(kOliveira), FighterFactory::create(kMakhachev), cfg);
+    Match m2(FighterFactory::create(kOliveira), FighterFactory::create(kMakhachev), cfg);
+    Commentary talk(3);
+    for (int i = 0; i < 3000 && !m1.isOver(); ++i) {
+        m1.update(1.0f / 60.0f, FighterCommand{}, FighterCommand{}); talk.onEvents(m1.drainEvents(), m1.fightSeconds(), names);
+        m2.update(1.0f / 60.0f, FighterCommand{}, FighterCommand{}); m2.drainEvents();
+    }
+    CHECK(hashObservationV2(FightEnv::observe(m1), &m1.advanced()) == hashObservationV2(FightEnv::observe(m2), &m2.advanced()));
+}
 }  // namespace
 
 int main() {
+    run("finishing highlight: recorded update stream re-simulates exactly", highlightResimulation);
+    run("commentary: priority, determinism, sourced lines, rate limit, neutrality", commentaryRules);
     run("live protocol 2: negotiation, ruleset, strict commands, hash equality", liveProtocol2);
     run("trace schema 2: round trip, verification, tamper detection, strict parsing", traceSchema2);
     run("context-sensitive SIMPLE / PRO controls by position", contextControls);

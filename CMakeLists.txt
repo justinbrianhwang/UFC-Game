@@ -59,6 +59,7 @@ file(GLOB CORE_SOURCES CONFIGURE_DEPENDS
     src/Match.cpp
     src/MatchAdvanced.cpp
     src/AdvancedAI.cpp
+    src/Commentary.cpp
     src/AnimationController.cpp
     src/FigureArt.cpp
     src/SoftwareCanvas.cpp

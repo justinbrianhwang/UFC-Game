@@ -219,14 +219,82 @@ void ResultScreen::update(float dt) {
         selected_ = (selected_ + 2) % 3;
         game_.audio().play("ui_move", 0.6f);
     }
+    if (in.pressed(KEY_TAB) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_UP)) analysis_ = !analysis_;
+    if (game_.options().capture && game_.captureTag() == "analysis") analysis_ = true;   // scripted capture only
+    if (analysis_) { if (in.back()) analysis_ = false; return; }
     if (time_ > 0.4f && in.confirm()) activate(selected_);
     if (in.back()) activate(2);
+}
+
+// Post-match tactical analysis: only authoritative statistics, recorded series and events (no invented reasoning).
+void ResultScreen::drawAnalysis(const Match& m) {
+    DrawRectangle(0, 0, kVirtualWidth, kVirtualHeight, Color{8, 8, 12, 235});
+    ui::textShadow("TACTICAL ANALYSIS", kVirtualWidth * 0.5f, 40, 48, ui::kWhite, ui::Align::Center);
+    ui::text(std::string("rules: ") + (m.advancedRules() ? "advanced" : "classic") + "  |  TAB / ESC: back",
+             kVirtualWidth * 0.5f, 100, 20, ui::kGray, ui::Align::Center);
+    auto line = [](const std::string& k, const std::string& a, const std::string& b, float y) {
+        ui::text(a, 760, y, 24, ui::kWhite, ui::Align::Right, true);
+        ui::text(k, 960, y, 22, ui::kGray, ui::Align::Center);
+        ui::text(b, 1160, y, 24, ui::kWhite, ui::Align::Left, true);
+    };
+    auto num = [](double v, int d = 0) { char b[32]; std::snprintf(b, sizeof b, "%.*f", d, v); return std::string(b); };
+    const FightStatistics& s0 = m.stats(0); const FightStatistics& s1 = m.stats(1);
+    float y = 150;
+    line("", m.fighter(0).getName(), m.fighter(1).getName(), y); y += 44;
+    line("STRIKES LANDED / THROWN", num(s0.landedStrikes()) + " / " + num(s0.totalStrikes()), num(s1.landedStrikes()) + " / " + num(s1.totalStrikes()), y); y += 34;
+    line("ACCURACY", num(s0.accuracy()) + "%", num(s1.accuracy()) + "%", y); y += 34;
+    line("HEAD / BODY / LEG LANDED", num(s0.headStrikes()) + " / " + num(s0.bodyStrikes()) + " / " + num(s0.legStrikes()),
+         num(s1.headStrikes()) + " / " + num(s1.bodyStrikes()) + " / " + num(s1.legStrikes()), y); y += 34;
+    line("DAMAGE DEALT / TAKEN", num(s1.damageTaken()) + " / " + num(s0.damageTaken()), num(s0.damageTaken()) + " / " + num(s1.damageTaken()), y); y += 34;
+    line("KNOCKDOWNS  |  COUNTERS", num(s0.knockdowns()) + "  |  " + num(s0.counterHits()), num(s1.knockdowns()) + "  |  " + num(s1.counterHits()), y); y += 44;
+    if (m.advancedRules()) {
+        const auto& g0 = s0.grappling(); const auto& g1 = s1.grappling();
+        line("TAKEDOWNS LANDED / ATTEMPTED", num(g0.takedownsLanded) + " / " + num(g0.takedownAttempts), num(g1.takedownsLanded) + " / " + num(g1.takedownAttempts), y); y += 34;
+        line("TAKEDOWNS DEFENDED", num(g0.takedownsDefended), num(g1.takedownsDefended), y); y += 34;
+        line("TIME ON TOP / BOTTOM (s)", num(g0.groundTopSeconds, 1) + " / " + num(g0.groundBottomSeconds, 1), num(g1.groundTopSeconds, 1) + " / " + num(g1.groundBottomSeconds, 1), y); y += 34;
+        line("ADVANCES / SWEEPS / ESCAPES", num(g0.advances) + " / " + num(g0.sweeps) + " / " + num(g0.escapes), num(g1.advances) + " / " + num(g1.sweeps) + " / " + num(g1.escapes), y); y += 34;
+        line("GROUND STRIKES LANDED", num(g0.groundStrikesLanded), num(g1.groundStrikesLanded), y); y += 34;
+        line("SUBMISSIONS ATTEMPTED / ESCAPED", num(g0.submissionAttempts) + " / " + num(g0.submissionEscapes), num(g1.submissionAttempts) + " / " + num(g1.submissionEscapes), y); y += 34;
+        // time on top by ground position (bars)
+        const char* names[] = {"", "FULL GUARD", "HALF GUARD", "SIDE CONTROL", "MOUNT", "BACK"};
+        float peak = 1;
+        for (int p = 1; p <= 5; ++p) peak = std::max({peak, g0.topSeconds[p], g1.topSeconds[p]});
+        for (int p = 1; p <= 5; ++p) {
+            DrawRectangle((int)(760 - 300 * g0.topSeconds[p] / peak), (int)y + 4, (int)(300 * g0.topSeconds[p] / peak), 16, ui::kRed);
+            DrawRectangle(1160, (int)y + 4, (int)(300 * g1.topSeconds[p] / peak), 16, ui::kBlue);
+            ui::text(names[p], 960, y, 18, ui::kGray, ui::Align::Center);
+            y += 24;
+        }
+    } else {
+        ui::text("Grappling statistics are not available under the classic rules.", 960, y, 22, ui::kGray, ui::Align::Center); y += 34;
+    }
+    // health (solid) and stamina (thin) per fight second
+    const auto& an = game_.session().analysis;
+    const float cx = 120, cy = 760, cw = 760, ch = 220;
+    DrawRectangle((int)cx, (int)cy, (int)cw, (int)ch, Color{20, 20, 26, 255});
+    ui::text("HEALTH (thick) / STAMINA (thin) BY FIGHT SECOND", cx, cy - 30, 20, ui::kGray);
+    ui::text(m.fighter(0).getName(), cx, cy + ch + 10, 18, ui::kRed);
+    ui::text(m.fighter(1).getName(), cx + cw, cy + ch + 10, 18, ui::kBlue, ui::Align::Right);
+    if (an.trend.size() >= 2) {
+        const float dx = cw / static_cast<float>(an.trend.size() - 1);
+        for (std::size_t i = 1; i < an.trend.size(); ++i)
+            for (int k = 0; k < 4; ++k) {
+                const Color c = k < 2 ? ui::kRed : ui::kBlue;
+                DrawLineEx({cx + (i - 1) * dx, cy + ch - an.trend[i - 1][k] / 100 * ch}, {cx + i * dx, cy + ch - an.trend[i][k] / 100 * ch},
+                           k % 2 == 0 ? 3.0f : 1.2f, c);
+            }
+    }
+    ui::text("KEY EVENTS", 1000, cy - 30, 20, ui::kGray);
+    float ey = cy;
+    for (std::size_t i = 0; i < an.keyEvents.size() && i < 9; ++i, ey += 26) ui::text(an.keyEvents[i], 1000, ey, 20, ui::kWhite);
+    if (an.keyEvents.empty()) ui::text("none", 1000, ey, 20, ui::kGray);
 }
 
 void ResultScreen::draw() {
     game_.art().drawMenuBackdrop(time_);
     const Match* m = shownMatch();
     if (!m) return;
+    if (analysis_) { drawAnalysis(*m); return; }
     const MatchResult& r = m->result();
     float W = kVirtualWidth;
     float ease = 1.0f - std::pow(1.0f - std::min(1.0f, time_ / 0.7f), 3.0f);

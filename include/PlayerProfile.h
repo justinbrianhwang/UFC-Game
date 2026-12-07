@@ -103,6 +103,8 @@ public:
     bool musicMuted = false;
     Ruleset ruleset = Ruleset::Legacy;   // fight rules for every offline mode (saved as ruleset=advanced only when set)
     bool adaptiveAI = true;     // the computer learns the player's habits during a fight (saved as adaptive_ai=0/1)
+    int commentary = 1;         // 0 off, 1 normal, 2 frequent (saved only when not 1)
+    int highlight = 1;          // finishing replay: 0 off, 1 short (1.8 s of fight), 2 long (3.6 s) (saved only when not 1)
 
     // ---- records
     ProgressGain recordFight(const FightReport& report);   // updates career, totals and history

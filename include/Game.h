@@ -58,6 +58,11 @@ struct GameSession {
     bool spectating = false;
     int tournamentBout = -1;            // bracket bout being fought / watched (tournament mode)
     std::unique_ptr<Match> match;       // created by LoadingScreen, kept for the result screen
+    // post-match analysis, recorded by the battle screen from authoritative state and events
+    struct Analysis {
+        std::vector<std::array<float, 4>> trend;     // per fight second: health 0, stamina 0, health 1, stamina 1
+        std::vector<std::string> keyEvents;          // "m:ss  TEXT" for knockdowns, takedowns, submissions, ...
+    } analysis;
     GameSession();
     ~GameSession();
 };

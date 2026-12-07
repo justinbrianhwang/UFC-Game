@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <fstream>
 #include <filesystem>
+#include <set>
 
 GameSession::GameSession() = default;
 GameSession::~GameSession() = default;
@@ -416,9 +417,88 @@ void Game::runCaptureScript() {
                 next();
             }
             break;
+        // ---- advanced rules: an exhibition between two grapplers (every new position, highlight, analysis)
+        case 31: profile_.ruleset = Ruleset::Advanced; startFight(GameMode::Exhibition, 6, 7, true); break;
+        case 32: {
+            static std::set<std::string> seen;
+            static float overFor = 0.0f;
+            const Match* m = session_.match.get();
+            if (m && cur == ScreenId::Battle && idle && !m->isOver()) {
+                const AdvancedState& a = m->advanced();
+                std::string key = toString(a.position);
+                if (a.position == CombatPosition::Ground) key += std::string("_") + toString(a.ground);
+                if (a.submission.active()) key += std::string("_") + toString(a.submission.kind);
+                if (!seen.count(key) && seen.size() < 12) {
+                    seen.insert(key);
+                    static char name[64];
+                    std::snprintf(name, sizeof(name), "16_advanced_%s", key.c_str());
+                    pendingShot_ = name;
+                }
+            }
+            if (m && m->isOver() && cur == ScreenId::Battle) {
+                overFor += frame * options_.speed;
+                if (overFor > 2.9f && overFor - frame * options_.speed <= 2.9f) pendingShot_ = "17_advanced_finish_or_highlight";
+            }
+            if (cur == ScreenId::Result && idle && stepTimer_ > 2.0f) {
+                TraceLog(LOG_INFO, "CAPTURE: advanced exhibition over for %.2f s on the battle screen", overFor);
+                pendingShot_ = "18_advanced_result"; next();
+            }
+            if (stepTimer_ > 600.0f) next();
+            break;
+        }
+        case 33: captureTag_ = "analysis"; next(); break;
+        case 34: if (stepTimer_ > 1.0f) { pendingShot_ = "19_advanced_analysis"; next(); } break;
+        // ---- advanced rules, local versus: both players' inputs through the real control translation
+        case 35:
+            if (!idle) break;
+            captureTag_ = "pads";
+            session_.mode = GameMode::Versus;
+            session_.playerIndex = 7;
+            session_.cpuIndex = 4;
+            session_.spectating = false;
+            shot = 0; battleTime = 0.0f;
+            screens_->change(ScreenId::Loading);
+            next();
+            break;
+        case 36: {
+            static std::set<std::string> seen;
+            const Match* m = session_.match.get();
+            if (m && cur == ScreenId::Battle && idle && !m->isOver() && seen.size() < 8) {
+                const AdvancedState& a = m->advanced();
+                std::string key = toString(a.position);
+                if (a.position == CombatPosition::Ground) key += std::string("_") + toString(a.ground);
+                if (a.submission.active()) key += "_submission";
+                if (!seen.count(key)) { seen.insert(key); pendingShot_ = "20_versus_pads_" + key; }
+            }
+            battleShots("21_versus_pads", 9.0f, 3);
+            static float over36 = 0.0f;
+            if (m && m->isOver() && cur == ScreenId::Battle) {
+                over36 += frame * options_.speed;
+                if (over36 > 3.5f && over36 - frame * options_.speed <= 3.5f) pendingShot_ = "24_finish_replay";
+                if (over36 > 4.0f && over36 - frame * options_.speed <= 4.0f) captureTag_ = "skip_replay";   // scripted skip
+            }
+            if (stepTimer_ > 3.0f && ((cur == ScreenId::Battle && stepTimer_ > 60.0f) || cur == ScreenId::Result) && idle) next();
+            break;
+        }
+        // ---- custom fictional fighters (custom_fighters/*.json) in an advanced exhibition
+        case 37:
+            if (!idle || stepTimer_ < 1.0f) break;
+            captureTag_.clear();
+            if (FighterFactory::count() < 10) { TraceLog(LOG_WARNING, "CAPTURE: fewer than two custom fighters loaded"); captureStep_ = 40; break; }
+            session_.mode = GameMode::Exhibition;
+            session_.playerIndex = FighterFactory::count() - 2;
+            go(ScreenId::FighterSelect);   // go() advances the step
+            break;
+        case 38: shotOn(ScreenId::FighterSelect, "22_select_custom", 1.0f); break;
+        case 39: startFight(GameMode::Exhibition, FighterFactory::count() - 2, FighterFactory::count() - 1, true); break;
+        case 40:
+            battleShots("23_custom_exhibition", 3.0f, 3);
+            if (shot >= 3 || cur == ScreenId::Result) next();
+            break;
+        case 41: captureTag_.clear(); profile_.ruleset = Ruleset::Legacy; next(); break;
         default: requestExit(); break;
     }
-    if (captureClock_ > 1200.0f) requestExit();   // safety net
+    if (captureClock_ > 1800.0f) requestExit();   // safety net
 }
 
 void Game::loadCustomFighters() {

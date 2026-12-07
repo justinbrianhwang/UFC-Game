@@ -110,6 +110,40 @@ finish; submissions and decisions are much more frequent than under the Legacy r
 differences are within about 1.5 standard deviations of an even split for 256 matches. These are
 properties of the built-in AI at these difficulties, not of skilled play.
 
+## Presentation in the game
+
+Everything in this section is drawn from the authoritative match state or its events; none of it changes
+the simulation, consumes simulation random numbers or advances time.
+
+* **Rules setting.** Settings -> RULES (CLASSIC / ADVANCED) applies to every offline mode (quick fight,
+  versus, exhibition, tournament, championship, training). The profile stores `ruleset=advanced` only when
+  it is set, so profiles of 2.3.0 load unchanged.
+* **Poses.** Standing stance (lead side follows Orthodox / Southpaw, a short hop during a switch), shot and
+  sprawl, clinch (controller's arms around the opponent's neck), the five ground positions with distinct top
+  and bottom poses, ground strikes, choke and armbar, stand-up. They are drawn by the shared scene code, so
+  the game, replays and the SDK's RGB observations show the same pose for the same state.
+* **HUD.** Under the advanced rules the billing tag reads "... | ADVANCED RULES"; below it the position
+  ("GROUND - P1 ON TOP: HALF GUARD"), each fighter's stance, the progress of a grappling effort, the
+  submission bar and, for a solo player, a line of context-sensitive controls. The research HUD of RGB
+  observations is separate (see VISUAL_OBSERVATIONS.md) and never shows hidden state.
+* **Commentary** (Settings -> COMMENTARY: OFF / NORMAL / FREQUENT). One template line per important event
+  (finish, knockdown, takedown, sweep, submission attempt or escape, position change, counter, round end),
+  at most two lines per update, the most important first; lines of low importance are at least 1.6 s apart
+  (0.8 s when FREQUENT); the same template is never repeated twice in a row. Templates are chosen by a
+  separate stream seeded from the match seed. Every line names the event it comes from.
+* **Finishing replay** (Settings -> FINISH REPLAY: OFF / SHORT / LONG). After a KO, TKO or submission the
+  game re-simulates the recorded update stream of the fight (match seed, time steps and both sides'
+  commands) in a separate match. It is shown only if the re-simulated final state hash equals the real one;
+  then the last 1.8 s (LONG: 3.6 s) of fight before the finish play at 0.35x speed. Any key skips it. The
+  real match, its result, statistics and the player's records are never touched; replays of traces, live
+  sessions and very long fights (more than 30 minutes of updates) get no finishing replay.
+* **Tactical analysis** (result screen, TAB). Striking (landed / thrown, accuracy, head / body / leg,
+  damage, knockdowns, counters), grappling (takedowns landed / attempted / defended, time on top and bottom,
+  advances, sweeps, escapes, ground strikes, submissions, time on top per ground position), health and
+  stamina per fight second and a list of key events with their fight time. Under the classic rules the
+  grappling part says that it is not available. No reasoning is invented: every number comes from the match
+  statistics or the recorded series.
+
 ## Simplifications and limits
 
 - One-dimensional arena; positions are abstract states, not body physics.

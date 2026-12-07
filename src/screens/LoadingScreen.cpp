@@ -44,8 +44,11 @@ void LoadingScreen::onEnter() {
     }
     // mastery growth applies to the human player against the computer only
     if (!s.versus() && !s.spectating) cfg.staminaRegenBonus[0] = game_.profile().staminaRegenBonus(s.playerIndex);
-    s.match = std::make_unique<Match>(FighterFactory::create(s.playerIndex), FighterFactory::create(s.cpuIndex), cfg);
     std::random_device rd;
+    // an explicit (random, nonzero) seed: play is as random as before, and the finishing highlight can re-simulate
+    cfg.seed = rd() | 1u;
+    s.match = std::make_unique<Match>(FighterFactory::create(s.playerIndex), FighterFactory::create(s.cpuIndex), cfg);
+    s.analysis = {};
     tip_ = static_cast<int>(rd() % (sizeof(kTips) / sizeof(kTips[0])));
     game_.audio().stopMusic();
     game_.audio().play("crowd_cheer", 0.6f);
