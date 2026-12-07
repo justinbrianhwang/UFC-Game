@@ -124,8 +124,9 @@ class MatchSession:
         out = []
         for i in range(2):
             obs = encode_observation(data, i, self.fighters, self.schema)
+            mask = self.action_mask(i) if self.schema == 2 else None
             if mode == "state" and self.state_perturbers is None:
-                out.append(obs); continue
+                out.append(obs if mask is None else AgentObservation(obs.vector, i, action_mask=mask)); continue
             vector = self.state_perturbers[i](obs.vector) if self.state_perturbers else obs.vector
             image = self.frames[i].observation() if mode in ("rgb", "multimodal") else None
             text = None
@@ -134,7 +135,7 @@ class MatchSession:
                 text = describe(AgentObservation(vector, i))
             if mode == "rgb":
                 vector = np.zeros(0, dtype=np.float32); vector.flags.writeable = False
-            out.append(AgentObservation(vector, i, image=image, text=text, mode=mode))
+            out.append(AgentObservation(vector, i, image=image, text=text, mode=mode, action_mask=mask))
         return tuple(out)
 
     def observations(self) -> tuple[AgentObservation, AgentObservation]:

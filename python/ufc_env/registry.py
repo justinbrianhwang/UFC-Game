@@ -25,12 +25,16 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from .schema import ACTION_SCHEMA_VERSION, OBSERVATION_SCHEMA_VERSION, SDK_VERSION
+from .schema import ACTION_SCHEMA_VERSION, OBSERVATION_SCHEMA_VERSION, SDK_VERSION, RULESETS, schema_for_ruleset
 
 REGISTRY_VERSION = 1
 ACCESS = ("public_observation", "privileged")
 META_FIELDS = ("version", "algorithm", "architecture", "description", "training_config", "training_seed",
-               "supported_devices", "information_access", "reward_config", "author")
+               "supported_devices", "information_access", "reward_config", "author", "ruleset")
+# copied from a model-zoo manifest (model.manifest.json) when a checkpoint is registered
+ZOO_FIELDS = ("family", "model_version", "ruleset", "observation_mode", "observation_schema", "action_schema",
+              "mask_semantics", "history_window", "parameters", "training_seed", "requested_timesteps",
+              "training_opponents", "n_envs", "fighters", "side", "seed_partitions", "versions", "device", "status")
 
 
 def _builtins() -> dict[str, dict]:
@@ -47,9 +51,15 @@ def _builtins() -> dict[str, dict]:
                              "algorithm": "built-in game AI" + (" with adaptive layer" if adaptive else ""),
                              "information_access": "privileged", "supported_devices": ["cpu"],
                              "description": "Reference opponent; reads the full simulator state (privileged)."}
+    for name, cls, desc in (("random", "ufc_env.zoo.baselines:RandomAgent", "Uniform random actions (not mask-aware)."),
+                            ("rule-based", "ufc_env.zoo.baselines:RuleBasedAgent", "Documented hand-written public-observation strategy."),
+                            ("public-adaptive", "ufc_env.zoo.baselines:PublicAdaptiveAgent",
+                             "Rule-based strategy adapting to the opponent's observed habits (public observation).")):
+        entries[name] = {"class": cls, "algorithm": desc.split(" (")[0].rstrip("."), "information_access": "public_observation",
+                         "supported_devices": ["cpu"], "description": desc}
     for entry in entries.values():
         entry.update(source="builtin", observation_schema_version=OBSERVATION_SCHEMA_VERSION,
-                     action_schema_version=ACTION_SCHEMA_VERSION)
+                     action_schema_version=ACTION_SCHEMA_VERSION, rulesets=list(RULESETS))
     return entries
 
 
@@ -126,10 +136,17 @@ class ModelRegistry:
             entry["checkpoint"] = str(path)
             entry["checkpoint_sha256"] = file_sha256(path)
             manifest = path.with_suffix(".manifest.json")
-            if manifest.is_file():        # SB3 checkpoints written by the examples carry a manifest
+            if manifest.is_file():        # SB3 / model-zoo checkpoints carry a manifest
                 m = json.loads(manifest.read_text(encoding="utf-8"))
+                if m.get("checkpoint_sha256") and m["checkpoint_sha256"] != entry["checkpoint_sha256"]:
+                    raise ValueError("The checkpoint differs from the hash in its manifest (file changed after training)")
                 for key in ("observation_schema_version", "action_schema_version"):
                     if key in m: entry[key] = m[key]
+                for key in ZOO_FIELDS:
+                    if key in m and m[key] is not None: entry[key] = m[key]
+                if m.get("action_catalogue"):
+                    entry["action_catalogue"] = {k: m["action_catalogue"][k] for k in ("version", "size", "action_schema")}
+                if m.get("visual"): entry["visual"] = {k: m["visual"].get(k) for k in ("shape", "camera", "view", "grayscale")}
                 entry.setdefault("reward_config", m.get("reward_config"))
                 for src, dst in (("algorithm", "algorithm"), ("policy", "architecture"), ("training_seed", "training_seed")):
                     if src in m: entry[dst] = m[src]
@@ -138,6 +155,10 @@ class ModelRegistry:
         entry.update({k: v for k, v in meta.items() if v is not None})
         problems = _compatibility(entry)
         if problems: raise ValueError("Incompatible model: " + "; ".join(problems))
+        entry["content_id"] = _content_id(entry)
+        for other, existing in data["models"].items():      # same immutable content under another name: record it
+            if other != name and existing.get("content_id") == entry["content_id"]:
+                entry["same_content_as"] = other
         data["models"][name] = entry
         self._save(data)
         return self.get(name)
@@ -193,12 +214,24 @@ def _import_class(class_path: str):
     return obj
 
 
+def _content_id(entry: dict) -> str:
+    """Stable identity of what the entry runs: class, kwargs and checkpoint content (not names or paths)."""
+    blob = json.dumps({"class": entry.get("class"), "kwargs": entry.get("kwargs") or {},
+                       "checkpoint_sha256": entry.get("checkpoint_sha256")}, sort_keys=True)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
 def _compatibility(entry: dict) -> list[str]:
+    """Schemas must be those of the entry's ruleset (Legacy: 1, advanced: 2); built-ins support both."""
     problems = []
-    if entry.get("observation_schema_version") != OBSERVATION_SCHEMA_VERSION:
-        problems.append(f"observation schema {entry.get('observation_schema_version')} != {OBSERVATION_SCHEMA_VERSION}")
-    if entry.get("action_schema_version") != ACTION_SCHEMA_VERSION:
-        problems.append(f"action schema {entry.get('action_schema_version')} != {ACTION_SCHEMA_VERSION}")
+    if entry.get("source") == "builtin": return problems
+    ruleset = entry.get("ruleset", "legacy")
+    if ruleset not in RULESETS: return [f"unknown ruleset {ruleset!r}"]
+    schema = schema_for_ruleset(ruleset)
+    if entry.get("observation_schema_version") != schema:
+        problems.append(f"observation schema {entry.get('observation_schema_version')} != {schema} ({ruleset})")
+    if entry.get("action_schema_version") != schema:
+        problems.append(f"action schema {entry.get('action_schema_version')} != {schema} ({ruleset})")
     return problems
 
 
@@ -216,7 +249,12 @@ def resolve_models(config: dict, registry: ModelRegistry | None = None) -> dict:
             entry = registry.get(spec["model"])
             config["agents"][agent] = registry.spec(spec["model"])
             used[agent] = {"model": spec["model"], **{k: entry.get(k) for k in
-                           ("version", "algorithm", "architecture", "checkpoint_sha256", "information_access", "source")}}
+                           ("version", "algorithm", "architecture", "checkpoint_sha256", "information_access", "source",
+                            "family", "ruleset", "observation_mode", "content_id", "parameters")}}
+            ruleset = config.get("ruleset", "legacy")
+            supported = entry.get("rulesets") or [entry.get("ruleset", "legacy")]
+            if ruleset not in supported:
+                raise ValueError(f"agents.{agent}: model {spec['model']!r} supports {supported}, the configuration uses {ruleset!r}")
     if used: config["model_registry"] = {"path": str((registry or ModelRegistry()).path), "agents": used}
     return config
 

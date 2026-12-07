@@ -82,7 +82,8 @@ def main() -> int:
         same = sum(1 for r in got if (r["root_seed"], r["a_side"]) in v220 and
                    all(r[f] == v220[(r["root_seed"], r["a_side"])][f] for f in FIELDS))
         report["checkpoint_v220"] = {"status": m2["status"], "matches": len(got), "v220_rows": len(v220), "identical": same}
-        ok = ok and same == len(v220) == len(got)
+        # every re-run match must equal its v2.2.0 row (the v2.2.0 file also holds other matchups)
+        ok = ok and len(got) == 6 and same == len(got)
     report["inputs_unchanged"] = tree_hash(inputs) == before
     ok = ok and report["inputs_unchanged"]
     report["passed"] = ok

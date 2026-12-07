@@ -121,6 +121,7 @@ class AgentObservation:
     image: np.ndarray | None = None
     text: str | None = None
     mode: str = "state"
+    action_mask: np.ndarray | None = None   # schema 2: the public advisory mask (MatchSession.action_mask)
 
     def to_dict(self) -> dict[str, float]:
         if self.vector.shape[0] == 0: raise ValueError("This observation has no structured state (rgb mode)")
