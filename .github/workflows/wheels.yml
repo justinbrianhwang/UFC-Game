@@ -4,8 +4,8 @@
 # (no larger or paid runners). It uploads the built files as workflow artifacts; it does not create a
 # release or publish to PyPI. The Windows and manylinux parts were also run locally with the same
 # cibuildwheel configuration (see docs/SDK.md "Platform support").
-# Status for 2.3.0: Windows and manylinux pass; the macOS test runs fail (macOS is not supported in 2.3.0,
-# see docs/SDK.md), so macos-smoke is skipped until that is fixed.
+# Status for 2.3.0 and 2.4.0: Windows and manylinux pass (built locally); macOS is not supported (the 2.3.0
+# macOS test runs failed; see docs/SDK.md), so macos-smoke is skipped until that is fixed.
 name: sdk-wheels
 
 on:
@@ -49,7 +49,7 @@ jobs:
       - name: Build and test wheels from the sdist
         uses: pypa/cibuildwheel@v4.3.5
         with:
-          package-dir: dist/ufc_env-2.3.0.tar.gz
+          package-dir: dist/ufc_env-2.4.0.tar.gz
           output-dir: wheelhouse
           config-file: pyproject.toml
         env:
@@ -98,7 +98,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/venv"
           PY="$RUNNER_TEMP/venv/bin/python"
           "$PY" -m pip install --upgrade pip
-          "$PY" -m pip install --only-binary ufc-env --find-links wheelhouse "ufc-env==2.3.0"
+          "$PY" -m pip install --only-binary ufc-env --find-links wheelhouse "ufc-env==2.4.0"
           mkdir -p "$RUNNER_TEMP/work" && cd "$RUNNER_TEMP/work"
           "$PY" -c "import platform, sys, ufc_env, ufc_env._core as c; print(ufc_env.__file__); print(c.ENGINE_VERSION, c.build_id()); print(sys.version.split()[0], platform.machine(), platform.mac_ver()[0])"
           case "$("$PY" -c 'import ufc_env; print(ufc_env.__file__)')" in "$SRC"*) echo "imported from the checkout"; exit 1;; esac
