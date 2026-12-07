@@ -2,8 +2,8 @@
 #   CPython 3.11 / 3.12 / 3.13  x  Windows x64, manylinux_2_28 x86_64, macOS x86_64, macOS arm64.
 # Starts only manually (workflow_dispatch) and uses GitHub's free standard hosted runners only
 # (no larger or paid runners). It uploads the built files as workflow artifacts; it does not create a
-# release or publish to PyPI. The Windows and manylinux parts were run locally with the same cibuildwheel
-# configuration; the macOS jobs have not been run (see docs/SDK.md "Platform support").
+# release or publish to PyPI. The Windows and manylinux parts were also run locally with the same
+# cibuildwheel configuration (see docs/SDK.md "Platform support").
 name: sdk-wheels
 
 on:
@@ -66,3 +66,50 @@ jobs:
         with:
           name: wheels-${{ matrix.os }}
           path: wheelhouse/*.whl
+
+  # Installs each built macOS wheel into a fresh virtual environment outside the checkout and runs the
+  # first match, the offline workflow (live server + Python client with recording, parallel evaluation,
+  # registry, dashboard, export) and a 2-worker ufc-eval run whose traces are replay-verified. The checkout
+  # only supplies examples/ and tools/; ufc_env always comes from the installed wheel.
+  macos-smoke:
+    needs: wheels
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]
+        python: ["3.11", "3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse
+      - name: Install the wheel into a fresh environment and run the SDK workflow
+        shell: bash
+        run: |
+          set -euxo pipefail
+          SRC="$GITHUB_WORKSPACE"
+          python -m venv "$RUNNER_TEMP/venv"
+          PY="$RUNNER_TEMP/venv/bin/python"
+          "$PY" -m pip install --upgrade pip
+          "$PY" -m pip install --only-binary ufc-env --find-links wheelhouse "ufc-env==2.3.0"
+          mkdir -p "$RUNNER_TEMP/work" && cd "$RUNNER_TEMP/work"
+          "$PY" -c "import platform, sys, ufc_env, ufc_env._core as c; print(ufc_env.__file__); print(c.ENGINE_VERSION, c.build_id()); print(sys.version.split()[0], platform.machine(), platform.mac_ver()[0])"
+          case "$("$PY" -c 'import ufc_env; print(ufc_env.__file__)')" in "$SRC"*) echo "imported from the checkout"; exit 1;; esac
+          PYTHONPATH="$SRC/examples" "$PY" "$SRC/examples/first_match.py" | cut -c1-400
+          "$PY" "$SRC/tools/offline_check.py" --work "$RUNNER_TEMP/offline"
+          "$RUNNER_TEMP/venv/bin/ufc-eval" init --out starter.toml
+          sed -i.bak 's/^record_traces = "none"/record_traces = "all"/' starter.toml
+          grep -q '^record_traces = "all"' starter.toml
+          "$RUNNER_TEMP/venv/bin/ufc-eval" plan starter.toml | tail -3
+          "$RUNNER_TEMP/venv/bin/ufc-eval" run starter.toml --out runs/starter --workers 2 | tail -3
+          n=0
+          for t in runs/starter/traces/*.ufctrace; do
+            "$PY" -c "import sys, ufc_env._core as c; r = c.replay_and_verify(sys.argv[1]); print(sys.argv[1].rsplit('/', 1)[-1], r['verified'], r['steps']); sys.exit(0 if r['verified'] else 1)" "$t"
+            n=$((n + 1))
+          done
+          test "$n" -gt 0
