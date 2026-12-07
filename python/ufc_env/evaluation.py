@@ -104,7 +104,10 @@ def _fighter_list(value: Any) -> list[int]:
     for item in value:
         if isinstance(item, str):
             matches=[i for i,p in enumerate(ROSTER) if p['id']==item]
-            if not matches: raise ValueError(f"Unknown fighter {item}")
+            if not matches:
+                # custom fighters stay ids (their roster index is local to each process)
+                if item not in [p['id'] for p in _core.roster()]: raise ValueError(f"Unknown fighter {item}")
+                result.append(item); continue
             item=matches[0]
         if isinstance(item, bool) or not isinstance(item, int) or not 0 <= item < len(ROSTER):
             raise ValueError(f"Invalid fighter {item}")
@@ -178,6 +181,9 @@ def gameplay_identity(config: dict, job: dict, *, file_hashes: dict[str, str] | 
     if mode != 'state': identity['observation_mode'] = mode
     if visual is not None: identity['visual'] = visual.to_dict()
     if perturbation is not None: identity['perturbation'] = perturbation.to_dict()
+    if config.get('custom_fighters'):            # custom fighters by content, never by path or local index
+        from .fighters import ensure_registered
+        identity['custom_fighters'] = ensure_registered(config['custom_fighters'])
     return hashlib.sha256(_json(identity).encode('utf-8')).hexdigest()
 
 
@@ -195,6 +201,9 @@ def schedule_with_report(config: dict) -> tuple[list[dict], list[dict]]:
     if isinstance(cap,bool) or not isinstance(cap,int) or cap<=0: raise ValueError('max_steps must be positive')
     reward_from_dict(config.get('reward'), config_ruleset(config))
     observation_settings(config)
+    if config.get('custom_fighters'):
+        from .fighters import ensure_registered
+        ensure_registered(config['custom_fighters'])
     seeds=config.get('seeds',[0])
     if not isinstance(seeds,list) or not seeds or any(isinstance(s,bool) or not isinstance(s,int) or not 0<=s<2**64 for s in seeds):
         raise ValueError('seeds must be a nonempty uint64 list')
@@ -302,8 +311,14 @@ def play_match(config: dict, job: dict, out: Path, record_trace: bool | None = N
         agents=[load_agent(config['agents'][job['agent_a']])]
         agents.append(load_agent(config['agents'][job['agent_b']]))
         side_agents=[None,None]; fighters=[0,0]; policy=[0,0]
+        if config.get('custom_fighters'):
+            from .fighters import ensure_registered, index_of
+            ensure_registered(config['custom_fighters'])
         for label,i in (('a',0),('b',1)):
             side=job[f'{label}_side']; side_agents[side]=agents[i]; fighters[side]=job[f'fighter_{label}']; policy[side]=job[f'policy_seed_{label}']
+            if isinstance(fighters[side],str):
+                from .fighters import index_of
+                fighters[side]=index_of(fighters[side])
         ruleset=config_ruleset(config)
         mode,visual,perturbation=observation_settings(config)
         session=MatchSession(*fighters,rounds=config.get('rounds',3),agents=tuple(side_agents),
@@ -444,7 +459,8 @@ def compute_summary(rows: list[dict], *, ignored_tail: bool = False) -> dict:
             agent=r[f'agent_{label}']; entry=(r,label)
             overall[agent].append(entry)
             opponent[f"{agent} vs {r[f'agent_{other}']}"].append(entry)
-            fighter[f"{agent} / {ROSTER[r[f'fighter_{label}']]['id']}"].append(entry)
+            fv=r[f'fighter_{label}']
+            fighter[f"{agent} / {fv if isinstance(fv,str) else ROSTER[fv]['id'] if fv<len(ROSTER) else fv}"].append(entry)
             side[f"{agent} / side {r[f'{label}_side']}"] .append(entry)
     summary={'matches':len(rows),'categories':dict(Counter(r['category'] for r in rows)),
              'finish_methods':dict(Counter(r['method'] for r in rows if r['category']=='natural')),

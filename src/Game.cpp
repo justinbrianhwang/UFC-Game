@@ -1,5 +1,6 @@
 #include "Game.h"
 #include "LiveServer.h"
+#include "CustomFighter.h"
 #include "FighterFactory.h"
 #include "Match.h"
 #include "UI.h"
@@ -47,6 +48,7 @@ Game::Game(GameOptions options) : options_(std::move(options)) {
     resources_->setIgnorePhotos(options_.noPhotos);
     audio_ = std::make_unique<AudioManager>();
     ui::init(*this);
+    loadCustomFighters();
     renderer_ = std::make_unique<FighterRenderer>(*resources_);
     art_ = std::make_unique<SceneArt>(*resources_);
     // Off-screen pre-rendering must happen before the first BeginDrawing().
@@ -417,4 +419,25 @@ void Game::runCaptureScript() {
         default: requestExit(); break;
     }
     if (captureClock_ > 1200.0f) requestExit();   // safety net
+}
+
+void Game::loadCustomFighters() {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> dirs{fs::path(GetApplicationDirectory()) / "custom_fighters", fs::current_path() / "custom_fighters"};
+    for (const auto& dir : dirs) {
+        std::error_code ec;
+        if (!fs::is_directory(dir, ec)) continue;
+        std::vector<fs::path> files;
+        for (const auto& e : fs::directory_iterator(dir, ec))
+            if (e.is_regular_file(ec) && e.path().extension() == ".json" && e.file_size(ec) <= custom_fighters::kMaxDefinitionBytes)
+                files.push_back(e.path());
+        std::sort(files.begin(), files.end());                      // stable order -> stable roster indices
+        for (const auto& f : files) {
+            std::ifstream in(f, std::ios::binary);
+            std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            try { custom_fighters::registerFighter(text); }
+            catch (const std::exception& e) { TraceLog(LOG_WARNING, "custom fighter %s skipped: %s", f.filename().string().c_str(), e.what()); }
+        }
+        break;                                                       // the first folder found wins
+    }
 }

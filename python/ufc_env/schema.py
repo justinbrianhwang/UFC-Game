@@ -27,7 +27,13 @@ STATES = ("idle", "walking", "attacking", "guarding", "dodging", "hit_stun", "kn
 PHASES = ("none", "startup", "active", "recovery")
 ATTACKS = ("none", "jab", "cross", "hook", "uppercut", "body_punch", "low_kick", "middle_kick", "high_kick", "takedown", "clinch", "special")
 STYLES = ("pressure_boxer", "counter_striker", "pocket_boxer", "all_rounder", "volume_striker", "power_striker", "grappler", "wrestler")
-ROSTER = _core.roster()
+ROSTER = _core.roster()          # the 8 built-in fighters (custom fighters: roster_entry)
+
+
+def roster_entry(index: int) -> dict:
+    """Roster profile for a built-in or registered custom fighter index."""
+    if 0 <= index < len(ROSTER): return ROSTER[index]
+    return _core.roster()[index]
 
 
 def observation_spec(version: int = OBSERVATION_SCHEMA_VERSION) -> dict[str, Any]:
@@ -149,7 +155,7 @@ def encode_observation(raw: Any, side: int, fighters: tuple[int, int], schema: i
         values.extend(hot(0 if f["phase"] == 0 else f["attack"]+1, 12))
         values.extend((f["phaseProgress"], f["specialCooldown"]/30, f["knockdowns"]/4,
                        int(f["state"] == 3), int(f["state"] == 4)))
-        profile = ROSTER[fighters[i]]
+        profile = roster_entry(fighters[i])
         values.extend(profile["stats"][k]/100 for k in ("power", "speed", "stamina", "defense", "grappling"))
         values.extend(hot(profile["style"], 8))
     values.extend((data["round"]/5, data["maxRounds"]/5, data["roundTimeLeft"]/60))

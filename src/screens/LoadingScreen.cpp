@@ -34,6 +34,7 @@ void LoadingScreen::onEnter() {
     cfg.spectate = s.spectating;
     cfg.spectatorDifficulty = s.difficulty;
     cfg.adaptiveAI = game_.profile().adaptiveAI;
+    cfg.ruleset = game_.profile().ruleset;
     if (s.championship() && game_.profile().championship.active() && !game_.profile().championship.isChampion()) {
         const ChampionshipBout& bout = game_.profile().championship.currentBout();
         s.cpuIndex = bout.opponent;

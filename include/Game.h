@@ -66,6 +66,8 @@ struct GameSession {
 // opens the window/audio device, the destructor releases everything in reverse order).
 class Game {
 public:
+    // custom_fighters/*.json next to the executable or in the working directory (validated; invalid files are skipped)
+    void loadCustomFighters();
     explicit Game(GameOptions options = {});
     ~Game();
     Game(const Game&) = delete;

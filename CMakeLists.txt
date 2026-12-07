@@ -51,6 +51,7 @@ file(GLOB CORE_SOURCES CONFIGURE_DEPENDS
     src/AttackData.cpp
     src/Fighter.cpp
     src/FighterFactory.cpp
+    src/CustomFighter.cpp
     src/CombatSystem.cpp
     src/DamageSystem.cpp
     src/ComboSystem.cpp

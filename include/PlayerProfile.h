@@ -101,6 +101,7 @@ public:
     // ---- settings
     ControlScheme controls = ControlScheme::Simple;
     bool musicMuted = false;
+    Ruleset ruleset = Ruleset::Legacy;   // fight rules for every offline mode (saved as ruleset=advanced only when set)
     bool adaptiveAI = true;     // the computer learns the player's habits during a fight (saved as adaptive_ai=0/1)
 
     // ---- records

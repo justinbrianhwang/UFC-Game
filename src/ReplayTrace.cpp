@@ -1,5 +1,7 @@
 ﻿#include "ReplayTrace.h"
+#include "CustomFighter.h"
 #include "FighterFactory.h"
+#include "MiniJson.h"
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -39,8 +41,9 @@ template<class T> T number(const std::string& text) {
 void validate(const TraceHeader& h) {
     require(h.schemaVersion == 1 || h.schemaVersion == 2, "Unsupported trace schema");
     require((h.schemaVersion == 2) == (h.ruleset == Ruleset::Advanced), "Trace schema and ruleset disagree");
-    require(h.fighterA >= 0 && h.fighterA < FighterFactory::count() &&
-            h.fighterB >= 0 && h.fighterB < FighterFactory::count(), "Invalid fighter");
+    // custom fighters are re-registered from fighter_defs, so their recorded index can exceed this process's roster
+    const int limit = h.fighterDefs.empty() ? FighterFactory::count() : FighterFactory::builtinCount() + custom_fighters::kMaxCustom;
+    require(h.fighterA >= 0 && h.fighterA < limit && h.fighterB >= 0 && h.fighterB < limit, "Invalid fighter");
     require(h.rounds >= 1 && h.rounds <= 5, "Invalid rounds");
     require(h.nativeSeed != 0, "Trace seed must be nonzero");
     require(std::isfinite(h.controlDt) && h.controlDt > 0 &&
@@ -145,6 +148,7 @@ bool FightTrace::save(const std::string& path, std::string* error) const {
         out << "UFCTRACE " << h.schemaVersion << "\nengine_version=" << h.engineVersion << "\nbuild_id=" << h.buildId
             << "\nfighter_a=" << h.fighterA << "\nfighter_b=" << h.fighterB << "\nrounds=" << h.rounds;
         if (h.schemaVersion == 2) out << "\nruleset=" << toString(h.ruleset);
+        if (!h.fighterDefs.empty()) out << "\nfighter_defs=" << h.fighterDefs;
         out << "\nnative_seed=" << h.nativeSeed << "\ncontrol_dt=" << std::setprecision(17) << h.controlDt
             << "\nstep_count=" << steps.size() << "\nlabel=" << h.label << "\nmetadata=" << h.metadataJson << "\n---\n";
         for (const auto& s : steps) {
@@ -169,7 +173,7 @@ bool FightTrace::load(const std::string& path, FightTrace& out, std::string* err
         for (get(); line != "---"; get()) {
             auto eq = line.find('='); require(eq != std::string::npos, "Malformed header");
             require(fields.emplace(line.substr(0, eq), line.substr(eq + 1)).second, "Duplicate header");
-            require(fields.size() <= (schema == 2 ? 11u : 10u), "Unknown header");
+            require(fields.size() <= (schema == 2 ? 12u : 11u), "Unknown header");
         }
         FightTrace result; auto& h = result.header;
         h.schemaVersion = schema;
@@ -177,6 +181,11 @@ bool FightTrace::load(const std::string& path, FightTrace& out, std::string* err
             require(fields.count("ruleset") && fields.at("ruleset") == "advanced", "Unsupported ruleset");
             h.ruleset = Ruleset::Advanced;
         } else require(!fields.count("ruleset"), "Unknown header");
+        require(fields.size() == (schema == 2 ? 11u : 10u) + (fields.count("fighter_defs") ? 1u : 0u), "Unknown header");
+        if (fields.count("fighter_defs")) {
+            h.fighterDefs = fields.at("fighter_defs");
+            require(h.fighterDefs.size() <= 2 * custom_fighters::kMaxDefinitionBytes + 64, "Fighter definitions too large");
+        }
         h.engineVersion = fields.at("engine_version"); h.buildId = fields.at("build_id");
         h.fighterA = number<int>(fields.at("fighter_a")); h.fighterB = number<int>(fields.at("fighter_b"));
         h.rounds = number<int>(fields.at("rounds"));
@@ -205,7 +214,18 @@ bool FightTrace::load(const std::string& path, FightTrace& out, std::string* err
 TracePlayer::TracePlayer(FightTrace trace) : trace_(std::move(trace)) {
     validate(trace_.header); MatchConfig config; config.rounds = trace_.header.rounds; config.seed = trace_.header.nativeSeed;
     config.ruleset = trace_.header.ruleset;
-    env_ = std::make_unique<FightEnv>(trace_.header.fighterA, trace_.header.fighterB, config);
+    int a = trace_.header.fighterA, b = trace_.header.fighterB;
+    if (!trace_.header.fighterDefs.empty()) {
+        // re-register the recorded definitions; indices are process-local, so map them to this process
+        json::Value defs; std::string error;
+        require(json::parse(trace_.header.fighterDefs, defs, &error) && defs.isObject(), "Malformed fighter definitions");
+        for (const auto& m : defs.members()) {
+            require(m.first == "0" || m.first == "1", "Malformed fighter definitions");
+            const int index = custom_fighters::registerFighter(m.second.dump());
+            (m.first == "0" ? a : b) = index;
+        }
+    }
+    env_ = std::make_unique<FightEnv>(a, b, config);
 }
 bool TracePlayer::done() const { return mismatchAt_ >= 0 || next_ >= stepCount(); }
 bool TracePlayer::stepOnce() {

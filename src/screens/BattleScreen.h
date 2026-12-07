@@ -42,6 +42,7 @@ private:
     void drawClock();
     void drawBodyMeter(int i, float x, float y);
     void drawBottomBar();
+    void drawAdvancedHud();
     void drawBanner();
     void drawRoundBreak();
     void drawPause();

@@ -553,9 +553,10 @@ void BattleScreen::drawWorld() {
     scene::drawFighters(game_.renderer().canvas(), *match_, anim_.data());
     for (int i : {0, 1}) {
         const Fighter& f = match_->fighter(i);
-        // corner marker above the head
+        // corner marker above the head (lower when the fight is on the ground)
         if (!f.isDown()) {
-            float hx = f.getX(), hy = kFloorY - kFighterHeight - 46;
+            const bool ground = match_->advancedRules() && match_->advanced().position == CombatPosition::Ground;
+            float hx = f.getX(), hy = ground ? kFloorY - 230.0f : kFloorY - kFighterHeight - 46;
             Color c = i == 0 ? ui::kRed : ui::kBlue;
             DrawTriangle({hx - 12, hy}, {hx, hy + 14}, {hx + 12, hy}, c);
             const char* tag = externallyDriven() ? (i == 0 ? "SIDE 0" : "SIDE 1")
@@ -691,6 +692,66 @@ void BattleScreen::drawClock() {
         float w = ui::measure(tag, 22, true, 3.0f).x + 40;
         ui::slantRect(cx - w / 2, 156, w, 32, 10, title ? ui::kGold : ui::fade(ui::kBlack, 0.85f));
         ui::text(tag, cx, 160, 22, title ? ui::kBlack : ui::kGold, ui::Align::Center, true, 3.0f);
+    }
+}
+
+// Advanced ruleset: position, stances, grappling progress, submission bar and context controls.
+void BattleScreen::drawAdvancedHud() {
+    const AdvancedState& s = match_->advanced();
+    const float cx = kVirtualWidth * 0.5f;
+    auto who = [&](int side) -> std::string {
+        if (externallyDriven()) return side == 0 ? "SIDE 0" : "SIDE 1";
+        if (match_->isSpectate()) return match_->fighter(side).getName();
+        return side == 0 ? "P1" : match_->isVersus() ? "P2" : "CPU";
+    };
+    auto upper = [](std::string t) { for (char& c : t) c = c == '_' ? ' ' : static_cast<char>(std::toupper(static_cast<unsigned char>(c))); return t; };
+    std::string position = "STANDING";
+    if (s.position == CombatPosition::Clinch) {
+        const int ctl = s.clinchControl > 0.3f ? 0 : s.clinchControl < -0.3f ? 1 : -1;
+        position = ctl < 0 ? "CLINCH - NEUTRAL" : "CLINCH - " + who(ctl) + " CONTROLS";
+    } else if (s.position == CombatPosition::Ground) {
+        position = "GROUND - " + who(s.top) + " ON TOP: " + upper(toString(s.ground));
+    }
+    ui::text("ADVANCED RULES", cx, 160, 18, ui::kGold, ui::Align::Center, true);
+    ui::textShadow(position, cx, 184, 30, ui::kWhite, ui::Align::Center);
+    for (int i = 0; i < 2; ++i) {
+        const Fighter& f = match_->fighter(i);
+        const float x = i == 0 ? 180.0f : kVirtualWidth - 180.0f;
+        const ui::Align al = i == 0 ? ui::Align::Left : ui::Align::Right;
+        std::string stance = upper(toString(f.stance()));
+        if (f.isSwitchingStance()) stance += " (SWITCHING)";
+        ui::text(stance, x, 214, 20, i == 0 ? ui::kRed : ui::kBlue, al, true);
+        std::string effort;
+        float progress = 0;
+        if (s.attempt[i].active() && s.attempt[i].duration > 0) {
+            effort = upper(toString(s.attempt[i].action)); progress = std::min(1.0f, s.attempt[i].elapsed / s.attempt[i].duration);
+        } else if (s.progressAction[i] != GrappleAction::None) {
+            effort = upper(toString(s.progressAction[i])); progress = std::min(1.0f, s.progress[i]);
+        }
+        if (!effort.empty()) {
+            const float bx = i == 0 ? x : x - 220;
+            DrawRectangle((int)bx, 244, 220, 10, Color{30, 30, 34, 220});
+            DrawRectangle((int)bx, 244, (int)(220 * progress), 10, i == 0 ? ui::kRed : ui::kBlue);
+            ui::text(effort, i == 0 ? bx : bx + 220, 258, 18, ui::kWhite, al, true);
+        }
+    }
+    if (s.submission.active()) {
+        const float w = 520, x = cx - w * 0.5f, y = 230;
+        DrawRectangle((int)x - 4, (int)y - 4, (int)w + 8, 30, Color{0, 0, 0, 200});
+        DrawRectangle((int)x, (int)y, (int)(w * std::min(1.0f, s.submission.progress)), 22, ui::kRed);
+        ui::textShadow(upper(toString(s.submission.kind)) + " - " + who(s.submission.attacker) + " " +
+                       std::to_string(static_cast<int>(s.submission.progress * 100)) + "%", cx, y + 30, 24, ui::kWhite, ui::Align::Center);
+    }
+    // context-sensitive controls for a human SIMPLE player on side 0
+    if (!externallyDriven() && !match_->isSpectate() && !replay_) {
+        std::string hint;
+        const bool top = s.top == 0;
+        if (s.submission.active()) hint = s.submission.attacker == 0 ? "KEEP HOLDING GRAB TO FINISH" : "HOLD GRAB OR GUARD: DEFEND THE SUBMISSION";
+        else if (s.position == CombatPosition::Clinch) hint = "HOLD GRAB: CONTROL  |  GRAB + BACK: BREAK  |  GRAB + FORWARD: TAKEDOWN  |  KICK: KNEE  |  PUNCH: SHORT PUNCH";
+        else if (s.position == CombatPosition::Ground && top) hint = "HOLD GRAB: ADVANCE  |  + UP: CHOKE  |  + DOWN: ARMBAR  |  + BACK: STAND UP  |  PUNCH: GROUND STRIKE";
+        else if (s.position == CombatPosition::Ground) hint = "HOLD GRAB: ESCAPE  |  GRAB + FORWARD: SWEEP  |  + BACK: STAND UP  |  + UP / DOWN: CHOKE / ARMBAR  |  GUARD: COVER";
+        else hint = "GRAB: TAKEDOWN  |  GRAB + BACK: CLINCH  |  GUARD + DOWN: SPRAWL  |  GUARD + GRAB: SWITCH STANCE  |  DASH + STRIKE: FEINT";
+        ui::text(hint, cx, kVirtualHeight - 120, 20, ui::kGold, ui::Align::Center, true);
     }
 }
 
@@ -984,6 +1045,7 @@ void BattleScreen::draw() {
     drawClock();
     drawBottomBar();
     if (!externallyDriven()) drawAdaptiveReads();
+    if (match_->advancedRules()) drawAdvancedHud();
     drawRoundBreak();
     if (replay_) drawReplayHud();
     if (live_) drawLiveHud();

@@ -34,6 +34,9 @@ struct TraceHeader {
     std::string label;              // free text, single line
     std::string metadataJson;       // single-line JSON written by the SDK (policies, seeds, ...)
     Ruleset ruleset = Ruleset::Legacy;  // schema 2 only ("ruleset=advanced"); schema 1 is always Legacy
+    // Custom fighters (roster index >= 8): canonical definitions per side, as a single-line JSON object
+    // {"0": <definition>, "1": <definition>}; empty when both fighters are built-in. Replays re-register them.
+    std::string fighterDefs;
 };
 
 struct TraceStep {

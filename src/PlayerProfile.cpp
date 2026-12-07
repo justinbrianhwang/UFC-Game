@@ -153,6 +153,7 @@ std::string PlayerProfile::serialize() const {
     out << "version=1\ncontrols=" << (controls == ControlScheme::Pro ? "pro" : "simple")
         << "\nmusic_muted=" << (musicMuted ? 1 : 0) << "\nversus=" << versusMatches_ << '\n';
     out << "adaptive_ai=" << (adaptiveAI ? 1 : 0) << '\n';
+    if (ruleset == Ruleset::Advanced) out << "ruleset=advanced\n";   // absent = classic (files of 2.3.0 unchanged)
     for (int i = 0; i < kRosterSize; ++i) {
         const auto& c = careers_[static_cast<std::size_t>(i)];
         out << "career." << i << '=' << c.fights << ' ' << c.wins << ' ' << c.losses << ' ' << c.draws
@@ -204,6 +205,10 @@ bool PlayerProfile::deserialize(const std::string& text) {
             int muted = 0;
             ok = parse(value, muted) && (muted == 0 || muted == 1);
             if (ok) musicMuted = muted != 0;
+        } else if (key == "ruleset") {
+            if (value == "advanced") ruleset = Ruleset::Advanced;
+            else if (value == "legacy") ruleset = Ruleset::Legacy;
+            else ok = false;
         } else if (key == "adaptive_ai") {
             int enabled = 0;
             ok = parse(value, enabled) && (enabled == 0 || enabled == 1);

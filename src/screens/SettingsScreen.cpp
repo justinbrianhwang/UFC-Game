@@ -5,9 +5,9 @@
 #include <vector>
 
 namespace {
-// rows: controls, adaptive AI, key bindings, music, display, reset, back
-constexpr int kItems = 7;
-bool isToggle(int i) { return i == 0 || i == 1 || i == 3 || i == 4; }
+// rows: controls, rules, adaptive AI, key bindings, music, display, reset, back
+constexpr int kItems = 8;
+bool isToggle(int i) { return i == 0 || i == 1 || i == 2 || i == 4 || i == 5; }
 }
 
 void SettingsScreen::onEnter() { game_.audio().playMusic("menu_music", 0.45f); }
@@ -21,19 +21,23 @@ void SettingsScreen::change(int item, int dir) {
             game_.saveProfile();
             break;
         case 1:
-            p.adaptiveAI = !p.adaptiveAI;
+            p.ruleset = p.ruleset == Ruleset::Legacy ? Ruleset::Advanced : Ruleset::Legacy;
             game_.saveProfile();
             break;
         case 2:
+            p.adaptiveAI = !p.adaptiveAI;
+            game_.saveProfile();
+            break;
+        case 3:
             if (dir == 0) game_.screens().change(ScreenId::KeyBindings);
             return;
-        case 3:
+        case 4:
             p.musicMuted = !p.musicMuted;
             game_.applySettings();
             game_.saveProfile();
             break;
-        case 4: game_.toggleFullscreen(); break;
-        case 5:
+        case 5: game_.toggleFullscreen(); break;
+        case 6:
             if (dir != 0) return;
             if (!confirmReset_) {
                 confirmReset_ = true;
@@ -44,7 +48,7 @@ void SettingsScreen::change(int item, int dir) {
                 resetDone_ = 2.0f;
             }
             break;
-        case 6:
+        case 7:
             if (dir == 0) game_.screens().change(ScreenId::MainMenu);
             return;
         default: return;
@@ -120,6 +124,7 @@ void SettingsScreen::draw() {
     struct Row { const char* label; std::string value; const char* sub; };
     Row rows[kItems] = {
         {"CONTROLS", p.controls == ControlScheme::Simple ? "SIMPLE" : "PRO", "How the fight keys work (single player)"},
+        {"RULES", p.ruleset == Ruleset::Advanced ? "ADVANCED" : "CLASSIC", "Advanced: stance, feints, clinch, takedowns, ground game, submissions"},
         {"ADAPTIVE AI", p.adaptiveAI ? "ON" : "OFF", "The computer learns your habits during a fight"},
         {"KEY BINDINGS", "", "Rebind the SIMPLE keys for solo, player 1 and player 2"},
         {"MUSIC", p.musicMuted ? "OFF" : "ON", "Soundtrack on menus and fights (F2 mutes everything)"},
@@ -129,14 +134,14 @@ void SettingsScreen::draw() {
     };
     float x = 120, y = 180;
     for (int i = 0; i < kItems; ++i) {
-        Rectangle r{x, y + i * 104.0f, 820, 88};
+        Rectangle r{x, y + i * 96.0f, 820, 84};
         if (in.hover(r) && in.mouseMoved() && selected_ != i) {
             selected_ = i;
             confirmReset_ = false;
         }
         if (ui::menuButton(game_, r, rows[i].label, selected_ == i, rows[i].sub)) change(i, 0);
         if (!rows[i].value.empty()) {
-            bool warn = i == 5;
+            bool warn = i == 6;   // RESET RECORDS
             Color c = warn ? ui::kGold : ui::kWhite;
             float vx = r.x + r.width - 70;
             if (isToggle(i)) {

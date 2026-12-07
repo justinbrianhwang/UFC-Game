@@ -1,4 +1,5 @@
 #include "FightEnv.h"
+#include "CustomFighter.h"
 #include "FighterFactory.h"
 #include "ReplayTrace.h"
 #include <algorithm>
@@ -22,6 +23,12 @@ Observation FightEnv::reset(unsigned seed) {
         h.fighterA = fighterA_; h.fighterB = fighterB_; h.rounds = match_->rounds().maxRounds();
         h.nativeSeed = seed; h.controlDt = 1.0f / 60.0f;
         h.ruleset = config_.ruleset;
+        h.fighterDefs.clear();
+        std::string defs;
+        for (int side = 0; side < 2; ++side)
+            if (const CustomFighterDef* d = custom_fighters::get(side == 0 ? fighterA_ : fighterB_))
+                defs += (defs.empty() ? "" : ",") + std::string("\"") + std::to_string(side) + "\":" + d->canonical;
+        if (!defs.empty()) h.fighterDefs = "{" + defs + "}";
         h.schemaVersion = config_.ruleset == Ruleset::Advanced ? 2 : 1;
     }
     return observe();

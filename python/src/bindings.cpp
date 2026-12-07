@@ -2,6 +2,7 @@
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 #include "SceneRenderer.h"
+#include "CustomFighter.h"
 #include "FightEnv.h"
 #include "ReplayTrace.h"
 #include "NativeController.h"
@@ -432,6 +433,13 @@ PYBIND11_MODULE(_core, m) {
             return py::make_tuple(r.animations()[0].spriteName(), r.animations()[1].spriteName());
         });
     m.def("valid_asset_key", &ImageLibrary::validKey);
+    m.def("register_fighter", [](const std::string& json) { return custom_fighters::registerFighter(json); }, py::arg("definition_json"));
+    m.def("custom_fighter", [](int index) {
+        const CustomFighterDef* d = custom_fighters::get(index);
+        if (!d) throw std::invalid_argument("not a custom fighter index");
+        py::dict out; out["canonical"] = d->canonical; out["fingerprint_fnv1a64"] = d->fingerprint; out["balanced"] = d->balanced;
+        out["index"] = index; return out;
+    }, py::arg("index"));
 
     // local live-simulation server (docs/PROTOCOL.md); poll() releases the GIL while waiting
     m.attr("LIVE_PROTOCOL_VERSION") = kLiveProtocolVersion;

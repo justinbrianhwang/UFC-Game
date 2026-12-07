@@ -14,6 +14,7 @@ private:
     void confirm();
     void back();
     void moveCursor(int delta);
+    int selectable() const;
     void drawCorner(int rosterIndex, bool left, bool locked, float appear);
     void drawTaleOfTheTape(int a, int b);
     void drawCards();

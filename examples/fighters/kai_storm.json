@@ -1,0 +1,14 @@
+{
+  "format": "ufc-fighter-1",
+  "id": "kai_storm",
+  "name": "Kai Storm",
+  "short_name": "Storm",
+  "nickname": "The Squall",
+  "archetype": "volume_striker",
+  "stance": "southpaw",
+  "description": "Fictional fighter: fast southpaw volume striker",
+  "stats": {"power": 78, "speed": 92, "stamina": 90, "defense": 80, "grappling": 70},
+  "look": {"skin": "#c68e6a", "hair": "#1a1410", "trunks": "#1e5bd6", "trim": "#f2f2f2", "gloves": "#101010",
+           "hair_style": 4, "beard": 0, "tattoos": false, "bulk": 0.95},
+  "special": {"name": "Squall Flurry", "kind": "strikes", "sequence": ["jab", "cross", "body_punch", "low_kick"], "cooldown": 8}
+}

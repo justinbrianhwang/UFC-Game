@@ -1,0 +1,14 @@
+{
+  "format": "ufc-fighter-1",
+  "id": "rhea_vance",
+  "name": "Rhea Vance",
+  "short_name": "Vance",
+  "nickname": "Iron Lock",
+  "archetype": "grappler",
+  "stance": "orthodox",
+  "description": "Fictional fighter: patient submission grappler",
+  "stats": {"power": 74, "speed": 78, "stamina": 92, "defense": 86, "grappling": 95},
+  "look": {"skin": "#e8b996", "hair": "#6b3b1f", "trunks": "#2b8a3e", "trim": "#111111", "gloves": "#202020",
+           "hair_style": 2, "beard": 0, "tattoos": true, "bulk": 1.0},
+  "special": {"name": "Iron Lock", "kind": "submission", "cooldown": 11}
+}

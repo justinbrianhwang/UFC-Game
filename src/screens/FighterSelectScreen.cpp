@@ -37,8 +37,15 @@ void FighterSelectScreen::onEnter() {
     game_.audio().playMusic("menu_music", 0.45f);
 }
 
+// Championship and tournament use the 8 built-in fighters (records exist only for them); exhibition, versus
+// and training also offer custom fictional fighters loaded from custom_fighters/.
+int FighterSelectScreen::selectable() const {
+    const auto& s = game_.session();
+    return s.championship() || s.tournament() ? FighterFactory::builtinCount() : FighterFactory::count();
+}
+
 void FighterSelectScreen::moveCursor(int delta) {
-    int n = FighterFactory::count();
+    int n = selectable();
     cursor_ = (cursor_ + delta + n) % n;
     game_.audio().play("ui_move", 0.6f);
 }
@@ -230,12 +237,15 @@ void FighterSelectScreen::drawTaleOfTheTape(int a, int b) {
 
 void FighterSelectScreen::drawCards() {
     const auto& R = FighterFactory::roster();
-    int n = static_cast<int>(R.size());
+    const int all = selectable();
+    const int n = std::min(all, 8);                                   // a window of 8 cards that scrolls with the cursor
+    const int start = std::clamp(cursor_ - (n - 1), 0, all - n);
     float total = n * kCardW + (n - 1) * kCardGap;
     float x0 = (kVirtualWidth - total) * 0.5f;
     InputManager& in = game_.input();
-    for (int i = 0; i < n; ++i) {
-        float x = x0 + i * (kCardW + kCardGap);
+    (void)R;
+    for (int i = start; i < start + n; ++i) {
+        float x = x0 + (i - start) * (kCardW + kCardGap);
         bool cur = (i == cursor_) && step_ != Step::Difficulty;
         float lift = cur ? -14.0f : 0.0f;
         Rectangle r{x, kCardsY + lift, kCardW, kCardH};
