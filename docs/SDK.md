@@ -57,25 +57,25 @@ The wheels contain no game assets (77 MB); RGB observations use the painted spri
 (or `VisualConfig(assets_dir=...)`) points to the game's `assets/` folder, otherwise the renderer draws the
 same scene with procedural figures (documented in VISUAL_OBSERVATIONS.md).
 
-### Platform support (v2.3.0)
+### Platform support (v2.4.0)
 
 The SDK (Python wheel) and the game (graphical executable) are separate. The SDK is headless and needs
 no display; the game needs a desktop session with OpenGL 3.3. macOS rows below are about the SDK only:
 there is no macOS game package and the game has not been built or run on macOS.
 
 "Executed" means a wheel was built from the sdist with `cibuildwheel` (the same configuration the
-workflow uses), installed in a new virtual environment and tested from outside the source tree.
-The same configuration also ran once on GitHub's free standard runners (`.github/workflows/wheels.yml`,
-manual trigger): Windows and manylinux passed there as well; macOS failed its tests, so no macOS wheel is
-released for 2.3.0. The macOS failures come from the macOS C++ standard library and Apple Silicon
-arithmetic, not from the build setup; fixing them is follow-up work.
+workflow uses), installed in a new virtual environment and tested from outside the source tree. For 2.4.0
+this was done locally only; the GitHub workflow (`.github/workflows/wheels.yml`, manual trigger) was not
+run. In 2.3.0 that workflow passed for Windows and manylinux and failed its tests on macOS (macOS C++
+standard library and Apple Silicon arithmetic, not the build setup); 2.4.0 was not built or run on macOS at
+all, so macOS remains unsupported.
 
 | OS / architecture | Python | Compiler | Status | Evidence |
 |---|---|---|---|---|
-| Windows 10/11 x64 | 3.11, 3.12, 3.13 | MSVC 19.50 | **executed** | [SDK_VERIFICATION.md](SDK_VERIFICATION.md#v230-final-verification) |
-| Linux x86_64 manylinux_2_28 (glibc >= 2.28) | 3.11, 3.12, 3.13 | GCC 14.2 (gcc-toolset-14 in the official manylinux_2_28 image) | **executed** (built and tested in the image; installed and tested on AlmaLinux 8 / glibc 2.28 without network, and on Ubuntu 24.04) | same |
-| macOS x86_64 (10.15+) | 3.11, 3.12, 3.13 | Apple Clang | **not supported in 2.3.0**: the cp311 wheel builds, 1 test fails (trace float parsing); cp312 / cp313 not reached | GitHub Actions run, runner `macos-15-intel` ([SDK_VERIFICATION.md](SDK_VERIFICATION.md#v230-release-checks)) |
-| macOS arm64 (11.0+) | 3.11, 3.12, 3.13 | Apple Clang | **not supported in 2.3.0**: the cp311 wheel builds, 3 tests fail (trace float parsing, a terminal reward of 0.9999999999999999 instead of 1.0, replay of the native trace fixture); cp312 / cp313 not reached | same run, runner `macos-15` |
+| Windows 10/11 x64 | 3.11, 3.12, 3.13 | MSVC 19.50 | **executed** (each wheel tested in the build and again in a fresh environment; full suite with training on cp311, also with the oldest allowed dependency versions) | [SDK_VERIFICATION.md](SDK_VERIFICATION.md#v240-release-candidate-verification) |
+| Linux x86_64 manylinux_2_28 (glibc >= 2.28) | 3.11, 3.12, 3.13 | GCC 14.2.1 (gcc-toolset-14 in the official manylinux_2_28 image) | **executed** (built and tested in the image; installed and tested on AlmaLinux 8.10 / glibc 2.28 in a container without network; cp312 also on Ubuntu 24.04) | same |
+| macOS x86_64 / arm64 | 3.11, 3.12, 3.13 | Apple Clang | **not supported**: 2.4.0 not built or run on macOS (no macOS machine; the free GitHub runners were not used for 2.4.0); 2.3.0 failed part of its tests there | [SDK_VERIFICATION.md](SDK_VERIFICATION.md#v230-release-checks) |
+| CUDA (any OS) | | | **not run**: no NVIDIA GPU was available; only the "CUDA requested but unavailable" error path is tested | |
 
 The Linux wheels are real manylinux wheels: built inside the official `quay.io/pypa/manylinux_2_28_x86_64`
 image and repaired with `auditwheel repair --plat manylinux_2_28_x86_64`. auditwheel tags them
@@ -97,7 +97,7 @@ From a release wheel (Windows PowerShell; pick the file for your Python version)
 
 ```powershell
 py -3.12 -m venv .venv
-.venv\Scripts\python.exe -m pip install ufc_env-2.3.0-cp312-cp312-win_amd64.whl
+.venv\Scripts\python.exe -m pip install ufc_env-2.4.0-cp312-cp312-win_amd64.whl
 .venv\Scripts\python.exe -c "import ufc_env, ufc_env._core as c; print(ufc_env.__version__, c.build_id())"
 ```
 
@@ -105,13 +105,15 @@ Linux x86_64 (any distribution with glibc 2.28 or newer and Python 3.11-3.13):
 
 ```bash
 python3.12 -m venv .venv
-.venv/bin/python -m pip install ufc_env-2.3.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+.venv/bin/python -m pip install ufc_env-2.4.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
 ```
 
-The wheels are attached to the [v2.3.0 release](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0)
-(not on PyPI). For another Python version build and install from a checkout with
-`python -m pip install .` (see below). On macOS a checkout builds, but 2.3.0 fails part of its tests there
-(see the table above), so results on macOS are not verified.
+The 2.4.0 wheel files belong to a local release candidate and are not published yet; the published 2.3.0
+wheels (without the advanced rules and research tools) are attached to the
+[v2.3.0 release](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0). Neither is on PyPI.
+Without a wheel file, build and install from a checkout with `python -m pip install .` (see below; add
+`".[train]"` for the model zoo). On macOS a checkout may build, but results there are not verified (see the
+table above).
 
 Training extra (Stable-Baselines3 + PyTorch, CPU build shown; pick a CUDA build of PyTorch to train on
 your own NVIDIA GPU):
@@ -134,7 +136,7 @@ ufc-eval run my_eval.toml --out runs/first --workers 2
 ```bash
 python -m pip install build
 python -m build                    # sdist, then a wheel built from that sdist
-python -m pip install dist/ufc_env-2.3.0-*.whl
+python -m pip install dist/ufc_env-2.4.0-*.whl
 ```
 
 Set `UFC_GIT_DESCRIBE` (for example to the release commit) when building from the sdist; otherwise
@@ -163,7 +165,11 @@ server) and `ufc-eval export` - while a Python audit hook in every process refus
 name lookup that is not loopback. It passed with zero refused attempts (Windows, Python 3.11). The hook
 only sees Python code. On Linux the same workflow, the first match and the test suite were also run in a
 container without any network interface except loopback (`docker run --network none`, glibc 2.28), which
-covers native code as well; on Windows no OS-level isolation was tested.
+covers native code as well; on Windows no OS-level isolation was tested. Repeated for 2.4.0 with the final
+wheels: `offline_check.py --with-training` on Windows (zero refused attempts), and on Linux the first
+match, the offline workflow, `ufc-eval run --workers 2`, the test suite and the cross-interface check in a
+`--network none` container for cp311 / cp312 / cp313. Training never downloads a model: every zoo family
+starts from randomly initialised weights.
 
 ## First match and custom agents
 

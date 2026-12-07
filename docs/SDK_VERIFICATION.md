@@ -4,6 +4,176 @@ This record separates test cases, C++ checks, simulation bouts, training timeste
 and replay steps, and states for every release what was executed, mocked, configured or not run.
 Newest release first; the v2.2.0 and v2.2.1 sections are historical records and are kept unchanged.
 
+## v2.4.0 release candidate verification
+
+Local release candidate, **not published**. Code commit `bfa9ece`; the sdist and all six wheels are built
+from `1a2025e` (the same code plus documentation), the Windows game from `6200e10` (identical game,
+C++ and asset sources; only `pyproject.toml` and documentation changed afterwards, checked with
+`git diff`). Same laptop as for 2.3.0 (Intel Core i5-1235U, 2 performance + 8 efficiency cores, 12 logical
+CPUs, 31.7 GB RAM, Intel Iris Xe, no NVIDIA GPU): Windows 11 (build 26300), Ubuntu 24.04 under WSL2 with
+WSLg, Docker Desktop (Docker Engine 29.10.1) for the official manylinux image. Everything below is an
+execution unless marked otherwise. Raw reports: `release/v2.4.0-work/results/phase8/` (local); a sanitized
+selection is in the example-results archive of the release candidate.
+
+Found and fixed during this verification: the sdist did not contain `examples/fighters/*.json`, so the
+custom-fighter tests failed when run from the sdist (3 failures in the first cibuildwheel run); the two
+example definitions are now part of the sdist (`bfa9ece`) and the wheels were rebuilt.
+
+### Builds
+
+| Artifact | Built on | From | Toolchain |
+|---|---|---|---|
+| `ufc_env-2.4.0.tar.gz` (sdist, 151 files) | Windows | `git archive 1a2025e` | scikit-build-core 1.1.2 via the in-tree backend |
+| wheels cp311 / cp312 / cp313 `win_amd64` | Windows, cibuildwheel 4.3.5 (`delvewheel` bundles `msvcp140.dll`) | the sdist | MSVC 19.50.35723; CPython 3.11.9 / 3.12.10 / 3.13.17 (nuget). The `DELVEWHEEL` diagnostic file (local build paths) was removed with `wheel unpack` / `wheel pack`; every other file is byte-identical (compared) |
+| wheels cp311 / cp312 / cp313 `manylinux_2_27_x86_64.manylinux_2_28_x86_64` | official `quay.io/pypa/manylinux_2_28_x86_64` image (digest `sha256:e0adf185...`), cibuildwheel 4.3.5 in Docker | the sdist | GCC 14.2.1 (gcc-toolset-14), `auditwheel repair --plat manylinux_2_28_x86_64` |
+| game `UFC_Championship.exe`, `tools/trace_verify.exe` | Windows, fresh build directory | `git archive 6200e10` + raylib 5.5 source | MSVC 19.44 (Visual Studio 2022), static runtime |
+| Ubuntu game package | WSL2 Ubuntu 24.04 | `git archive` + raylib 5.5 source | built by `run.sh` from a fresh extract, GCC 13.3 |
+
+auditwheel: the extension needs nothing newer than GLIBC_2.27 / GLIBCXX_3.4.21 and links only
+`libstdc++.so.6`, `libm.so.6`, `libgcc_s.so.1`, `libc.so.6` (unchanged from 2.3.0).
+
+### Automated tests (execution)
+
+| Suite | Where | Result |
+|---|---|---|
+| C++ `logic_tests` (Legacy rules) | Windows MSVC, release game build | 562,665 checks, 0 failures |
+| C++ `advanced_tests` (advanced rules, commentary, finishing replay) | same | 7,004,649 checks, 0 failures |
+| C++ `logic_tests` / `advanced_tests` | Ubuntu, GCC, built from the extracted Ubuntu package | 562,665 / 7,004,649 checks, 0 failures |
+| pytest via cibuildwheel (`-m "not train" -W error`, tests of the unpacked sdist) | each of the 6 wheels (Windows; manylinux in the image) | 191 passed, 3 skipped (needs `examples/benchmark_reference.toml`; needs torch; needs `tools/`), 8 deselected - each |
+| same suite from the test kit, fresh venv per wheel | Windows, Python 3.11.6 / 3.12.16 / 3.13.0, final (repacked) wheels | 193 passed, 1 skipped (needs torch), 12 deselected - each |
+| same suite, container **without any network** (`docker run --network none`), AlmaLinux 8.10 / glibc 2.28 | manylinux cp311 / cp312 / cp313 | 193 passed, 1 skipped, 12 deselected - each |
+| same suite, fresh venv | Ubuntu 24.04 (WSL2), Python 3.12.3, manylinux cp312 | 193 passed, 1 skipped, 12 deselected (`UFC_TRACE_VERIFY` = the Ubuntu `trace_verify`) |
+| **full suite including training** (`train` marker: all zoo families, self-play, PPO, BC), `UFC_TRACE_VERIFY` = the packaged `trace_verify.exe` | Windows, Python 3.11.6, final cp311 wheel, torch 2.15.0+cpu, SB3 / sb3-contrib 2.9.2 | **206 passed, 0 skipped** |
+| full suite, **oldest allowed versions** (numpy 1.24.4, gymnasium 1.0.0, PettingZoo 1.24.0, SB3 / sb3-contrib 2.4.0, torch 2.0.1+cpu) | Windows, Python 3.11.6, final cp311 wheel | 206 passed (2 torch 2.0.1 warnings: a non-boolean attention mask is converted, `TypedStorage` deprecation) |
+| full suite on the development build before packaging | Windows, Python 3.11.6 | 206 passed in 741.6 s |
+
+"Test kit": the repository's `python/tests`, `examples/`, `tools/` and `docs/spec/` only, without the package
+source, so `ufc_env` is always the installed wheel. A first kit run without `docs/spec/` failed the
+machine-readable specification test (it compares against those files); the test is correct.
+
+Nothing in these suites is mocked except where a test says so in its name (fake policies for the
+league / benchmark plumbing, an injected worker crash). The CUDA test runs the real "requested but unavailable"
+path (no GPU here) and expects `DeviceUnavailable`, never a fallback to the CPU.
+
+### Official environment checkers (execution, `tools/env_checkers.py`)
+
+Gymnasium `check_env` for both sides, PettingZoo `parallel_api_test` and `parallel_seed_test`, for Legacy and
+advanced rules with state, RGB, multimodal and semantic observations: **32 / 32 passed, no warnings**
+(development build, gymnasium 1.4.0, PettingZoo 1.28.0); repeated with the final cp312 manylinux wheel in
+the network-less container: 32 / 32.
+
+### Simulation equivalence across interfaces (execution, `tools/cross_interface_check.py`)
+
+One seeded random policy per side (sticky grappling holds, feints and stance switches for the advanced
+rules) plays a reference match through `MatchSession` with state observations; the recorded action
+sequence is then replayed open-loop through every other interface, and per-step state hashes, rewards,
+events, the final category, result and statistics are compared.
+
+| Interface | Legacy | Advanced |
+|---|---|---|
+| `MatchSession` with RGB observations | identical | identical |
+| `MatchSession` with multimodal observations | identical | identical |
+| PettingZoo parallel environment | identical | identical |
+| local TCP server + Python client (simultaneous actions, server trace verified) | identical | identical |
+| TCP with an attached viewer requesting `observe` and frames | identical | identical |
+| C++ `trace_verify` on the recorded trace | identical | identical |
+| the graphical game hosting the match (`--live`), closed through its window | identical | identical |
+
+Seeds 0, 11, 13, 17: Legacy 4 x 11,760 steps (decisions); advanced 3,477 / 2,464 / 5,663 / 5,380 steps
+(knockouts), covering all five ground positions, choke and armbar. Executed twice on Windows: with the
+development build, and with the final cp311 wheel together with the packaged game and `trace_verify.exe`
+(two different compiler versions, MSVC 19.50 and 19.44) - **all identical** both times. On Linux the
+final cp312 wheel in the network-less container (5 interfaces, seeds 11 / 12 / 13): all identical; and on
+Ubuntu 24.04 with the game built from the Ubuntu package: all identical with all 7 paths (seeds 0 and 11, Legacy and advanced). Floats received over TCP are
+compared after float32 rounding (the protocol sends float32 values with 9 significant digits, an exact
+round trip), and the live statistics are the documented 24-field subset of the 30 native fields.
+
+**Across platforms and compilers:** the 16 traces recorded on Windows in the final run (8 reference matches
+and the 8 matches hosted by the packaged game, Legacy and advanced) were verified by the `trace_verify`
+built with GCC 13.3 on Ubuntu from the Ubuntu package: 16 / 16 verified at every step, with the same final
+hashes, winners and methods. The advanced step counts on Ubuntu and in the Linux container equal those on
+Windows for the shared seeds.
+
+### Backward compatibility (execution, final cp311 wheel; inputs hashed before and after, unchanged)
+
+- v2.2.0 example traces 5 / 5 verify; all **384** unique configurations of the corrected v2.2.1 reference
+  benchmark identical; the v2.2.0 PPO checkpoint reproduces 6 / 6 evaluation matches.
+- Live protocol 1 clients, Legacy sessions, parallel evaluation and the v2.3.0 server-hardening tests are in
+  the suites above (all passed).
+- Player profiles: a profile written by the v2.3.0 code loads in 2.4.0 and is written back byte for byte;
+  2.4.0 writes identical bytes; v2.3.0 reads a 2.4.0 profile and ignores the new settings.
+- An advanced-ruleset zoo checkpoint is refused in a Legacy match before it acts (test); the registry's
+  compatibility check is ruleset-aware and the manifest hash must match the checkpoint.
+
+### AI research workflows (execution, smoke scale)
+
+- `ufc-zoo smoke`: all 8 families trained (1,024 interactions; BC 4 trajectories), parameters changed,
+  saved, reloaded with identical predictions, two complete evaluation matches each
+  ([MODEL_ZOO.md](MODEL_ZOO.md#release-candidate-rerun-240-verification)). Tests check that a recurrent (LSTM)
+  policy starts fresh every episode (same seed after another episode -> the same actions), the transformer
+  history buffer's padding and reset, and that behaviour-cloning splits never share a trajectory.
+- `ufc-selfplay`: 6,144 timesteps, 7 snapshots, PFSP pool of 3 frozen opponents; the frozen checkpoint files
+  were hashed before and after (unchanged); held-out league of 24 natural bouts.
+- `ufc-league`: a round robin and a knockout with native Easy, the rule-based baseline, PPO MLP and PPO
+  Transformer (smoke checkpoints); Elo in schedule order.
+- `ufc-bench`: clean, unseen seeds, unseen fighters, state noise + dropout, observation delay, opponent
+  switch with exact pre-switch segments and a no-switch control, and a multimodal-policy condition; 85 rows,
+  every trace recorded.
+- `tools/research_validation.py` recomputed every count, win rate, Wilson interval, finish method,
+  duration, grappling total and rate from the rows, re-simulated every trace and compared its final state
+  with the row, recomputed league standings, head-to-head counts and Elo, and checked the dashboard's
+  W / D / L and win-rate text: **all agree** for the benchmark, both leagues and the self-play league.
+- Custom fighters: `ufc-eval` with the two example fighters referenced by id, 8 advanced matches with the
+  final wheel, all traces verified (they carry the definitions).
+
+These are infrastructure checks: no policy here is a trained competitor and no algorithm comparison is
+made. No large-scale training was run.
+
+### Real processes (execution, not mocked)
+
+| Check | Windows 11 (packaged game) | Ubuntu 24.04 WSLg (game built from the package) |
+|---|---|---|
+| replay exit codes 0 / 2 / 3 / 4 and ordinary close, directly and through `ufc-watch --wait` | all pass | all pass |
+| live viewer: Python agent vs native Hard, identical to the headless server; 1.5 s policy delay freezes the simulation; trace verifies; window closed mid-match -> exit 0, partial trace verifies | all pass | all pass |
+| scripted graphical tour (`--capture`, `--no-photos`, custom fighters folder): advanced exhibition, versus through the real control translation, tournament, championship, records, finishing replay (verified re-simulation; one played to the end, one skipped), tactical analysis, custom fighter select and bout | exit 0, 54 frames; highlight lines `verified re-simulation` | not run |
+| `tools/live_stress.py --ruleset advanced`: 16 recording advanced sessions with 84x84 frames, 20,000 malformed requests, 60-connection flood, an oversized request | 16/16 traces verify; 29,992 steps; 142 frames; 20,000 answered; 14 accepted / 46 refused; `message_too_large` and connection closed; 17th session `limit`; server tree 42.6 / 103.3 / 43.8 MB (start / peak / end) | not run |
+| `tools/soak_check.py`: 2,000 advanced resets x 60 steps, 300 multimodal resets, 50 full native matches, reset reuse vs a fresh session (20 seeds) | no memory growth after warm-up (41.6 MB flat; multimodal 51.6 MB; full matches 53.0 MB); 0 / 20 different; 50 / 50 natural | not run |
+
+The finishing replay cannot change the result or the records by construction: it runs on separate `Match`
+objects rebuilt from the recorded update stream and is shown only if that re-simulation reproduces the real
+final state hash; the real match is not touched and records are written from the real result.
+`advanced_tests` checks that the recorded stream re-simulates exactly (Legacy and advanced, 3 seeds each,
+irregular frame times); in the real game the capture played one replay to the end and skipped another.
+
+### Offline operation (execution)
+
+- Windows, final cp311 wheel: `tools/offline_check.py --with-training` (Python audit hook in every
+  process): all steps pass, zero refused attempts.
+- Linux, OS level: cp311 / cp312 / cp313 in a container started with `--network none` (a connection to an
+  outside address failed with `ENETUNREACH`): install from a local wheel directory, first match (KO after
+  2,512 steps, as in every release since 2.2.0, trace verified), `offline_check.py` (zero refused
+  attempts), `ufc-eval init / run --workers 2`, the test suite, the environment checkers and the
+  cross-interface check.
+- No model or dataset is downloaded by any workflow; every zoo family starts from random weights.
+
+### Measurements
+
+Throughput (Legacy / advanced, state / RGB / multimodal, 1-8 workers, repeated):
+[PARALLEL_SIMULATION.md](PARALLEL_SIMULATION.md#240-release-candidate-legacy-and-advanced-rules-state-and-image-observations).
+Inference latency and memory per zoo family: [MODEL_ZOO.md](MODEL_ZOO.md#release-candidate-rerun-240-verification).
+Unfavourable results are reported there as measured: weak parallel scaling on this laptop (1.6x - 2.5x with
+8 workers), image observations about 3.5x slower per step than state observations, image-input training not
+bit-reproducible between two CPU runs.
+
+### Not executed
+
+- macOS builds and tests (no macOS machine; the free GitHub runners were not used for 2.4.0). No macOS game.
+- Any CUDA run: no NVIDIA GPU. Only the "CUDA requested but unavailable" error path is tested.
+- The GitHub Actions workflow (not triggered; no remote action was taken for this release candidate).
+- OS-level network isolation on Windows.
+- Human keyboard / gamepad playtesting (out of scope; the game was driven by scripted input only).
+- Native Linux (outside WSL2) and desktop CPUs for the performance measurements.
+
 ## v2.3.0 release checks
 
 Checks run right before publication, on the files in the final release directory (built from `89e153d`).
@@ -139,7 +309,7 @@ Apple clang, LLVM, Ubuntu GCC and MSVC shape survive `export`.
 ### Measurements
 
 Repeated parallel throughput (5 runs per worker count on Windows and on WSL2) and the WSL2 analysis are in
-[PARALLEL_SIMULATION.md](PARALLEL_SIMULATION.md#repeated-measurements-final-build).
+[PARALLEL_SIMULATION.md](PARALLEL_SIMULATION.md#repeated-measurements-230-final-build).
 
 ### Not executed
 
