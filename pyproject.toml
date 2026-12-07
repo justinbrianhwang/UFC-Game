@@ -27,6 +27,8 @@ ufc-server = "ufc_env.server:main"
 ufc-dashboard = "ufc_env.dashboard:main"
 ufc-models = "ufc_env.registry:main"
 ufc-zoo = "ufc_env.zoo.train:main"
+ufc-league = "ufc_env.league:main"
+ufc-selfplay = "ufc_env.selfplay:main"
 
 [tool.scikit-build]
 wheel.packages = ["python/ufc_env"]

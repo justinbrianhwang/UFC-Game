@@ -28,3 +28,17 @@ class InterruptingAgent(NoopAgent):
     def reset(self, seed, metadata):
         if metadata.get("seeds", {}).get("root") == self.target:
             raise KeyboardInterrupt
+
+
+class RaisingAgent(NoopAgent):
+    """Raises inside act() after `after` steps: a failed match, never a result."""
+    def __init__(self, after: int = 5):
+        self.after = after
+
+    def reset(self, seed, metadata):
+        self.t = 0
+
+    def act(self, observation):
+        self.t += 1
+        if self.t > self.after: raise RuntimeError("deliberate agent failure")
+        return {}
