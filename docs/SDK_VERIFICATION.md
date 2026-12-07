@@ -4,6 +4,27 @@ This record separates test cases, C++ checks, simulation bouts, training timeste
 and replay steps, and states for every release what was executed, mocked, configured or not run.
 Newest release first; the v2.2.0 and v2.2.1 sections are historical records and are kept unchanged.
 
+## v2.3.0 release checks
+
+Checks run right before publication, on the files in the final release directory (built from `89e153d`).
+
+| Check | Where | Result |
+|---|---|---|
+| SHA-256 of all release files against `SHA256SUMS.txt` | Windows | all OK |
+| versions: `pyproject.toml`, `include/Version.h` (`kEngineVersion`), `ufc_env.__version__`, file names | Windows | all 2.3.0 |
+| commits after `89e153d` | `git diff --stat` | documentation and `.github/workflows/wheels.yml` only; no source, build or test change |
+| pytest full suite (with SB3 training), **oldest allowed versions**: numpy 1.24.4, gymnasium 1.0.0, pettingzoo 1.24.0, stable-baselines3 2.4.0, torch 2.0.1+cpu; Python 3.11.6; final `cp311-win_amd64` release wheel in a new venv; `UFC_TRACE_VERIFY` = the release's `trace_verify.exe` | Windows | **131 passed**. A first attempt reported 1 failure because the variable was set to `1` instead of a path to the tool (a mistake in the command, not in the package); rerun with the tool path |
+| GitHub Actions `sdk-wheels`, free standard runners, run 47751038185 (commit `e321351`; same source as `89e153d`) | `windows-2025` | sdist and 3 wheels built; 124 passed / 2 skipped per wheel (cp311, cp312, cp313) |
+| same run | `ubuntu-24.04`, manylinux_2_28 container | 3 wheels built and repaired; 124 passed / 2 skipped per wheel |
+| same run | `macos-15-intel` (x86_64) | cp311 wheel built; **1 failed**, 123 passed, 2 skipped: `test_low_level_trace_snapshot_float_bits_and_readonly_observation` (`RuntimeError: Invalid numeric field` while reading a trace back). cp312 / cp313 not reached |
+| same run | `macos-15` (arm64) | cp311 wheel built; **3 failed**, 121 passed, 2 skipped: the same parsing error; `test_natural_win_single_terminal_reward_and_damage` (terminal reward 0.9999999999999999 instead of 1.0); `test_trace_replay_and_native_fixture` (the bundled native trace does not verify). cp312 / cp313 not reached |
+| `macos-smoke` (fresh venv, first match, offline workflow, 2-worker evaluation) | macOS | skipped by the workflow because the macOS wheel jobs failed. The same script passed in WSL2 Ubuntu with the manylinux cp312 wheel before the run |
+
+Consequence: macOS is **not supported** in 2.3.0 and no macOS wheel is released. Likely causes (not
+confirmed on a Mac): libc++'s `operator>>` for floating-point text rejects values that libstdc++ and MSVC
+accept, and on arm64 the compiler may fuse multiply-adds (FMA), which changes results in the last bits so
+x86-64 traces do not verify. Both are follow-up work.
+
 ## v2.3.0 final verification
 
 Local release candidate, **not published**. Code commit `89e153d`: the sdist, all six wheels and both game
@@ -50,8 +71,8 @@ runners, never run).
 
 "tests of the kit": the repository's `python/tests`, `examples/` and `tools/` only, without the package
 source, so `ufc_env` is always the installed wheel. The oldest-allowed-versions run (torch 2.0.1, SB3 2.4.0,
-gymnasium 1.0.0, pettingzoo 1.24.0, numpy 1.26.4) was executed for the first candidate (below) and was not
-repeated for this build.
+gymnasium 1.0.0, pettingzoo 1.24.0, numpy 1.26.4) was executed for the first candidate (below); for the final
+wheel it was repeated with numpy 1.24.4 (see "v2.3.0 release checks").
 
 New tests since the first candidate (`test_live_hardening.py` and additions to the 2.2.2 / 2.3.0 files):
 a reply lost after processing and resent on a new connection (applied once, the resend returns the cached
@@ -122,9 +143,10 @@ Repeated parallel throughput (5 runs per worker count on Windows and on WSL2) an
 
 ### Not executed
 
-- macOS builds and tests (no macOS machine; configured only). There is no macOS game package.
+- macOS builds and tests (no macOS machine at this point; see "v2.3.0 release checks" for the later
+  GitHub Actions run, in which macOS failed). There is no macOS game package.
 - Any CUDA run: no NVIDIA GPU. Only the "CUDA requested but unavailable" error path is tested.
-- The GitHub Actions workflow (written, never run).
+- The GitHub Actions workflow (not run at this point; see "v2.3.0 release checks").
 - OS-level network isolation on Windows.
 - Human keyboard/gamepad playtesting (out of scope).
 

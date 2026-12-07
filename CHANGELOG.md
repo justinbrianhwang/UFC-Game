@@ -63,6 +63,14 @@ is used or required.
   data, observation schema 1, action schema 1, `reward_v1`, trace schema 1, Gymnasium and PettingZoo
   interfaces. v2.2.x checkpoints and traces load and replay.
 
+### Known limitations
+- **macOS is not supported in 2.3.0.** On GitHub's free macOS runners the cp311 wheels build, but tests
+  fail: trace float parsing with the macOS C++ standard library (`Invalid numeric field`, Intel and Apple
+  Silicon), and on Apple Silicon a terminal reward of 0.9999999999999999 instead of 1.0 and a failed
+  replay of the native trace fixture (results differ from x86-64 in the last bits). No macOS wheel is
+  released; fixing this is follow-up work. There is no macOS game package.
+- **CUDA** is selectable (`cuda`, `cuda:N`) but no GPU run was executed (no NVIDIA GPU was available).
+
 ## 2.2.2 - SDK stabilization (local, not released separately; included in 2.3.0)
 
 ### Fixed

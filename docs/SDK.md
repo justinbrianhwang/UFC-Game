@@ -37,15 +37,17 @@ there is no macOS game package and the game has not been built or run on macOS.
 
 "Executed" means a wheel was built from the sdist with `cibuildwheel` (the same configuration the
 workflow uses), installed in a new virtual environment and tested from outside the source tree.
-"Configured" means the build is set up (`pyproject.toml` `[tool.cibuildwheel]`,
-`.github/workflows/wheels.yml`, manual trigger, free standard GitHub runners) but has not been run.
+The same configuration also ran once on GitHub's free standard runners (`.github/workflows/wheels.yml`,
+manual trigger): Windows and manylinux passed there as well; macOS failed its tests, so no macOS wheel is
+released for 2.3.0. The macOS failures come from the macOS C++ standard library and Apple Silicon
+arithmetic, not from the build setup; fixing them is follow-up work.
 
 | OS / architecture | Python | Compiler | Status | Evidence |
 |---|---|---|---|---|
 | Windows 10/11 x64 | 3.11, 3.12, 3.13 | MSVC 19.50 | **executed** | [SDK_VERIFICATION.md](SDK_VERIFICATION.md#v230-final-verification) |
 | Linux x86_64 manylinux_2_28 (glibc >= 2.28) | 3.11, 3.12, 3.13 | GCC 14.2 (gcc-toolset-14 in the official manylinux_2_28 image) | **executed** (built and tested in the image; installed and tested on AlmaLinux 8 / glibc 2.28 without network, and on Ubuntu 24.04) | same |
-| macOS x86_64 (10.15+) | 3.11, 3.12, 3.13 | Apple Clang | configured, **not executed** | no macOS machine; runner `macos-15-intel` |
-| macOS arm64 (11.0+) | 3.11, 3.12, 3.13 | Apple Clang | configured, **not executed** | no macOS machine; runner `macos-15` |
+| macOS x86_64 (10.15+) | 3.11, 3.12, 3.13 | Apple Clang | **not supported in 2.3.0**: the cp311 wheel builds, 1 test fails (trace float parsing); cp312 / cp313 not reached | GitHub Actions run, runner `macos-15-intel` ([SDK_VERIFICATION.md](SDK_VERIFICATION.md#v230-release-checks)) |
+| macOS arm64 (11.0+) | 3.11, 3.12, 3.13 | Apple Clang | **not supported in 2.3.0**: the cp311 wheel builds, 3 tests fail (trace float parsing, a terminal reward of 0.9999999999999999 instead of 1.0, replay of the native trace fixture); cp312 / cp313 not reached | same run, runner `macos-15` |
 
 The Linux wheels are real manylinux wheels: built inside the official `quay.io/pypa/manylinux_2_28_x86_64`
 image and repaired with `auditwheel repair --plat manylinux_2_28_x86_64`. auditwheel tags them
@@ -78,8 +80,10 @@ python3.12 -m venv .venv
 .venv/bin/python -m pip install ufc_env-2.3.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
 ```
 
-The wheels are attached to the GitHub release once it is published. Until then (or on macOS, or for
-another Python version) build and install from a checkout with `python -m pip install .` (see below).
+The wheels are attached to the [v2.3.0 release](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0)
+(not on PyPI). For another Python version build and install from a checkout with
+`python -m pip install .` (see below). On macOS a checkout builds, but 2.3.0 fails part of its tests there
+(see the table above), so results on macOS are not verified.
 
 Training extra (Stable-Baselines3 + PyTorch, CPU build shown; pick a CUDA build of PyTorch to train on
 your own NVIDIA GPU):

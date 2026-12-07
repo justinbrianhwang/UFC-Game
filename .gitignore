@@ -42,3 +42,7 @@ runs/
 *.ufctrace
 !python/tests/data/*.ufctrace
 !tests/data/*.ufctrace
+
+# Local task prompts (not published)
+promt/
+prompt/

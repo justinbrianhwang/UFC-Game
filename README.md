@@ -154,7 +154,7 @@ The code is split into a **game-logic core** (`ufc_core`, no raylib dependency, 
 
 ## Play
 
-Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0)** is the recommended way to play — no build tools needed. (The link works once the v2.3.0 release is published; a checkout can always be built as shown in [Build](#build).)
+Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0)** is the recommended way to play — no build tools needed. A checkout can always be built as shown in [Build](#build).
 
 | Platform | File | Run |
 |---|---|---|
@@ -239,7 +239,7 @@ The game is the first stage of a **fighting-simulation research platform**. The 
 
 Synchronous control in the style of CARLA's synchronous mode: Python receives both fighters' observations from the same pre-action state, computes both actions, submits them together and explicitly advances the simulation by one fixed 1/60 s control step. Simulation time never depends on inference time.
 
-Install from a downloaded wheel (the wheels are attached to the release page; Windows x64 and Linux
+Install from a downloaded wheel (attached to the [v2.3.0 release](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0), not on PyPI; Windows x64 and Linux
 x86_64 manylinux_2_28, Python 3.11-3.13):
 
 ```bash
@@ -247,8 +247,8 @@ python3.12 -m venv .venv
 .venv/bin/python -m pip install ufc_env-2.3.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
 ```
 
-Or build it from a checkout of this repository (needs a C++17 compiler and CMake; works on any platform the
-core builds on, including before a release is published):
+Or build it from a checkout of this repository (needs a C++17 compiler and CMake). macOS is not supported
+in 2.3.0: the build works, but part of the test suite fails there (see docs/SDK.md "Platform support").
 
 ```bash
 python -m pip install .

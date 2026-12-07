@@ -4,6 +4,8 @@
 # (no larger or paid runners). It uploads the built files as workflow artifacts; it does not create a
 # release or publish to PyPI. The Windows and manylinux parts were also run locally with the same
 # cibuildwheel configuration (see docs/SDK.md "Platform support").
+# Status for 2.3.0: Windows and manylinux pass; the macOS test runs fail (macOS is not supported in 2.3.0,
+# see docs/SDK.md), so macos-smoke is skipped until that is fixed.
 name: sdk-wheels
 
 on:
