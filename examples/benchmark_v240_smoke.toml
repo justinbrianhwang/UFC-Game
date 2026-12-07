@@ -1,0 +1,96 @@
+# Advanced-ruleset smoke benchmark (infrastructure check, not a research comparison).
+#   ufc-bench plan examples/benchmark_v240_smoke.toml
+#   ufc-bench run examples/benchmark_v240_smoke.toml --out runs/bench_smoke --workers 4
+# Public-observation agents against the privileged native reference; the focus agent is "rule".
+
+[protocol]
+name = "advanced-smoke"
+version = 1
+focus = "rule"
+smoke = true
+label = "smoke / infrastructure check"
+partitions = "test seeds 20000-29999; fighters 7 v 1 seen in development, 0 v 6 unseen"
+
+[base]
+ruleset = "advanced"
+seeds = [20000, 20001, 20002]
+side_swap = true
+max_steps = 9000
+
+[base.agents.rule]
+class = "ufc_env.zoo.baselines:RuleBasedAgent"
+[base.agents.adaptive]
+class = "ufc_env.zoo.baselines:PublicAdaptiveAgent"
+[base.agents.native_easy]
+class = "ufc_env.agents:NativeAIAgent"
+kwargs = { difficulty = "Easy" }
+[base.agents.native_hard]
+class = "ufc_env.agents:NativeAIAgent"
+kwargs = { difficulty = "Hard" }
+[base.agents.switcher]
+class = "ufc_env.zoo.baselines:SwitchingAgent"
+kwargs = { first = { class = "ufc_env.agents:NativeAIAgent", kwargs = { difficulty = "Hard" } }, second = { class = "ufc_env.zoo.baselines:RuleBasedAgent" }, switch_step = 1800 }
+
+[[base.matchups]]
+agent_a = "rule"
+agent_b = "native_easy"
+fighters_a = [7]
+fighters_b = [1]
+[[base.matchups]]
+agent_a = "adaptive"
+agent_b = "native_easy"
+fighters_a = [7]
+fighters_b = [1]
+
+[[conditions]]
+name = "clean"
+kind = "clean"
+
+[[conditions]]
+name = "state_noise_dropout"
+kind = "robustness"
+baseline = "clean"
+overrides = { perturbation = { state_noise_std = 0.1, feature_dropout = 0.1 } }
+
+[[conditions]]
+name = "observation_delay_6"
+kind = "robustness"
+baseline = "clean"
+overrides = { perturbation = { observation_delay = 6 } }
+
+[[conditions]]
+name = "unseen_seeds"
+kind = "generalization"
+partition = "test seeds 20010-20013"
+overrides = { seeds = [20010, 20011, 20012, 20013] }
+
+[[conditions]]
+name = "unseen_fighters"
+kind = "generalization"
+partition = "fighters 0 v 6 (not used in development)"
+[[conditions.overrides.matchups]]
+agent_a = "rule"
+agent_b = "native_easy"
+fighters_a = [0]
+fighters_b = [6]
+
+[[conditions]]
+name = "no_switch_control"
+kind = "clean"
+[[conditions.overrides.matchups]]
+agent_a = "rule"
+agent_b = "native_hard"
+fighters_a = [7]
+fighters_b = [1]
+
+[[conditions]]
+name = "opponent_switch"
+kind = "adaptation"
+switch_step = 1800
+control = "no_switch_control"
+description = "native Hard for 30 s of steps, then the rule-based policy"
+[[conditions.overrides.matchups]]
+agent_a = "rule"
+agent_b = "switcher"
+fighters_a = [7]
+fighters_b = [1]

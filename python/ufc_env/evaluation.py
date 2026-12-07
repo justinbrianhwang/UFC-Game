@@ -21,6 +21,7 @@ import numpy as np
 from . import _core
 from .agents import load_agent
 from .core import MatchSession
+from .metrics import METRICS_VERSION, grappling_metrics
 from .rewards import RewardConfig, reward_from_dict
 from .schema import SDK_VERSION, OBSERVATION_SCHEMA_VERSION, ACTION_SCHEMA_VERSION, CONTROL_DT, ROSTER, RULESETS, schema_for_ruleset
 
@@ -455,11 +456,14 @@ def compute_summary(rows: list[dict], *, ignored_tail: bool = False) -> dict:
                                   for category in ('natural','truncated','failed')
                                   for v in [[r['simulated_seconds'] for r in rows if r['category']==category]]},
              'ignored_partial_final_row':ignored_tail,
+             'metrics_version':METRICS_VERSION,
              'timing_repeats_excluded':len(repeats),
              'notes':['Win rates use natural matches only; draws are not wins.',
                       'Truncated and failed matches never become draws.',
                       'Paired bootstrap resamples complete natural side-swapped pairs; small samples can have degenerate intervals.',
                       'Latency is wall-clock inference only; p95_of_match_p95 is not a pooled percentile.']}
+    grappling={k:g for k,v in overall.items() for g in [grappling_metrics(v)] if g is not None}
+    if grappling: summary['grappling']=grappling      # advanced-ruleset rows only (Legacy summaries are unchanged)
     return summary
 
 

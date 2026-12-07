@@ -125,3 +125,50 @@ class PublicAdaptiveAgent(RuleBasedAgent):
         action = super().act(observation)
         if total < 3 and self.t > 600 and dist > 125: action = {"moveDir": 1, "fastStep": True}
         return action
+
+
+class SwitchingAgent(NoopAgent):
+    """Plays policy ``first`` until control step ``switch_step``, then policy ``second`` (adaptation scenarios).
+
+    Both policies are reset at the episode start with independent seeds derived from this agent's seed; the
+    second policy starts from that reset state (no carry-over of the first policy's internal state). The switch
+    happens at a fixed step chosen in advance, never in reaction to the outcome. ``switch_log`` records it.
+    Privileged sub-policies (native AI) are bound to the environment like the native agent itself.
+    """
+    def __init__(self, first: dict, second: dict, switch_step: int = 1800):
+        from ..agents import load_agent
+        if not 1 <= switch_step <= 10_000_000: raise ValueError("switch_step must be positive")
+        self.first, self.second = load_agent(dict(first)), load_agent(dict(second))
+        self.switch_step = switch_step
+        self.privileged = any(getattr(a, "privileged", False) for a in (self.first, self.second))
+        self.specs = (first, second)
+
+    def bind_env(self, env, side, fighter):
+        for a in (self.first, self.second):
+            if getattr(a, "privileged", False): a.bind_env(env, side, fighter)
+
+    def reset(self, seed: int, metadata: dict[str, Any]) -> None:
+        seeds = np.random.SeedSequence(int(seed)).spawn(2)
+        self.first.reset(int(seeds[0].generate_state(1, dtype=np.uint64)[0]), metadata)
+        self.second.reset(int(seeds[1].generate_state(1, dtype=np.uint64)[0]), metadata)
+        self.t = 0; self.switch_log = []
+
+    def act(self, observation):
+        self.t += 1
+        if self.t == self.switch_step + 1: self.switch_log.append({"step": self.switch_step})
+        return (self.first if self.t <= self.switch_step else self.second).act(observation)
+
+    def close(self) -> None:
+        self.first.close(); self.second.close()
+
+
+class CatalogueRandomAgent(NoopAgent):
+    """Uniform random choice among the discrete catalogue entries (the DQN action set): the matched-action-track
+    counterpart of a catalogue policy."""
+    def reset(self, seed: int, metadata: dict[str, Any]) -> None:
+        from .catalogue import action_table
+        self.rng = np.random.default_rng(seed)
+        self.table = action_table(int(metadata.get("action_schema", 1)) if isinstance(metadata, dict) else 1)
+
+    def act(self, observation) -> np.ndarray:
+        return self.table[int(self.rng.integers(len(self.table)))].copy()
