@@ -17,11 +17,21 @@ actions, the random stream, every state hash, trace files, checkpoint manifests 
 configurations, gameplay identities, row fields, save files and profiles, the Gymnasium and PettingZoo
 interfaces and their seeding, and every protocol-1 message.
 
-Evidence on the 2.4.0 development build (Windows, MSVC): C++ Legacy suite 562,665 checks / 0 failures
-(the one new check replaced "protocol 2 is refused" with "protocols 0 and 3 are refused"); Python suite
-125 Legacy tests passed (unchanged), 1 skipped; `tools/legacy_regression.py`: the five v2.2.0 traces
-verify and all 384 unique reference configurations are identical to the corrected v2.2.1 rows. The
-v2.2.0 checkpoint check runs with the training extras (see the final verification report).
+Evidence (2.4.0 release-candidate verification, Windows 11, MSVC; details in
+[SDK_VERIFICATION.md](SDK_VERIFICATION.md#v240-release-candidate-verification)):
+
+- C++ Legacy suite `logic_tests`: 562,665 checks / 0 failures (the one check added since 2.3.0 replaced
+  "protocol 2 is refused" with "protocols 0 and 3 are refused").
+- `tools/legacy_regression.py --checkpoint`: the five v2.2.0 example traces verify; all **384** unique
+  configurations of the corrected v2.2.1 reference benchmark are identical (category, outcomes, method,
+  round, simulated time, steps, statistics, returns) to the corrected rows; the v2.2.0 PPO checkpoint
+  reproduces 6 / 6 of its evaluation matches with the reward configuration recorded in its manifest. The
+  baseline files were hashed before and after (unchanged).
+- Player profiles: a profile written by the v2.3.0 code (built from the v2.3.0 tag) loads in 2.4.0 and is
+  written back byte for byte; the 2.4.0 code writes the same bytes for the same content; v2.3.0 reads a
+  2.4.0 profile (it ignores the three new settings `ruleset=`, `commentary=`, `highlight=`).
+- Live protocol 1 clients, Legacy sessions, parallel evaluation and the v2.3.0 server hardening tests are
+  part of the Python suite (all passed).
 
 ## Deliberate changes visible to existing users
 

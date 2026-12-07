@@ -289,3 +289,32 @@ with zero replaced by 0x6d2b79f5. No combat RNG algorithm is replaced.
   compilers, traces recorded with MSVC replayed with every state hash matching under GCC for the builds in
   [SDK_VERIFICATION.md](SDK_VERIFICATION.md); this is observed, not guaranteed for other compilers, CPUs or
   GPUs.
+
+## Advanced combat and the AI research toolkit (v2.4.0)
+
+- **Authoritative path.** One C++ `Match` per bout owns both fighters and the shared grappling state
+  (`AdvancedState`: position, clinch control, ground position and top side, timed attempts, submission).
+  `src/MatchAdvanced.cpp` applies the advanced rules only when the match's ruleset is `advanced-1`; the
+  Legacy path, its random stream and its hashes are untouched. `FightEnv` wraps `Match` for every interface:
+  pybind11 (`MatchSession`, Gymnasium, PettingZoo, `ufc-eval`, `ufc-zoo`, `ufc-selfplay`, `ufc-league`,
+  `ufc-bench`), the local server (`src/LiveServer.cpp`, also hosted inside the game by `--live`) and the
+  game's replays; the game's own fights drive the same `Match` class directly. Rendering (raylib in the game, the CPU rasterizer in the SDK) reads state
+  snapshots and never writes to the match. Rewards are computed in Python from the core's statistics and
+  observations by one reward implementation ([REWARD_DESIGN.md](REWARD_DESIGN.md)).
+- **Rules and contracts:** [ADVANCED_COMBAT.md](ADVANCED_COMBAT.md),
+  [COMBAT_STATE_MACHINE.md](COMBAT_STATE_MACHINE.md), [OBSERVATION_SCHEMA_V2.md](OBSERVATION_SCHEMA_V2.md),
+  [ACTION_SCHEMA_V2.md](ACTION_SCHEMA_V2.md), machine-readable specs in `docs/spec/`,
+  [COMPATIBILITY.md](COMPATIBILITY.md).
+- **Observations:** state, RGB, synchronized multimodal and semantic text, with versioned perturbations
+  ([VISUAL_OBSERVATIONS.md](VISUAL_OBSERVATIONS.md), [MULTIMODAL_AGENTS.md](MULTIMODAL_AGENTS.md),
+  [ROBUSTNESS.md](ROBUSTNESS.md)).
+- **Learning:** model zoo ([MODEL_ZOO.md](MODEL_ZOO.md)), self-play with frozen snapshots
+  ([SELF_PLAY.md](SELF_PLAY.md)), round-robin and knockout leagues with Elo ([AI_LEAGUE.md](AI_LEAGUE.md)).
+- **Evaluation:** benchmark protocol with clean, robustness, generalization and adaptation conditions and
+  shared `metrics_v2` ([BENCHMARK_PROTOCOL.md](BENCHMARK_PROTOCOL.md), [METRICS.md](METRICS.md),
+  [GENERALIZATION.md](GENERALIZATION.md)).
+- **Reproducibility:** what is exact and what is statistical, seeds and streams, result identities:
+  [REPRODUCIBILITY.md](REPRODUCIBILITY.md).
+- **Scope of claims.** Everything shipped with 2.4.0 was trained with small budgets on a laptop CPU to show
+  that each workflow is real end to end; none of the checkpoints is a competitive fighter, and no ranking
+  of algorithms follows from them.

@@ -27,7 +27,14 @@ Per experiment:
   two pairings;
 - side-swapped pair statistics (mean score difference and bootstrap interval), overall and per matchup;
 - finish methods (KO, TKO, submission, decision, draw) as a bar chart;
-- the recorded replay traces, with the commands to watch or verify them.
+- the recorded replay traces, with the commands to watch or verify them;
+- *(2.4.0)* for advanced-ruleset runs: grappling metrics per agent (`metrics_v2`: clinch, takedowns and
+  takedown defense, time on top / bottom per ground position, advances, sweeps, escapes, stand-ups, ground
+  strikes, submissions, each rate with its denominator);
+- *(2.4.0)* `league.json` files found under the folder (standings, Elo, head-to-head matrix with counts) and
+  `benchmark.json` files (conditions with kind and partition, robustness deltas against their baseline,
+  adaptation pre/post-switch segments against the no-switch control). All user-provided text (agent and
+  model names, metadata) is HTML-escaped.
 
 ## Where the numbers come from
 
@@ -39,6 +46,13 @@ partial.
 
 Win rates use natural matches only. Truncated and failed matches are listed separately and are never
 counted as losses or draws. Combat columns are per-match means over natural and truncated matches.
+
+Re-computation check (2.4.0): `tools/research_validation.py --runs DIR --league DIR --dashboard` recomputes
+outcome counts, win rates, Wilson intervals, finish methods, durations, grappling totals and rates, league
+standings, head-to-head counts and Elo from the raw rows with independent code, re-simulates every recorded
+trace with the C++ core and compares the final state with its row, and checks that every agent's W / D / L
+and win rate appear in the generated dashboard. Results of the 2.4.0 run are in
+[SDK_VERIFICATION.md](SDK_VERIFICATION.md#v240-release-candidate-verification).
 
 ## Limitations
 

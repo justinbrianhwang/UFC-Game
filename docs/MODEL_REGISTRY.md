@@ -52,6 +52,20 @@ entry each agent came from (`config.model_registry`: version, algorithm, checkpo
 access). The gameplay identity of a match uses the resolved spec and the checkpoint's content hash, not
 the registry name, so renaming an entry does not change results or identities.
 
+## Model-zoo checkpoints and rulesets (2.4.0)
+
+Registering a model-zoo checkpoint (`model.zip` / `model.pt` next to its `model.manifest.json`) copies the
+manifest's family, ruleset, observation mode and schema, action schema, catalogue, visual spec, history
+window, training seed and budget, opponents, seed partitions and dependency versions into the entry. The
+checkpoint's SHA-256 must equal the hash in its manifest; a file changed after training is refused.
+
+- `content_id`: SHA-256 of the class, its arguments and the checkpoint content (not names or paths). Two
+  names for the same content are recorded with `same_content_as`.
+- Rulesets: an entry's schemas must be those of its ruleset (Legacy 1, advanced 2); built-in agents support
+  both. An evaluation, league or benchmark whose `ruleset` the model does not support is refused before any
+  match runs. Entries without a `ruleset` key (all 2.2.x / 2.3.0 registries) are Legacy entries.
+- Built-in public baselines are registered as `random`, `rule-based` and `public-adaptive`.
+
 ## Models that are not PyTorch
 
 The registry and the evaluation runner work with any class that follows the agent interface:

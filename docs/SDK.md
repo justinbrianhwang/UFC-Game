@@ -1,4 +1,4 @@
-# Python Agent SDK 2.3.0
+# Python Agent SDK 2.4.0
 
 This is an unofficial, non-commercial research and education platform. It is not
 endorsed by UFC, Zuffa, TKO, or any athlete. Apache-2.0 covers original code, not
@@ -8,6 +8,28 @@ The Python SDK contains no assets and never reads or writes the game profile.
 Everything in this SDK runs on your own computer: simulation, training, inference, evaluation, the
 live server and the dashboard. No account, API key, hosted service, paid GPU or upload is involved,
 and nothing is sent anywhere (see "Offline use" below).
+
+New in 2.4.0 (each has its own guide): the optional advanced ruleset `advanced-1` with observation schema 2,
+action schema 2 and `reward_v2` ([COMPATIBILITY.md](COMPATIBILITY.md), [ADVANCED_COMBAT.md](ADVANCED_COMBAT.md),
+[OBSERVATION_SCHEMA_V2.md](OBSERVATION_SCHEMA_V2.md), [ACTION_SCHEMA_V2.md](ACTION_SCHEMA_V2.md),
+[REWARD_DESIGN.md](REWARD_DESIGN.md)); RGB, multimodal and semantic observations with perturbations
+([VISUAL_OBSERVATIONS.md](VISUAL_OBSERVATIONS.md), [ROBUSTNESS.md](ROBUSTNESS.md)); the model zoo, self-play,
+league and benchmark tools ([MODEL_ZOO.md](MODEL_ZOO.md), [SELF_PLAY.md](SELF_PLAY.md),
+[AI_LEAGUE.md](AI_LEAGUE.md), [BENCHMARK_PROTOCOL.md](BENCHMARK_PROTOCOL.md)); custom fictional fighters
+([CUSTOM_FIGHTERS.md](CUSTOM_FIGHTERS.md)); reproducibility rules ([REPRODUCIBILITY.md](REPRODUCIBILITY.md)).
+Everything below about the Legacy ruleset (schema 1) is unchanged from 2.3.0 and stays the default.
+
+```python
+from ufc_env.agents import NativeAIAgent
+from ufc_env.core import MatchSession
+from ufc_env.zoo.baselines import RuleBasedAgent
+
+s = MatchSession(7, 1, agents=(RuleBasedAgent(), NativeAIAgent("Easy")), ruleset="advanced")
+s.reset(seed=20000)
+while s.category == "running":
+    t = s.step()                      # t.info["grappling"], t.info["events"], t.info["reward_components"]
+print(s.native.result(), s.native.grappling(0)["takedowns_landed"])
+```
 
 New in 2.3.0 (each has its own guide): live control of a running match from Python, also watched in
 the game window ([LIVE_SIMULATION.md](LIVE_SIMULATION.md), [PROTOCOL.md](PROTOCOL.md)); parallel
@@ -27,7 +49,13 @@ The SDK needs no raylib, window, display server, audio device, or game installat
 The ordinary game has `UFC_BUILD_PYTHON=OFF` and does not require Python.
 
 Commands installed with the wheel: `ufc-eval` (plan / run / summarize / replay / dedupe / export / init),
-`ufc-server` (local live server), `ufc-watch` (open a trace in the game), `ufc-dashboard`, `ufc-models`.
+`ufc-server` (local live server), `ufc-watch` (open a trace in the game), `ufc-dashboard`, `ufc-models`, and
+since 2.4.0 `ufc-zoo` (train / smoke), `ufc-selfplay`, `ufc-league`, `ufc-bench` (the last three need the
+`train` extra only when a participant is a learned model). Extras: `train` (stable-baselines3 >= 2.4,
+torch >= 2.0, sb3-contrib >= 2.4), `visual` (pillow, only for saving frames as image files), `dev` (pytest).
+The wheels contain no game assets (77 MB); RGB observations use the painted sprites when `UFC_ASSETS_DIR`
+(or `VisualConfig(assets_dir=...)`) points to the game's `assets/` folder, otherwise the renderer draws the
+same scene with procedural figures (documented in VISUAL_OBSERVATIONS.md).
 
 ### Platform support (v2.3.0)
 

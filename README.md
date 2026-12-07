@@ -10,7 +10,7 @@
 
 *For research and education only. Not affiliated with, sponsored or endorsed by the UFC, Zuffa, LLC, TKO Group Holdings or any athlete. The Apache-2.0 license covers only the original source code — see [Purpose, license and third-party rights](#purpose-license-and-third-party-rights).*
 
-Eight fighters with their own styles and signature moves · real-time striking with stamina, guard, dodges and counters · combinations · body-part damage · style-based AI with four difficulty levels · **championship mode** · **local 2-player versus** · **career records and fighter mastery** · beginner-friendly **4-button controls** and gamepad support
+Eight fighters with their own styles and signature moves · real-time striking with stamina, guard, dodges and counters · combinations · body-part damage · style-based AI with four difficulty levels · **championship mode** · **local 2-player versus** · **career records and fighter mastery** · beginner-friendly **4-button controls** and gamepad support · *new in 2.4.0:* optional **advanced MMA rules** (stance, clinch, takedowns, five ground positions, submissions) and an **AI research toolkit** (model zoo, self-play, league, benchmarks)
 
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white)
 ![raylib](https://img.shields.io/badge/raylib-5.5-black)
@@ -23,6 +23,8 @@ Eight fighters with their own styles and signature moves · real-time striking w
 <a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0"><img src="https://img.shields.io/badge/Download-v2.3.0-D20A0A?style=for-the-badge&logo=github&logoColor=white" alt="Download v2.3.0"></a>
 
 **Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0)** — `.zip` for Windows, `.tar.gz` (with a one-step `run.sh`) for Ubuntu.
+
+*Version 2.4.0 (this source tree) is a local release candidate and has not been published yet; the latest published release is v2.3.0. Build 2.4.0 from source as shown in [Build](#build).*
 
 <img src="assets/figure/screenshots/battle.png" width="100%" alt="In-fight screenshot">
 
@@ -48,6 +50,8 @@ Eight fighters with their own styles and signature moves · real-time striking w
 | **Corner & achievements** | Between rounds your corner gives advice based on the round's numbers and the opponent's habits. 20 achievements, rebindable keys for solo / player 1 / player 2. |
 | **Python Agent SDK** | `pip install` the `ufc_env` package (C++ core via pybind11) and drive either fighter from Python: Gymnasium and PettingZoo environments, a small agent plug-in interface, reproducible batch evaluation (`ufc-eval`, also on several CPU cores), PPO training examples, and verified replays you can watch in the game. See [Research use](#research-use). |
 | **Live agent control** | Start a local simulation server (`ufc-server`, or the game itself with `--live`) and control either or both fighters from your own Python model while you watch the match in the game window. Local only: no account, hosted service or paid resource. |
+| **Advanced rules** *(2.4.0, optional)* | *Settings → Rules → Advanced*: orthodox / southpaw stance and stance switching, feints, clinch control, takedowns and sprawls, five ground positions (full guard, half guard, side control, mount, back control) with sweeps, escapes and stand-ups, ground strikes, choke and armbar with escapes, cage pressure. The same four buttons do it all: the HUD shows what each button does in the current position. The classic rules stay the default and are unchanged. |
+| **Fight-night extras** *(2.4.0)* | Event-driven commentary (off / normal / frequent), a slow-motion **finishing replay** that is shown only if a re-simulation of the recorded fight reproduces it exactly (any key skips; it never changes the result or your records), a **tactical analysis** page after each fight (TAB), and **custom fictional fighters** loaded from JSON files ([docs/CUSTOM_FIGHTERS.md](docs/CUSTOM_FIGHTERS.md)). |
 | **Presentation** | Broadcast-style HUD, painted fighter sprites, fight-night arena, hit sparks, screen shake, KO slow motion, dynamic camera zoom, crowd ambience and an original soundtrack. |
 
 ## Screenshots
@@ -67,6 +71,16 @@ Eight fighters with their own styles and signature moves · real-time striking w
 | ![Fighter select](assets/figure/screenshots/fighter_select.png) | ![Result](assets/figure/screenshots/result.png) |
 
 <p align="center"><img src="assets/figure/screenshots/battle_2.png" width="100%" alt="Knockdown"></p>
+
+**Advanced rules (2.4.0)**
+
+| Ground fight: mount | Side control and an armbar attempt |
+|---|---|
+| ![Advanced rules: mount](assets/figure/screenshots/advanced_ground.png) | ![Advanced rules: armbar attempt](assets/figure/screenshots/advanced_submission.png) |
+| **Verified finishing replay** | **Tactical analysis** |
+| ![Finishing replay](assets/figure/screenshots/finish_replay.png) | ![Tactical analysis](assets/figure/screenshots/tactical_analysis.png) |
+| **Custom fictional fighters** | **Local versus under advanced rules** |
+| ![Custom fighters](assets/figure/screenshots/custom_fighters.png) | ![Versus, advanced rules](assets/figure/screenshots/advanced_versus.png) |
 
 ## Roster
 
@@ -204,7 +218,14 @@ build/Release/logic_tests.exe      # Windows
 
 The executable is linked against the static MSVC runtime, so it runs on other Windows PCs without extra installs. A Release build also copies itself to the repository root as `UFC_Championship.exe`.
 
-Optional command-line flags: `--demo` (AI plays the player side), `--capture <dir>` (scripted tour that saves screenshots), `--no-photos` (ignore `assets/portraits`).
+Optional command-line flags: `--demo` (AI plays the player side), `--capture <dir>` (scripted tour that saves screenshots), `--no-photos` (ignore `assets/portraits`), `--live` (host a local simulation server, see below), `--replay <trace>` (verified replay).
+
+The advanced-rules tests and the advanced balance report:
+
+```bash
+build/Release/advanced_tests.exe          # Windows; ./build-linux/advanced_tests on Linux
+build/Release/advanced_balance.exe        # AI-vs-AI statistics of the advanced rules (docs/BALANCE.md)
+```
 
 ## Project structure
 
@@ -216,11 +237,15 @@ src/                     class implementations (core: Match, Fighter, CombatSyst
 src/fighters/            one .h/.cpp per fighter
 src/screens/             MainMenu, FighterSelect, Loading, Battle, Result, HowToPlay,
                          Championship, Records, Settings, Tournament, KeyBindings
-tests/logic_tests.cpp    headless unit tests for the core
+tests/logic_tests.cpp    headless unit tests for the core (Legacy rules)
+tests/advanced_tests.cpp headless tests of the advanced rules, commentary and finishing replay
+src/MatchAdvanced.cpp    advanced rules (stance, clinch, takedowns, ground, submissions, cage)
 python/ufc_env/          Python Agent SDK (envs, agents, evaluation runner, viewer launcher)
 python/src/bindings.cpp  pybind11 bindings of the C++ core (module ufc_env._core)
 python/tests/            SDK tests (pytest)
-examples/                first match, custom agent, PPO training, evaluation configs
+python/ufc_env/zoo/      model zoo (baselines, DQN, PPO MLP/LSTM/Transformer, BC, CNN/ViT/multimodal)
+examples/                first match, custom agent, PPO training, evaluation and benchmark configs,
+                         custom fighters (examples/fighters/*.json)
 pyproject.toml           SDK package build (scikit-build-core); the game build does not need it
 assets/fighters/<id>/    painted sprites: key poses (idle, jab, cross, hook, kick, guard, hit, ...)
                          plus in-between frames <pose>_<n>.png (wind-up, half extension, walk cycle, fall)
@@ -239,19 +264,15 @@ The game is the first stage of a **fighting-simulation research platform**. The 
 
 Synchronous control in the style of CARLA's synchronous mode: Python receives both fighters' observations from the same pre-action state, computes both actions, submits them together and explicitly advances the simulation by one fixed 1/60 s control step. Simulation time never depends on inference time.
 
-Install from a downloaded wheel (attached to the [v2.3.0 release](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0), not on PyPI; Windows x64 and Linux
-x86_64 manylinux_2_28, Python 3.11-3.13):
+Install 2.4.0 from a checkout of this repository (needs a C++17 compiler and CMake; Windows x64 or Linux
+x86_64, Python 3.11-3.13), or from a 2.4.0 wheel file once one is published. The published v2.3.0 wheels
+([v2.3.0 release](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0), not on PyPI) contain
+the 2.3.0 SDK without the advanced rules and research tools. macOS is not supported: 2.3.0 failed part of
+its tests there, and 2.4.0 has not been run on macOS (see docs/SDK.md "Platform support").
 
 ```bash
-python3.12 -m venv .venv
-.venv/bin/python -m pip install ufc_env-2.3.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
-```
-
-Or build it from a checkout of this repository (needs a C++17 compiler and CMake). macOS is not supported
-in 2.3.0: the build works, but part of the test suite fails there (see docs/SDK.md "Platform support").
-
-```bash
-python -m pip install .
+python -m pip install .                    # base SDK: numpy, gymnasium, pettingzoo
+python -m pip install ".[train]"           # + PyTorch / Stable-Baselines3 / sb3-contrib for the model zoo
 ```
 
 ```python
@@ -272,13 +293,16 @@ session.close()
 - **Evaluation** — `ufc-eval init` writes a starter configuration, `ufc-eval plan` shows the exact schedule with stable `gameplay:` ids, and `ufc-eval run config.toml --out DIR --workers N` plays every matchup over seed lists with side and fighter swaps on N CPU processes (same schedule and results for every N), recording engine/build/schema versions, seeds, policies and checkpoint hashes, per-match CSV/JSONL and a summary with Wilson intervals and paired side-swap statistics. Truncations and failures are reported separately, never as draws. It never touches the player profile. `ufc-eval export` makes a sharing copy without your local paths. [docs/PARALLEL_SIMULATION.md](docs/PARALLEL_SIMULATION.md).
 - **Models and results** — `ufc-models` is a local JSON registry of your models (hashes, schemas, training metadata, information access); `ufc-dashboard` turns run directories into an offline HTML report or a 127.0.0.1 page. [docs/MODEL_REGISTRY.md](docs/MODEL_REGISTRY.md), [docs/EXPERIMENT_DASHBOARD.md](docs/EXPERIMENT_DASHBOARD.md).
 - **Training** — `examples/train_ppo.py` and the vectorized `examples/train_ppo_parallel.py --envs 4` train PPO (Stable-Baselines3, MLP) through the Gymnasium adapter on your CPU or GPU, then save, reload and evaluate the policy with the same runner. They demonstrate the workflow; they are not strong fighters.
+- **Advanced rules and SDK v2** *(2.4.0)* — `MatchSession(..., ruleset="advanced")` (also Gymnasium, PettingZoo, live, evaluation) selects the advanced rules with observation schema 2 (164 values), action schema 2 (adds grappling, stance switch and feint) and `reward_v2`. Legacy stays the default and is bit-for-bit unchanged. [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md), [docs/OBSERVATION_SCHEMA_V2.md](docs/OBSERVATION_SCHEMA_V2.md), [docs/ACTION_SCHEMA_V2.md](docs/ACTION_SCHEMA_V2.md), [docs/REWARD_DESIGN.md](docs/REWARD_DESIGN.md).
+- **Visual and multimodal observations** *(2.4.0)* — `observation_mode="rgb"`, `"multimodal"` or `"semantic"`: frames of the actual game scene drawn by a CPU rasterizer from the authoritative state (rendering never changes the match), plus versioned perturbations for robustness tests. [docs/VISUAL_OBSERVATIONS.md](docs/VISUAL_OBSERVATIONS.md).
+- **Model zoo, self-play, league and benchmarks** *(2.4.0)* — `ufc-zoo` trains DQN, PPO (MLP / LSTM / Transformer), behaviour cloning and CNN / ViT / multimodal PPO on the CPU with full manifests; `ufc-selfplay` trains against frozen snapshots of itself; `ufc-league` runs round robins and knockouts with Elo; `ufc-bench` runs clean, robustness, generalization and adaptation conditions with shared metrics and confidence intervals. [docs/MODEL_ZOO.md](docs/MODEL_ZOO.md), [docs/SELF_PLAY.md](docs/SELF_PLAY.md), [docs/AI_LEAGUE.md](docs/AI_LEAGUE.md), [docs/BENCHMARK_PROTOCOL.md](docs/BENCHMARK_PROTOCOL.md).
 - **Watching** — every SDK, evaluation or live run can be recorded as a `.ufctrace`. `UFC_Championship --replay match.ufctrace` (or `ufc-watch match.ufctrace --game PATH`) re-simulates it through the same `FightEnv` and checks the recorded state hash at every step while rendering; the exit code tells whether the replay was verified (0), mismatched (3), could not be loaded (2) or was interrupted (4).
 
 <p align="center"><img src="assets/figure/screenshots/sdk_replay.png" width="80%" alt="A Python-controlled match replayed and verified in the game"></p>
 
 **No paid infrastructure.** Simulation, training, inference, the live server, evaluation, the dashboard and data processing all run on the researcher's own computer and work offline after installation (checked with network access blocked, see [docs/SDK.md](docs/SDK.md#offline-use)). There is no hosted service, account, API key, telemetry or automatic upload. Results are local files (JSON, JSONL, CSV, traces).
 
-Full guide — installation and platform support, observation and action schemas, seeding, termination/truncation/failure, rewards, evaluation output, devices, reproducibility limits: **[docs/SDK.md](docs/SDK.md)**; what was actually tested: **[docs/SDK_VERIFICATION.md](docs/SDK_VERIFICATION.md)**. Measured reference results (corrected in 2.2.1): scripted agent vs native AI Easy / Normal / Hard = 89.6 % / 20.8 % / 0 % wins, 96 unique matches per opponent (384 unique configurations; the v2.2.0 report also counted 288 repeated executions of identical configurations - see the SDK guide).
+Full guide — installation and platform support, observation and action schemas, seeding, termination/truncation/failure, rewards, evaluation output, devices, reproducibility limits: **[docs/SDK.md](docs/SDK.md)**; what was actually tested: **[docs/SDK_VERIFICATION.md](docs/SDK_VERIFICATION.md)**; reproducibility: **[docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md)**. Measured reference results (corrected in 2.2.1): scripted agent vs native AI Easy / Normal / Hard = 89.6 % / 20.8 % / 0 % wins, 96 unique matches per opponent (384 unique configurations; the v2.2.0 report also counted 288 repeated executions of identical configurations - see the SDK guide).
 
 ### Native tools
 

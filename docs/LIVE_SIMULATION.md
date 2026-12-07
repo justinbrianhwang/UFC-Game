@@ -5,7 +5,7 @@ local server, and watch it in the game window while it runs. Everything runs on 
 account, hosted service, API key or GPU is needed.
 
 ```text
-your Python agents --(ufc_env.client, protocol 1, 127.0.0.1)--> local server --> C++ FightEnv (one per match)
+your Python agents --(ufc_env.client, protocol 1 or 2, 127.0.0.1)--> local server --> C++ FightEnv (one per match)
                                                                    |
                                          headless: ufc-server      |   graphical: UFC_Championship --live
                                                                    +--> the game draws that same FightEnv
@@ -23,7 +23,7 @@ your Python agents --(ufc_env.client, protocol 1, 127.0.0.1)--> local server -->
 ## Install
 
 ```bash
-pip install ufc_env-2.3.0-<python>-<platform>.whl   # from the release, or: pip install .  (source checkout)
+pip install .                                       # 2.4.0 from a source checkout (or a 2.4.0 wheel file)
 ```
 
 The graphical mode needs the game package (Windows `.zip` / Ubuntu `.tar.gz`); the headless server only
@@ -117,6 +117,41 @@ External policies only receive the public schema-1 observation. `native:*` contr
 built-in AI and read the full simulator state; they are privileged reference opponents, shown as such
 in the window and in the registry. The viewer reads more state than a policy (it needs it to draw), but
 nothing of it is sent to clients.
+
+## Advanced rules, frames and protocol 2 (2.4.0)
+
+```python
+from ufc_env.client import SimulationClient
+
+with SimulationClient(port=8765) as c:              # says protocol 2 in hello (a 2.3.x server needs protocol=1)
+    m = c.create_match(6, 7, controllers=("external", "native:Hard"), ruleset="advanced",
+                       record=True, render=True)
+    obs = m.reset(seed=11)
+    while not m.done:
+        t = m.step({"fighter_0": {"moveDir": 1, "grapple": "clinch_enter"}})   # action schema 2
+        obs = t.observations
+    frame = m.frame(84, 84)                          # uint8 (84, 84, 3) of the current state, read-only
+```
+
+- `ruleset="advanced"` needs protocol 2; a protocol-1 connection cannot attach to an advanced session
+  (`protocol_required`). Legacy sessions keep working for protocol-1 and protocol-2 clients alike.
+- Advanced observations carry the shared grappling state (position, ground position and top side,
+  submission, stances, cage distance); `info["hash"]` is the v2 state hash (hidden state included).
+- `render=True` keeps a server-side renderer for `frame()` (16..256 px per side, base64 RGB, bounded by the
+  message size limit). Fetching frames never advances the match. The game window (`--live`) hosts the same
+  server, so advanced sessions are drawn there with the advanced presentation.
+- Rewards are computed by the client from the statistics and observations the server sends, with the same
+  `RewardConfig` / `AdvancedRewardConfig` code as `MatchSession`, so live and direct rewards are identical.
+
+Cross-interface check (`tools/cross_interface_check.py`): one seeded action sequence per ruleset and seed,
+both sides submitting simultaneously, replayed through `MatchSession` (state, RGB and multimodal
+observations), PettingZoo, the headless server (with and without an observer polling `observe` and `frame`),
+the standalone C++ `trace_verify` and the game's live mode. Per-step state hashes, rewards, events, final
+statistics, result and termination category were identical on every path (results in
+[SDK_VERIFICATION.md](SDK_VERIFICATION.md#v240-release-candidate-verification)). Two representation details:
+the protocol sends float32 values as 9-significant-digit text, which round-trips float32 exactly (the
+comparison casts both sides to float32), and the live grappling statistics are a 24-field subset of the
+native 30 fields.
 
 ## Recording and replay
 

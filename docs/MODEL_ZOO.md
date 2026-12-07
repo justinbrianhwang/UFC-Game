@@ -93,6 +93,49 @@ be drawn from them. Bug found and fixed during this run: the first transformer e
 history keys under a causal mask, which produced NaN for fully masked rows; padded steps now use a learned
 padding embedding.
 
+### Release-candidate rerun (2.4.0 verification)
+
+The same `ufc-zoo smoke --timesteps 1024` was run again on the final code (Windows, CPU, same versions) while
+other verification jobs shared the machine, so wall times are longer and not comparable.
+
+| Family | Optimiser updates | Parameter change (L2) | Reload equal | Train wall | Evaluation (2 matches) |
+|---|---|---|---|---|---|
+| dqn | 192 | 0.79 | yes | 12.6 s | truncated, truncated |
+| ppo_mlp | 16 | 0.66 | yes | 11.9 s | natural, natural |
+| ppo_lstm | 16 | 1.21 | yes | 28.2 s | truncated, truncated |
+| ppo_transformer | 16 | 0.60 | yes | 20.3 s | natural, natural |
+| bc | 192 | 7.63 | yes | 258.8 s | natural, natural |
+| cnn_ppo | 32 | 1.01 | yes | 57.2 s | truncated, natural |
+| vit_ppo | 32 | 0.59 | yes | 41.2 s | natural, natural |
+| multimodal_ppo | 32 | 1.18 | yes | 31.5 s | natural, natural |
+
+The state-observation families (dqn, ppo_mlp, ppo_lstm, ppo_transformer, bc) reproduced the parameter
+changes of the first run above; the three image families did not (for example cnn_ppo 1.08 then, 1.01 now),
+and their evaluation categories changed. Training with image inputs on the CPU was therefore not
+bit-reproducible between these two runs; the cause (most likely multithreaded convolution / attention
+kernels) was not investigated. The simulation itself is unaffected: the rendered observations are
+deterministic and do not change match outcomes (cross-interface check in
+[SDK_VERIFICATION.md](SDK_VERIFICATION.md#v240-release-candidate-verification)).
+
+Inference latency per decision, measured with `tools/zoo_latency.py` (one process per family, the checkpoint
+above playing 600 advanced-rules steps against the native AI Easy, Windows, i5-1235U, torch 2.15.0+cpu with
+10 threads):
+
+| Family | Observation | Parameters | Checkpoint | Act median / p95 (ms) | Loop steps/s | Resident memory after load |
+|---|---|---|---|---|---|---|
+| dqn | state | 33,600 | 0.3 MB | 0.14 / 0.31 | 2,277 | 286 MB |
+| ppo_mlp | state | 32,040 | 0.4 MB | 0.57 / 0.97 | 1,024 | 289 MB |
+| bc | state | 118,055 | 0.5 MB | 0.71 / 1.76 | 640 | 207 MB |
+| ppo_lstm | state | 908,072 | 10.9 MB | 2.56 / 3.93 | 290 | 304 MB |
+| ppo_transformer | state | 113,960 | 1.5 MB | 2.96 / 4.77 | 256 | 290 MB |
+| cnn_ppo | rgb | 1,702,600 | 20.6 MB | 3.48 / 5.54 | 140 | 336 MB |
+| multimodal_ppo | multimodal | 943,816 | 11.5 MB | 3.34 / 5.47 | 146 | 309 MB |
+| vit_ppo | rgb | 133,800 | 1.8 MB | 4.05 / 6.07 | 126 | 292 MB |
+
+"Loop steps/s" includes the simulation, the CPU rendering of the image observations (mean 1.4 - 1.7 ms
+per frame) and the policy. About 195 MB of the resident memory is the Python process with torch imported.
+Single runs; not a benchmark of the algorithms.
+
 ## Self-play
 
 The learner / frozen-opponent interface and population tools are in [SELF_PLAY.md](SELF_PLAY.md).

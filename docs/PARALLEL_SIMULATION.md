@@ -45,7 +45,58 @@ or on `device = "cpu"` with several workers (small MLP policies are usually fast
 single-observation inference). There is no automatic batching across matches; a shared inference
 server is not part of this release.
 
-### Repeated measurements (final build)
+### 2.4.0 release candidate: Legacy and advanced rules, state and image observations
+
+`tools/bench_parallel.py --workers 1 2 4 8` on the 2.4.0 code (development wheel built from the final
+code, Windows 11, Python 3.11.6, same i5-1235U laptop, no other workload started; power and thermal state
+not controlled). Interleaved repetitions measure throughput only. Every run's rows were identical to the
+first 1-worker run (apart from latency fields), with no failure and no non-zero exit.
+
+- **Legacy, state**: `examples/parallel_benchmark.toml` (128 matches), 5 repetitions.
+- **Advanced, state / RGB / multimodal**: 24 advanced-rules matches (fighters 6 and 7, Oliveira and Makhachev, vs
+  McGregor (1); native AI on both sides: Easy vs Hard, Normal vs Hard, Easy vs Normal; two seeds, side
+  swap; the observation mode only changes what is computed for the agents, not their decisions),
+  `max_steps = 6000`; state 5 repetitions, RGB and multimodal 3 repetitions each (an RGB run takes over
+  2 minutes with 1 worker). 20 of the 24 matches reach the 6,000-step limit (truncated); the configuration
+  measures simulation and rendering cost, not fight outcomes.
+
+Mean ± standard deviation of the repetitions:
+
+| Configuration | workers | wall s | matches/s | steps/s | CPU s per match | peak memory MB | speed-up of means |
+|---|---|---|---|---|---|---|---|
+| Legacy, state | 1 | 55.2 ± 7.0 | 2.35 ± 0.27 | 5,257 ± 600 | 0.41 | 50 | 1.00 |
+| Legacy, state | 2 | 44.2 ± 2.9 | 2.90 ± 0.19 | 6,506 ± 425 | 0.66 | 136 | 1.25 |
+| Legacy, state | 4 | 39.4 ± 2.4 | 3.26 ± 0.20 | 7,299 ± 438 | 1.05 | 224 | 1.40 |
+| Legacy, state | 8 | 34.3 ± 2.3 | 3.74 ± 0.26 | 8,386 ± 578 | 1.25 | 387 | 1.61 |
+| Advanced, state | 1 | 38.1 ± 0.6 | 0.63 | 3,472 ± 53 | 1.57 | 49 | 1.00 |
+| Advanced, state | 2 | 30.2 ± 0.4 | 0.79 | 4,378 ± 56 | 2.41 | 135 | 1.26 |
+| Advanced, state | 4 | 25.1 ± 0.5 | 0.96 | 5,285 ± 108 | 3.63 | 221 | 1.52 |
+| Advanced, state | 8 | 20.3 ± 0.5 | 1.18 | 6,519 ± 154 | 4.78 | 390 | 1.88 |
+| Advanced, RGB 84x84 | 1 | 133.5 ± 0.6 | 0.18 | 992 ± 5 | 5.44 | 83 | 1.00 |
+| Advanced, RGB 84x84 | 2 | 91.9 ± 0.6 | 0.26 | 1,441 ± 10 | 7.41 | 205 | 1.45 |
+| Advanced, RGB 84x84 | 4 | 71.5 ± 0.8 | 0.34 | 1,852 ± 20 | 10.80 | 349 | 1.87 |
+| Advanced, RGB 84x84 | 8 | 53.9 ± 0.5 | 0.45 | 2,456 ± 22 | 14.52 | 641 | 2.48 |
+| Advanced, multimodal | 1 | 138.0 ± 8.9 | 0.18 | 962 ± 60 | 5.58 | 88 | 1.00 |
+| Advanced, multimodal | 2 | 88.8 ± 0.4 | 0.27 | 1,491 ± 7 | 7.16 | 199 | 1.55 |
+| Advanced, multimodal | 4 | 73.9 ± 1.1 | 0.33 | 1,793 ± 27 | 10.94 | 352 | 1.87 |
+| Advanced, multimodal | 8 | 54.6 ± 0.5 | 0.44 | 2,426 ± 23 | 14.53 | 633 | 2.53 |
+
+Reading these honestly:
+
+- Scaling is weak on this laptop: 8 workers give 1.6x (Legacy) to 2.5x (image observations), not 8x. The
+  CPU time per match rises 3x from 1 to 8 workers, i.e. each process runs much slower when more run at once
+  (2 performance + 8 efficiency cores, shared turbo budget). The Legacy 1-worker result is better than the
+  2.3.0 measurements below (55 s vs 65-204 s), so the 2.3.0 speed-ups were inflated by slow 1-worker runs.
+- Rendering dominates image observations: with 1 worker an advanced step costs about 3.5x as much with RGB
+  or multimodal observations as with state observations (992 vs 3,472 steps/s). Multimodal costs the same
+  as RGB; the extra state vector is negligible. Image runs use about 1.7x the memory.
+- The advanced rules themselves are slower per step than Legacy (3,472 vs 5,257 steps/s with 1 worker,
+  different fighters and opponents, so only indicative).
+- A desktop CPU or a native Linux installation was not measured.
+
+Raw reports: `release/v2.4.0-work/results/phase8/perf/` (local, not in the repository).
+
+### Repeated measurements (2.3.0 final build)
 
 `tools/bench_parallel.py --workers 1 2 4 8 --repeat 5` with the final 2.3.0 wheels (commit `89e153d`):
 the same 128-match configuration, 5 repetitions per worker count, interleaved (1, 2, 4, 8, 1, 2, ...). The

@@ -1,5 +1,73 @@
 ﻿# Changelog
 
+## 2.4.0 - Advanced Combat & AI Research Platform (local release candidate, not published)
+
+Everything runs locally on the user's computer; no hosted service, account, API key or paid resource is
+used or required. The default ruleset is still Legacy: existing traces, checkpoints, configurations,
+profiles and protocol-1 clients behave exactly as in 2.3.0.
+
+### Added
+- **Advanced combat engine** (ruleset `advanced-1`, opt-in; docs/ADVANCED_COMBAT.md,
+  docs/COMBAT_STATE_MACHINE.md): orthodox/southpaw stance and stance switching, feints, clinch with
+  control, takedowns and takedown defense (sprawl), five shared ground positions (full guard, half guard,
+  side control, mount, back control) with top/bottom roles, advances, sweeps/reversals, escapes and
+  stand-ups, ground strikes, choke and armbar submissions with escape, cage interaction, referee
+  stand-ups, grappling statistics and grappling-aware judging. A separate random stream keeps the Legacy
+  stream untouched. Native advanced AI layer; context-sensitive SIMPLE and PRO controls.
+- **Research SDK v2**: ruleset selection in `FightEnv`, `MatchSession`, Gymnasium, PettingZoo, the live
+  client and evaluation; observation schema 2 (164 values), action schema 2
+  (`MultiDiscrete([3,2,2,12,3,13,2,2])`) with an advisory public action mask, `reward_v2`
+  (terminal + potential-based shaping that cannot be farmed by cycling positions), trace schema 2
+  (`UFCTRACE 2`, hash includes hidden grappling state), live protocol 2 (negotiated; protocol-1 clients
+  keep working on Legacy sessions), machine-readable specs in `docs/spec/`.
+- **Visual and multimodal observations** (docs/VISUAL_OBSERVATIONS.md, docs/MULTIMODAL_AGENTS.md): the
+  game's scene and figure art behind a `Canvas` interface, rendered by raylib in the game and by a CPU
+  rasterizer in the SDK; `observation_mode` `state` / `rgb` / `multimodal` / `semantic`, presets,
+  grayscale, frame stacks, sampling frequency, arena/broadcast cameras, ego view; versioned
+  observation-layer perturbations (`perturb_v1`); bounded live frame transport; a strict local LLM/VLM
+  adapter interface (no model is downloaded or bundled).
+- **Model zoo** (`ufc-zoo`, docs/MODEL_ZOO.md): public baselines (no-op, random with optional mask,
+  rule-based, public adaptive), native fixed/adaptive references, DQN on a published discrete catalogue,
+  PPO with MLP, LSTM (sb3-contrib) and causal history Transformer, behaviour cloning with trajectory-level
+  splits, CNN, ViT and multimodal PPO; manifests with parameter-update, loss, reload and evaluation
+  evidence; `ZooPolicyAgent` with compatibility refusal and per-episode state reset.
+- **Self-play and AI league** (`ufc-selfplay`, `ufc-league`, docs/SELF_PLAY.md, docs/AI_LEAGUE.md):
+  bounded snapshot population (uniform / recent / PFSP sampling), per-episode frozen opponents with
+  immutability checks; round robin and knockout on the canonical evaluator, schedule-order Elo,
+  standings, head-to-head matrix with Wilson intervals.
+- **Benchmark suite** (`ufc-bench`, docs/BENCHMARK_PROTOCOL.md, docs/METRICS.md, docs/GENERALIZATION.md,
+  docs/ROBUSTNESS.md): shared `metrics_v2` with explicit denominators, bootstrap and paired statistics,
+  clean / robustness / generalization / adaptation conditions; dashboard sections for grappling, league
+  and benchmark results.
+- **Game**: advanced presentation (clinch, shots, sprawl, ground positions, ground strikes, submissions,
+  stance switch), advanced HUD with position, stances, effort and submission bars and context controls,
+  RULES setting (classic / advanced), custom fictional fighters from validated JSON
+  (docs/CUSTOM_FIGHTERS.md, `examples/fighters/`), event-driven commentary (off / normal / frequent),
+  finishing replay shown only after a verified re-simulation (never changes the result or records),
+  tactical analysis on the result screen (TAB).
+- Tools: `tools/cross_interface_check.py` (one seeded action sequence through MatchSession with state /
+  RGB / multimodal observations, PettingZoo, the TCP server with and without an attached viewer, the C++
+  `trace_verify` and the game's live mode), `tools/env_checkers.py` (official Gymnasium / PettingZoo checkers
+  for every ruleset and observation mode), `tools/research_validation.py` (independent recomputation of
+  summaries, league standings and Elo, trace re-simulation against rows, dashboard values),
+  `tools/zoo_latency.py`, `tools/soak_check.py`, `tools/live_stress.py --ruleset advanced`,
+  `tools/legacy_regression.py`, `tools/advanced_balance.cpp`, `tools/export_specs.py`. Docs: COMPATIBILITY, REPRODUCIBILITY, OBSERVATION_SCHEMA_V2,
+  ACTION_SCHEMA_V2, REWARD_DESIGN.
+
+### Changed
+- Engine version 2.4.0, native API version 2. `SimulationClient` says protocol 2 in `hello`; use
+  `protocol=1` for a 2.3.x server.
+- Trace float parsing reads values as double and rounds once (independent of the C++ library's
+  `operator>>(float&)`); GCC/Clang builds use `-ffp-contract=off`. Both target the macOS differences
+  seen in 2.3.0 and are **not verified on macOS**.
+- Submissions have a start cost and a short retry lockout (removes an attempt loop found in balance runs).
+- Player profile: new keys `ruleset=`, `commentary=`, `highlight=` written only when not default, so a
+  2.3.0 profile reads and writes back unchanged.
+
+### Not included / not verified
+- macOS wheels and any macOS run; CUDA execution (no NVIDIA GPU); human keyboard/gamepad playtesting.
+- Checkpoints in the release are small smoke examples, not competitive fighters.
+
 ## 2.3.0 - Live Agent Control & Parallel Simulation
 
 Everything runs locally on the user's computer; no hosted service, account, API key or paid resource
