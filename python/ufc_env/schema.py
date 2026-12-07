@@ -106,13 +106,24 @@ def action_space(version: int = ACTION_SCHEMA_VERSION) -> spaces.MultiDiscrete:
     if version != 1: raise ValueError("action schema must be 1 or 2")
     return spaces.MultiDiscrete(ACTION_NVECS)
 
+OBSERVATION_MODES = ("state", "rgb", "multimodal", "semantic")
+
+
 @dataclass(frozen=True)
 class AgentObservation:
-    """Private snapshot per agent. vector and to_dict expose identical normalized fields."""
+    """Private snapshot per agent. vector and to_dict expose identical normalized fields.
+
+    ``mode`` "state": ``vector``; "rgb": ``image`` only (``vector`` is empty, so no structured state leaks into
+    an image-only policy); "multimodal": ``vector`` and ``image`` of the same post-step state; "semantic":
+    ``text`` (and ``vector``, from which the text is built)."""
     vector: np.ndarray
     side: int
+    image: np.ndarray | None = None
+    text: str | None = None
+    mode: str = "state"
 
     def to_dict(self) -> dict[str, float]:
+        if self.vector.shape[0] == 0: raise ValueError("This observation has no structured state (rgb mode)")
         names = _NAMES2 if self.vector.shape[0] == len(_NAMES2) else _NAMES
         return dict(zip(names, map(float, self.vector)))
 

@@ -13,7 +13,9 @@ The license does NOT grant any rights to third-party material, including:
   * the names, nicknames, likenesses and publicity rights of real athletes referenced
     by the fighter roster and depicted by the character art;
   * bundled third-party components under their own licenses: raylib (zlib license),
-    Barlow fonts (SIL Open Font License, assets/fonts/OFL.txt).
+    Barlow fonts (SIL Open Font License, assets/fonts/OFL.txt), stb_image 2.30 by Sean
+    Barrett (extern/stb/stb_image.h; public domain or MIT, at the user's choice - the
+    license text is at the end of that file).
 
 This project is not affiliated with, sponsored or endorsed by the UFC, Zuffa, LLC,
 TKO Group Holdings or any athlete. Third-party references are used descriptively for

@@ -176,10 +176,12 @@ class SimulationClient:
                      controllers: tuple[str, str] = ("external", "external"), names: tuple[str, str] | None = None,
                      max_steps: int = 20000, record: bool = False, claim: tuple[bool, bool] | None = None,
                      reward_config: RewardConfig | AdvancedRewardConfig | None = None,
-                     ruleset: str = "legacy") -> "LiveMatch":
+                     ruleset: str = "legacy", render: bool = False) -> "LiveMatch":
+        """``render=True`` (protocol 2) keeps a server-side renderer for ``LiveMatch.frame()``."""
         schema_for_ruleset(ruleset)
         fields = {"fighter_a": fighter_a, "fighter_b": fighter_b, "rounds": rounds, "max_steps": max_steps,
                   "controllers": list(controllers), "record": record}
+        if render: fields["render"] = True
         if ruleset != "legacy": fields["ruleset"] = ruleset   # protocol-1 messages stay exactly as before
         if names is not None: fields["names"] = [str(n)[:64] for n in names]
         if claim is not None: fields["claim"] = [bool(c) for c in claim]
@@ -280,6 +282,21 @@ class LiveMatch:
         request = {"session": self.id, "step": self.step_index, "actions": payload}
         self._last_request = request
         return self._apply(self.client.request("step", timeout=timeout, **request))
+
+    def frame(self, width: int = 84, height: int = 84, *, camera: str = "arena", aspect: str = "crop",
+              hud: bool = False, markers: bool = True, background: bool = True) -> np.ndarray:
+        """The current state rendered by the server (session created with ``render=True``): uint8 (H, W, 3).
+        Read-only: fetching frames never advances the simulation. Width and height are 16..256."""
+        import base64
+        r = self.client.request("frame", session=self.id, width=width, height=height, camera=camera, aspect=aspect,
+                                hud=hud, markers=markers, background=background)
+        if r.get("encoding") != "rgb8-base64": raise RuntimeError("Unsupported frame encoding")
+        h, w, c = int(r["height"]), int(r["width"]), int(r["channels"])
+        data = base64.b64decode(r["data"], validate=True)
+        if (h, w, c) != (height, width, 3) or len(data) != h * w * c: raise RuntimeError("Frame size mismatch")
+        out = np.frombuffer(data, dtype=np.uint8).reshape(h, w, c).copy()
+        out.flags.writeable = False
+        return out
 
     def retry_last(self, *, timeout: float | None | str = "default") -> LiveTransition:
         """Resend the last step request after a lost response; the server never applies it twice."""

@@ -11,6 +11,7 @@ from .actions import to_native
 from .schema import (ACTION_NVECS, ACTION_NVECS_V2, CONTROL_DT, AgentObservation, encode_observation,
                      schema_for_ruleset)
 from .rewards import AdvancedRewardConfig, RewardConfig
+from .schema import OBSERVATION_MODES, observation_space as _obs_space
 
 class AgentFailure(RuntimeError):
     """A failed episode, distinct from a natural result or budget truncation."""
@@ -27,9 +28,23 @@ class MatchSession:
     """Own one isolated native match. Do not access one session concurrently from threads."""
     def __init__(self, fighter_a: int = 0, fighter_b: int = 1, rounds: int = 3,
                  agents: tuple[Any, Any] = (None, None), max_steps: int = 20000,
-                 reward_config: RewardConfig | AdvancedRewardConfig | None = None, ruleset: str = "legacy"):
+                 reward_config: RewardConfig | AdvancedRewardConfig | None = None, ruleset: str = "legacy",
+                 observation_mode: str = "state", visual_config=None, perturbation=None):
         """``ruleset`` "legacy" (default: the v2.3.0 rules, observation/action schema 1) or "advanced"
-        (ruleset advanced-1, observation/action schema 2, default reward ``reward_v2`` terminal-only)."""
+        (ruleset advanced-1, observation/action schema 2, default reward ``reward_v2`` terminal-only).
+
+        ``observation_mode``: "state" (default), "rgb", "multimodal" or "semantic" (docs/VISUAL_OBSERVATIONS.md);
+        ``visual_config``: a ``VisualConfig`` for the image modes; ``perturbation``: a ``PerturbationConfig``
+        applied in the observation layer only (docs/ROBUSTNESS.md)."""
+        if observation_mode not in OBSERVATION_MODES: raise ValueError(f"observation_mode must be one of {OBSERVATION_MODES}")
+        self.observation_mode = observation_mode
+        from .visual import VisualConfig
+        from .perturb import PerturbationConfig
+        if visual_config is not None and not isinstance(visual_config, VisualConfig): raise TypeError("visual_config must be a VisualConfig")
+        if perturbation is not None and not isinstance(perturbation, PerturbationConfig): raise TypeError("perturbation must be a PerturbationConfig")
+        self.visual_config = (visual_config or VisualConfig()) if observation_mode in ("rgb", "multimodal") else None
+        self.perturbation = perturbation if perturbation is not None and not perturbation.clean else None
+        self.renderer = None; self.frames = None
         if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps <= 0:
             raise ValueError("max_steps must be a positive integer")
         self.schema = schema_for_ruleset(ruleset)
@@ -61,6 +76,7 @@ class MatchSession:
                       "environment_stream": int(streams[0].generate_state(1, dtype=np.uint64)[0])}
         self.raw = self.native.reset(self.seeds["native"])
         self.steps = 0; self.category = "running"; self.error = ""; self.closed = False
+        self._start_observation_layer(root)
         self.latencies: list[list[float]] = [[], []]
         self.returns = [0.0, 0.0]
         self.stats = [self.native.stats(i) for i in range(2)]
@@ -70,14 +86,59 @@ class MatchSession:
                     if getattr(agent, "privileged", False): agent.bind_env(self.native, i, self.fighters[i])
                     agent.reset(policy_seeds[i], {"side": i, "fighters": self.fighters, "seeds": deepcopy(self.seeds),
                                                   "ruleset": self.ruleset, "observation_schema": self.schema,
-                                                  "action_schema": self.schema})
+                                                  "action_schema": self.schema, "observation_mode": self.observation_mode})
         except Exception as exc:
             self._fail(exc)
         return self.observations()
 
-    def observations(self) -> tuple[AgentObservation, AgentObservation]:
+    def _start_observation_layer(self, root: int) -> None:
+        """Renderer, frame stacks and perturbation streams for a new episode (only what the mode needs)."""
+        self.state_perturbers = self.frame_perturbers = None
+        if self.perturbation is not None:
+            from .perturb import FramePerturber, StatePerturber
+            low = _obs_space(self.schema).low
+            self.state_perturbers = [StatePerturber(self.perturbation, low, root, i) for i in range(2)]
+            self.frame_perturbers = [FramePerturber(self.perturbation, root, i) for i in range(2)]
+        if self.visual_config is not None:
+            from .visual import FrameSource
+            if self.renderer is None:
+                self.frames = [FrameSource(self.visual_config, 0), None]
+                self.renderer = self.frames[0].renderer
+                self.frames[1] = FrameSource(self.visual_config, 1, renderer=self.renderer)
+            self.renderer.reset(self.native)
+            for i, f in enumerate(self.frames):
+                f.reset(self.native, reset_renderer=False)
+                if self.frame_perturbers: f.push(self.frame_perturbers[i](f.frames[-1]))
+        self._obs = self._build_observations()
+
+    def _after_step_observation_layer(self) -> None:
+        if self.visual_config is not None:
+            self.renderer.advance(self.native)
+            for i, f in enumerate(self.frames):
+                if f.after_step(self.native) and self.frame_perturbers: f.push(self.frame_perturbers[i](f.frames[-1]))
+        self._obs = self._build_observations()
+
+    def _build_observations(self) -> tuple[AgentObservation, AgentObservation]:
         data = self.raw.to_dict()
-        return tuple(encode_observation(data, i, self.fighters, self.schema) for i in range(2))
+        mode = self.observation_mode
+        out = []
+        for i in range(2):
+            obs = encode_observation(data, i, self.fighters, self.schema)
+            if mode == "state" and self.state_perturbers is None:
+                out.append(obs); continue
+            vector = self.state_perturbers[i](obs.vector) if self.state_perturbers else obs.vector
+            image = self.frames[i].observation() if mode in ("rgb", "multimodal") else None
+            text = None
+            if mode == "semantic":
+                from .semantic import describe
+                text = describe(AgentObservation(vector, i))
+            if mode == "rgb":
+                vector = np.zeros(0, dtype=np.float32); vector.flags.writeable = False
+            out.append(AgentObservation(vector, i, image=image, text=text, mode=mode))
+        return tuple(out)
+
+    def observations(self) -> tuple[AgentObservation, AgentObservation]:
+        return self._obs
 
     def action_mask(self, side: int) -> np.ndarray:
         """Public, advisory availability mask for the training action vector of ``side``.
@@ -120,6 +181,7 @@ class MatchSession:
             adv_before = previous.to_dict().get("advanced") if self.schema == 2 else None
             result = self.native.step(*commands)
             self.raw = result.observation; self.steps += 1
+            self._after_step_observation_layer()
             new_stats = [self.native.stats(i) for i in range(2)]
             terminated = bool(result.done)
             truncated = self.steps >= self.max_steps and not terminated

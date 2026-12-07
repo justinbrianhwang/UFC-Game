@@ -1,5 +1,7 @@
 #include <pybind11/pybind11.h>
+#include <pybind11/numpy.h>
 #include <pybind11/stl.h>
+#include "SceneRenderer.h"
 #include "FightEnv.h"
 #include "ReplayTrace.h"
 #include "NativeController.h"
@@ -7,6 +9,7 @@
 #include "Version.h"
 #include "LiveServer.h"
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 namespace py = pybind11;
 
@@ -391,6 +394,45 @@ PYBIND11_MODULE(_core, m) {
     }, py::arg("fighter_a"),py::arg("fighter_b"),py::arg("difficulty_a"),py::arg("difficulty_b"),py::arg("seed"),
        py::arg("adaptive")=false,py::arg("rounds")=3,py::arg("max_seconds")=900.0f);
 
+    // headless RGB rendering of a FightEnv with the game's scene/figure code (docs/VISUAL_OBSERVATIONS.md)
+    py::class_<SceneRenderer>(m, "Renderer")
+        .def(py::init([](const std::string& assetsDir) {
+            return std::make_unique<SceneRenderer>(assetsDir.empty() ? nullptr : ImageLibrary::shared(assetsDir));
+        }), py::arg("assets_dir") = "")
+        .def("reset", [](SceneRenderer& r, const FightEnv& e) { r.reset(e.match()); }, py::arg("env"))
+        .def("advance", [](SceneRenderer& r, const FightEnv& e, float dt) { r.advance(e.match(), dt); },
+             py::arg("env"), py::arg("dt") = 1.0f / 60.0f)
+        .def("render", [](const SceneRenderer& r, const FightEnv& e, int width, int height, const std::string& camera,
+                          const std::string& aspect, bool background, bool hud, bool markers, bool mirror) {
+            if (width < 8 || height < 8 || width > 1920 || height > 1080) throw std::invalid_argument("width/height must be 8..1920 x 8..1080");
+            RenderOptions o;
+            if (camera == "broadcast") o.camera = RenderOptions::Camera::Broadcast;
+            else if (camera != "arena") throw std::invalid_argument("camera must be 'arena' or 'broadcast'");
+            if (aspect == "pad") o.aspect = RenderOptions::Aspect::Pad;
+            else if (aspect == "stretch") o.aspect = RenderOptions::Aspect::Stretch;
+            else if (aspect != "crop") throw std::invalid_argument("aspect must be 'crop', 'pad' or 'stretch'");
+            o.background = background; o.hud = hud; o.markers = markers;
+            std::vector<unsigned char> rgb;
+            {
+                py::gil_scoped_release release;
+                rgb = r.renderRGB(e.match(), width, height, o);
+                if (mirror)   // ego view for an observer facing left: horizontal flip of the finished image
+                    for (int y = 0; y < height; ++y)
+                        for (int x = 0; x < width / 2; ++x)
+                            for (int c = 0; c < 3; ++c)
+                                std::swap(rgb[(static_cast<std::size_t>(y) * width + x) * 3 + c],
+                                          rgb[(static_cast<std::size_t>(y) * width + (width - 1 - x)) * 3 + c]);
+            }
+            py::array_t<unsigned char> out({height, width, 3});
+            std::memcpy(out.mutable_data(), rgb.data(), rgb.size());
+            return out;
+        }, py::arg("env"), py::arg("width"), py::arg("height"), py::arg("camera") = "arena", py::arg("aspect") = "crop",
+           py::arg("background") = true, py::arg("hud") = false, py::arg("markers") = true, py::arg("mirror") = false)
+        .def("sprite_names", [](const SceneRenderer& r) {
+            return py::make_tuple(r.animations()[0].spriteName(), r.animations()[1].spriteName());
+        });
+    m.def("valid_asset_key", &ImageLibrary::validKey);
+
     // local live-simulation server (docs/PROTOCOL.md); poll() releases the GIL while waiting
     m.attr("LIVE_PROTOCOL_VERSION") = kLiveProtocolVersion;
     m.attr("LIVE_MAX_MESSAGE_BYTES") = static_cast<int>(kLiveMaxMessageBytes);
@@ -401,7 +443,9 @@ PYBIND11_MODULE(_core, m) {
         .def_readwrite("max_connections", &LiveOptions::maxConnections)
         .def_readwrite("handshake_timeout", &LiveOptions::handshakeTimeout)
         .def_readwrite("reattach_timeout", &LiveOptions::reattachTimeout)
-        .def_readwrite("action_timeout", &LiveOptions::actionTimeout);
+        .def_readwrite("action_timeout", &LiveOptions::actionTimeout)
+        .def_readwrite("assets_dir", &LiveOptions::assetsDir);
+    m.attr("LIVE_MAX_FRAME_SIDE") = kLiveMaxFrameSide;
     py::class_<LiveServer>(m, "LiveServer")
         .def(py::init<const std::string&, int, LiveOptions>(), py::arg("host") = "127.0.0.1", py::arg("port") = 8765,
              py::arg("options") = LiveOptions())

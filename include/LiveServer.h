@@ -1,4 +1,5 @@
 #pragma once
+#include "SceneRenderer.h"
 #include "FightEnv.h"
 #include "MiniJson.h"
 #include "NativeController.h"
@@ -25,6 +26,7 @@ inline constexpr int kLiveMinProtocolVersion = 1;
 inline constexpr std::size_t kLiveMaxMessageBytes = 64 * 1024;
 inline constexpr int kLiveMaxConnections = 32;   // upper bound for LiveOptions::maxConnections
 inline constexpr int kLiveMaxSessions = 64;      // upper bound for LiveOptions::maxSessions
+inline constexpr int kLiveMaxFrameSide = 256;    // frame requests: width and height 16..256 (RGB8, base64)
 
 struct LiveOptions {
     std::string traceDir;               // where recorded traces are written ("" = recording disabled)
@@ -33,6 +35,7 @@ struct LiveOptions {
     double handshakeTimeout = 10.0;     // seconds to send "hello" after connecting
     double reattachTimeout = 120.0;     // a session whose controller disconnected fails after this
     double actionTimeout = 0.0;         // > 0: a started step with missing actions fails after this
+    std::string assetsDir;              // game assets for rendered frames ("" = procedural art)
 };
 
 struct LiveController {
@@ -58,6 +61,7 @@ struct LiveSession {
     std::array<int, 2> sideConn{-1, -1};
     std::array<bool, 2> ownerClaims{false, false};   // external sides the creator claimed (owner reattach)
     std::unique_ptr<FightEnv> env;
+    std::unique_ptr<SceneRenderer> renderer;   // only for sessions created with "render": true
     std::array<std::unique_ptr<NativeController>, 2> natives;
     std::string category = "created";   // created | running | natural | truncated | failed | closed
     std::string failure;

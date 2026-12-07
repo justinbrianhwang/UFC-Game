@@ -25,6 +25,32 @@ from .rewards import RewardConfig, reward_from_dict
 from .schema import SDK_VERSION, OBSERVATION_SCHEMA_VERSION, ACTION_SCHEMA_VERSION, CONTROL_DT, ROSTER, RULESETS, schema_for_ruleset
 
 
+def observation_settings(config: dict):
+    """(observation_mode, VisualConfig or None, PerturbationConfig or None) of a configuration."""
+    from .perturb import PerturbationConfig
+    from .visual import VisualConfig
+    mode = config.get('observation_mode', 'state')
+    visual = config.get('visual'); perturbation = config.get('perturbation')
+    if visual is not None and not isinstance(visual, dict): raise ValueError('visual must be a table')
+    if perturbation is not None and not isinstance(perturbation, dict): raise ValueError('perturbation must be a table')
+    if visual is not None and 'assets_dir' in visual: raise ValueError('set assets with UFC_ASSETS_DIR, not in the configuration')
+    v = VisualConfig(**visual) if visual is not None else (VisualConfig() if mode in ('rgb', 'multimodal') else None)
+    p = PerturbationConfig(**perturbation) if perturbation is not None else None
+    if p is not None and p.clean: p = None
+    return mode, v, p
+
+
+def _observation_manifest(config: dict) -> dict:
+    mode, visual, perturbation = observation_settings(config)
+    out = {'observation_mode': 'ego_structured_float32' if mode == 'state' else mode}
+    if visual is not None:
+        from .visual import find_assets
+        out['visual'] = visual.spec()
+        out['visual']['assets'] = 'game assets (sprites, arena image)' if find_assets(None) else 'procedural fallback art'
+    if perturbation is not None: out['perturbation'] = perturbation.to_dict()
+    return out
+
+
 def config_ruleset(config: dict) -> str:
     """The configuration's ruleset: "legacy" (default, the v2.3.0 rules) or "advanced"."""
     ruleset = config.get('ruleset', 'legacy')
@@ -146,6 +172,11 @@ def gameplay_identity(config: dict, job: dict, *, file_hashes: dict[str, str] | 
                 'reward': reward_from_dict(config.get('reward'), ruleset).to_dict()}
     # Only advanced configurations carry the key, so every Legacy identity is unchanged.
     if ruleset != 'legacy': identity['ruleset'] = f"{ruleset}-{_core.ADVANCED_RULESET_VERSION}"
+    # What the policies observe changes what they do: part of the identity when not the default.
+    mode, visual, perturbation = observation_settings(config)
+    if mode != 'state': identity['observation_mode'] = mode
+    if visual is not None: identity['visual'] = visual.to_dict()
+    if perturbation is not None: identity['perturbation'] = perturbation.to_dict()
     return hashlib.sha256(_json(identity).encode('utf-8')).hexdigest()
 
 
@@ -162,6 +193,7 @@ def schedule_with_report(config: dict) -> tuple[list[dict], list[dict]]:
     if isinstance(rounds,bool) or not isinstance(rounds,int) or not 1<=rounds<=5: raise ValueError('rounds must be 1..5')
     if isinstance(cap,bool) or not isinstance(cap,int) or cap<=0: raise ValueError('max_steps must be positive')
     reward_from_dict(config.get('reward'), config_ruleset(config))
+    observation_settings(config)
     seeds=config.get('seeds',[0])
     if not isinstance(seeds,list) or not seeds or any(isinstance(s,bool) or not isinstance(s,int) or not 0<=s<2**64 for s in seeds):
         raise ValueError('seeds must be a nonempty uint64 list')
@@ -272,9 +304,11 @@ def play_match(config: dict, job: dict, out: Path, record_trace: bool | None = N
         for label,i in (('a',0),('b',1)):
             side=job[f'{label}_side']; side_agents[side]=agents[i]; fighters[side]=job[f'fighter_{label}']; policy[side]=job[f'policy_seed_{label}']
         ruleset=config_ruleset(config)
+        mode,visual,perturbation=observation_settings(config)
         session=MatchSession(*fighters,rounds=config.get('rounds',3),agents=tuple(side_agents),
                              max_steps=config.get('max_steps',20000),
-                             reward_config=reward_from_dict(config.get('reward'),ruleset),ruleset=ruleset)
+                             reward_config=reward_from_dict(config.get('reward'),ruleset),ruleset=ruleset,
+                             observation_mode=mode,visual_config=visual,perturbation=perturbation)
         session.reset(job['root_seed'],policy_seeds=tuple(policy))
         if record_trace is None:            # direct calls; run_evaluation passes the resolved selection
             traces=config.get('record_traces','none')
@@ -591,7 +625,7 @@ def run_evaluation(config: dict, out: str | Path, *, config_source: str | None =
               'versions':{'python':platform.python_version(),'numpy':np.__version__,'torch':_version('torch'),
                           'stable_baselines3':_version('stable-baselines3'),'gymnasium':_version('gymnasium'),'pettingzoo':_version('pettingzoo')},
               'os':platform.platform(),'cpu':platform.processor(),'logical_cpus':os.cpu_count(),'workers':workers,
-              'control_dt':CONTROL_DT,'observation_mode':'ego_structured_float32',
+              'control_dt':CONTROL_DT,**_observation_manifest(config),
               'mastery_bonus':[0,0],'agents':identities,'seed_convention':SEED_CONVENTION,'schedule':jobs,
               'duplicate_policy':config.get('duplicates','drop'),
               'duplicate_gameplay':{'count':len(duplicates),'entries':duplicates,

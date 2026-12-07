@@ -1,6 +1,7 @@
 #pragma once
 #include "AnimationController.h"
 #include "Fighter.h"
+#include "RaylibCanvas.h"
 #include "raylib.h"
 #include <string>
 #include <unordered_map>
@@ -33,14 +34,10 @@ public:
     const Texture2D* portrait(const FighterProfile& p);
     bool hasPhoto(const FighterProfile& p);
 
-private:
-    const Texture2D* sprite(const FighterProfile& p, std::string name);
-    bool hasSprites(const FighterProfile& p);
-    bool drawSprite(const Fighter& f, const AnimationController& anim, float x, float y,
-                    float scale, float flash);
-    void drawSpriteTex(const Texture2D& t, float x, float y, int facing, float scale, float flash,
-                       float alpha, float squash);
+    RaylibCanvas& canvas() { return canvas_; }
 
+private:
     ResourceManager& res_;
+    mutable RaylibCanvas canvas_;
     std::unordered_map<std::string, Texture2D> generated_;
 };

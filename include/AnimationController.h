@@ -1,22 +1,22 @@
 #pragma once
 #include "Fighter.h"
-#include "raylib.h"
+#include "Canvas.h"
 #include <string>
 
 // A 2D skeleton pose in fighter-local space: origin = between the feet on the floor,
 // +x = the direction the fighter faces, +y = down. Limbs are solved with 2-bone IK.
 struct Pose {
-    Vector2 hip{-5, -158};
+    Vec2 hip{-5, -158};
     float torsoLean = 8.0f;        // degrees, + leans forward
     float headTilt = 0.0f;         // degrees
-    Vector2 leadHand{42, -22};     // relative to the lead shoulder
-    Vector2 rearHand{30, -30};     // relative to the rear shoulder
-    Vector2 leadFoot{38, 0};       // relative to origin
-    Vector2 rearFoot{-48, 0};
+    Vec2 leadHand{42, -22};     // relative to the lead shoulder
+    Vec2 rearHand{30, -30};     // relative to the rear shoulder
+    Vec2 leadFoot{38, 0};       // relative to origin
+    Vec2 rearFoot{-48, 0};
     float leadElbowUp = 0.0f;      // 1 = elbow bends upward (hook), 0 = downward
     float rearElbowUp = 0.0f;
     float bodyRotation = 0.0f;     // degrees; whole-body rotation around the hip (knockdown)
-    Vector2 offset{0, 0};          // translation applied after the rotation
+    Vec2 offset{0, 0};          // translation applied after the rotation
 
     static Pose lerp(const Pose& a, const Pose& b, float t);
 };

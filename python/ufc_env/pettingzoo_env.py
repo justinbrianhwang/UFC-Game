@@ -6,21 +6,24 @@ import numpy as np
 from pettingzoo import ParallelEnv
 from .core import MatchSession
 from .schema import action_space, observation_space, schema_for_ruleset
+from .gym_env import observation_space_for, observation_value
 
 class UFCParallelEnv(ParallelEnv):
     metadata = {"name": "ufc_v1", "render_modes": [], "is_parallelizable": True}
     possible_agents = ["fighter_0", "fighter_1"]
 
     def __init__(self, fighter_a=0, fighter_b=1, rounds=3, max_steps=20000, reward_config=None, render_mode=None,
-                 ruleset="legacy"):
+                 ruleset="legacy", observation_mode="state", visual_config=None, perturbation=None):
         if render_mode is not None: raise ValueError("Watch recorded traces with ufc-watch")
         self.render_mode = render_mode
         self.session = MatchSession(fighter_a, fighter_b, rounds, max_steps=max_steps, reward_config=reward_config,
-                                    ruleset=ruleset)
+                                    ruleset=ruleset, observation_mode=observation_mode, visual_config=visual_config,
+                                    perturbation=perturbation)
         schema = schema_for_ruleset(ruleset)
         self.agents = []
         self._np_random = None          # per-instance episode-seed generator, see reset()
-        self.observation_spaces = {a: observation_space(schema) for a in self.possible_agents}
+        self.observation_spaces = {a: observation_space_for(observation_mode, schema, self.session.visual_config)
+                                   for a in self.possible_agents}
         self.action_spaces = {a: action_space(schema) for a in self.possible_agents}
 
     def observation_space(self, agent): return self.observation_spaces[agent]
@@ -52,7 +55,8 @@ class UFCParallelEnv(ParallelEnv):
         self.agents = self.possible_agents.copy()
         for i, a in enumerate(self.agents): self.action_spaces[a].seed(self.session.seeds["policies"][i])
         seeds = deepcopy(self.session.seeds); seeds["episode_seed_source"] = source
-        return ({a: obs[i].vector.copy() for i, a in enumerate(self.agents)},
+        mode = self.session.observation_mode
+        return ({a: observation_value(obs[i], mode) for i, a in enumerate(self.agents)},
                 {a: {"seeds": deepcopy(seeds)} for a in self.agents})
 
     def step(self, actions):
@@ -66,7 +70,8 @@ class UFCParallelEnv(ParallelEnv):
             raise
         agents = self.agents.copy()
         if t.terminated or t.truncated: self.agents = []
-        return ({a: t.observations[i].vector.copy() for i, a in enumerate(agents)},
+        mode = self.session.observation_mode
+        return ({a: observation_value(t.observations[i], mode) for i, a in enumerate(agents)},
                 {a: t.rewards[i] for i, a in enumerate(agents)},
                 {a: t.terminated for a in agents}, {a: t.truncated for a in agents},
                 {a: deepcopy(t.info) for a in agents})

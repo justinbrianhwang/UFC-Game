@@ -183,6 +183,18 @@ json::Value grapplingJson(const GrapplingStats& g) {
     f("max_submission_progress", g.maxSubmissionProgress); i("rejected_actions", g.rejectedActions);
     return d;
 }
+std::string base64(const std::vector<unsigned char>& data) {
+    static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((data.size() + 2) / 3 * 4);
+    for (std::size_t i = 0; i < data.size(); i += 3) {
+        const unsigned v = (data[i] << 16) | ((i + 1 < data.size() ? data[i + 1] : 0) << 8) | (i + 2 < data.size() ? data[i + 2] : 0);
+        out += t[(v >> 18) & 63]; out += t[(v >> 12) & 63];
+        out += i + 1 < data.size() ? t[(v >> 6) & 63] : '=';
+        out += i + 2 < data.size() ? t[v & 63] : '=';
+    }
+    return out;
+}
 json::Value LiveProtocol::observationJson(const Observation& o) {
     json::Value d = json::Value::object(), fighters = json::Value::array();
     for (const auto& f : o.fighters) fighters.push(fighterJson(f));
@@ -316,7 +328,7 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
                                    std::vector<LiveOutgoing>& out, bool& deferred, bool& closeAfter) {
     json::Value body = json::Value::object();
     static const char* known[] = {"hello", "ping", "sessions", "create", "attach", "observe", "step", "reset",
-                                  "pause", "resume", "save_trace", "close"};
+                                  "pause", "resume", "save_trace", "close", "frame"};
     bool isKnown = false;
     for (const char* k : known) isKnown |= op == k;
     if (!isKnown) reject("unknown_op", "Unknown operation: " + op);
@@ -383,6 +395,10 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
             else if (name != "legacy") reject("bad_request", "ruleset must be \"legacy\" or \"advanced\"");
         }
         s->protocol = conns_[conn].protocol;
+        if (const json::Value* r = req.find("render"); r && !r->isNull() && r->asBool()) {
+            if (conns_[conn].protocol < 2) reject("protocol_required", "rendered frames need protocol 2");
+            s->renderer = std::make_unique<SceneRenderer>(options_.assetsDir.empty() ? nullptr : ImageLibrary::shared(options_.assetsDir));
+        }
         if (s->record && options_.traceDir.empty()) reject("recording_disabled", "Start the server with a trace directory to record");
         if (!s->controllers[0].external && !s->controllers[1].external)
             reject("bad_request", "At least one controller must be \"external\" (a client advances the match)");
@@ -435,6 +451,30 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
         if (complete) s.detachedSince = -1;
         body.set("session", json::Value::string(s.id)); body.set("sides", sides);
         body.set("summary", sessionSummary(s, now));
+        return body;
+    }
+    if (op == "frame") {
+        // Read-only: any connection that may see the session can fetch the current frame; never advances time.
+        if (!s.renderer) reject("frames_disabled", "Create the session with \"render\": true to fetch frames");
+        if (s.category == "created") reject("not_reset", "Reset the session before fetching frames");
+        const int w = static_cast<int>(intField(req, "width", 84, 16, kLiveMaxFrameSide));
+        const int h = static_cast<int>(intField(req, "height", 84, 16, kLiveMaxFrameSide));
+        RenderOptions o;
+        const std::string camera = shortString(req.find("camera"), "camera");
+        if (camera == "broadcast") o.camera = RenderOptions::Camera::Broadcast;
+        else if (!camera.empty() && camera != "arena") reject("bad_request", "camera must be \"arena\" or \"broadcast\"");
+        const std::string aspect = shortString(req.find("aspect"), "aspect");
+        if (aspect == "pad") o.aspect = RenderOptions::Aspect::Pad;
+        else if (aspect == "stretch") o.aspect = RenderOptions::Aspect::Stretch;
+        else if (!aspect.empty() && aspect != "crop") reject("bad_request", "aspect must be \"crop\", \"pad\" or \"stretch\"");
+        if (const json::Value* v = req.find("hud"); v && !v->isNull()) o.hud = v->asBool();
+        if (const json::Value* v = req.find("markers"); v && !v->isNull()) o.markers = v->asBool();
+        if (const json::Value* v = req.find("background"); v && !v->isNull()) o.background = v->asBool();
+        const std::vector<unsigned char> rgb = s.renderer->renderRGB(s.env->match(), w, h, o);
+        body.set("session", json::Value::string(s.id)); body.set("step", json::Value::integer(s.step));
+        body.set("width", json::Value::integer(w)); body.set("height", json::Value::integer(h));
+        body.set("channels", json::Value::integer(3)); body.set("encoding", json::Value::string("rgb8-base64"));
+        body.set("data", json::Value::string(base64(rgb)));
         return body;
     }
     if (op == "observe") {
@@ -539,6 +579,7 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
             meta.set("ruleset", json::Value::string(toString(s.ruleset)));
             s.env->startRecording(s.id + "-e" + std::to_string(s.episode), meta.dump());
         }
+        if (s.renderer) s.renderer->reset(s.env->match());
         s.category = "running"; s.failure.clear(); s.step = 0; s.lastTransition.clear(); s.lastCanonical = {};
         s.traceFile.clear(); s.stepStartedAt = -1; s.lastStepAt = now; s.waitingSince = now;
         s.viewerEvents.clear(); ++s.viewerSerial; lastActive_ = s.id;
@@ -621,6 +662,7 @@ void LiveProtocol::advance(LiveSession& s, double now, std::vector<LiveOutgoing>
     // native controllers read the same pre-action state the external clients observed
     for (int i = 0; i < 2; ++i) applied[i] = s.controllers[i].external ? s.pending[i]->command : s.natives[i]->act(*s.env, i);
     const StepResult r = s.env->step(applied[0], applied[1], 1.0f / 60.0f);
+    if (s.renderer) s.renderer->advance(s.env->match(), 1.0f / 60.0f);   // cosmetic state only
     ++s.step;
     if (r.done) s.category = "natural";
     else if (s.step >= s.maxSteps) s.category = "truncated";

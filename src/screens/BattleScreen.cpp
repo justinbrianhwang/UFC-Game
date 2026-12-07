@@ -1,4 +1,5 @@
 #include "BattleScreen.h"
+#include "SceneRenderer.h"
 #include "Game.h"
 #include "LiveServer.h"
 #include "CornerAdvisor.h"
@@ -548,20 +549,10 @@ void BattleScreen::drawWorld() {
     BeginMode2D(cam);
     game_.art().drawArena(time_, {0, 0});
 
-    // draw the defender first so the attacker's limbs overlap the opponent
-    int first = 0, second = 1;
-    if (match_->fighter(0).getState() == FighterState::Attacking &&
-        match_->fighter(1).getState() != FighterState::Attacking) {
-        first = 1;
-        second = 0;
-    }
-    for (int i : {first, second}) {
+    // shadows and fighters (defender first): shared with the SDK's RGB observations (SceneRenderer)
+    scene::drawFighters(game_.renderer().canvas(), *match_, anim_.data());
+    for (int i : {0, 1}) {
         const Fighter& f = match_->fighter(i);
-        game_.renderer().drawShadow(f.getX(), kFloorY + 4, 1.0f);
-    }
-    for (int i : {first, second}) {
-        const Fighter& f = match_->fighter(i);
-        game_.renderer().draw(f, anim_[i], f.getX(), kFloorY);
         // corner marker above the head
         if (!f.isDown()) {
             float hx = f.getX(), hy = kFloorY - kFighterHeight - 46;

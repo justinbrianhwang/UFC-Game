@@ -3,7 +3,7 @@
 #include <cmath>
 
 namespace {
-Vector2 lerpV(Vector2 a, Vector2 b, float t) { return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t}; }
+Vec2 lerpV(Vec2 a, Vec2 b, float t) { return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t}; }
 float lerpF(float a, float b, float t) { return a + (b - a) * t; }
 float easeOut(float t) { return 1.0f - (1.0f - t) * (1.0f - t); }
 float easeInOut(float t) { return t * t * (3.0f - 2.0f * t); }

@@ -14,9 +14,12 @@ from .client import DEFAULT_PORT
 
 
 def make_options(trace_dir: str | None = None, *, max_sessions: int = 16, max_connections: int = 16,
-                 reattach_timeout: float = 120.0, action_timeout: float = 0.0) -> _core.LiveOptions:
+                 reattach_timeout: float = 120.0, action_timeout: float = 0.0,
+                 assets_dir: str | None = None) -> _core.LiveOptions:
+    from .visual import find_assets
     options = _core.LiveOptions()
     options.trace_dir = trace_dir or ""
+    options.assets_dir = find_assets(assets_dir) or ""
     options.max_sessions = max_sessions
     options.max_connections = max_connections
     options.reattach_timeout = reattach_timeout
@@ -62,11 +65,13 @@ def main(argv=None) -> int:
                         help="seconds a session waits for a disconnected controller before it fails")
     parser.add_argument("--action-timeout", type=float, default=0.0,
                         help="if > 0, a step whose actions are incomplete for this long fails the session")
+    parser.add_argument("--assets", default=None,
+                        help="game assets/ directory for rendered frames (default: UFC_ASSETS_DIR or a checkout)")
     args = parser.parse_args(argv)
     try:
         server = _core.LiveServer(args.host, args.port, make_options(
             args.trace_dir, max_sessions=args.max_sessions, max_connections=args.max_connections,
-            reattach_timeout=args.reattach_timeout, action_timeout=args.action_timeout))
+            reattach_timeout=args.reattach_timeout, action_timeout=args.action_timeout, assets_dir=args.assets))
     except (ValueError, RuntimeError) as exc:
         print(f"ufc-server: {exc}", file=sys.stderr)
         return 2

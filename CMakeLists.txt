@@ -58,6 +58,10 @@ file(GLOB CORE_SOURCES CONFIGURE_DEPENDS
     src/Match.cpp
     src/MatchAdvanced.cpp
     src/AdvancedAI.cpp
+    src/AnimationController.cpp
+    src/FigureArt.cpp
+    src/SoftwareCanvas.cpp
+    src/SceneRenderer.cpp
     src/RoundManager.cpp
     src/FightStatistics.cpp
     src/SimpleControls.cpp
@@ -116,7 +120,7 @@ file(GLOB APP_SOURCES CONFIGURE_DEPENDS
     src/InputManager.cpp
     src/ResourceManager.cpp
     src/AudioManager.cpp
-    src/AnimationController.cpp
+    src/RaylibCanvas.cpp
     src/FighterRenderer.cpp
     src/SceneArt.cpp
     src/UI.cpp
