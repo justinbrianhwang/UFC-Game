@@ -23,7 +23,7 @@ id as a path (found by the manylinux tests); music files without the author's ac
 | Artifact | Built on | From | Toolchain |
 |---|---|---|---|
 | `ufc_env-2.3.0.tar.gz` (sdist) | Windows | `89e153d` | scikit-build-core 1.1.2 via the in-tree backend |
-| wheels cp311 / cp312 / cp313 `win_amd64` | Windows, cibuildwheel 4.3.5 | the sdist | MSVC 19.50 (toolset 14.50); CPython 3.11.9 / 3.12.10 / 3.13.17 (nuget) |
+| wheels cp311 / cp312 / cp313 `win_amd64` | Windows, cibuildwheel 4.3.5 (`delvewheel repair` bundles `msvcp140.dll`) | the sdist | MSVC 19.50 (toolset 14.50); CPython 3.11.9 / 3.12.10 / 3.13.17 (nuget). Afterwards the `DELVEWHEEL` diagnostic file (it contained local build paths with the user name) was removed with `wheel unpack` / `wheel pack`; all other files byte-identical; the resulting wheels were re-tested (below) |
 | wheels cp311 / cp312 / cp313 `manylinux_2_27_x86_64.manylinux_2_28_x86_64` | official `quay.io/pypa/manylinux_2_28_x86_64` image (digest `sha256:e0adf185...`), cibuildwheel 4.3.5 in Docker | the sdist | GCC 14.2.1 (gcc-toolset-14), `auditwheel repair --plat manylinux_2_28_x86_64` |
 | game `UFC_Championship.exe`, `trace_verify.exe` | Windows, fresh build directory | `git archive 89e153d` | MSVC 19.50, static runtime |
 | Ubuntu game package | WSL2 Ubuntu 24.04 | `git archive 89e153d` + raylib 5.5 source | built by `run.sh` from a fresh extract, GCC 13.3 |
@@ -44,6 +44,7 @@ runners, never run).
 | pytest via cibuildwheel (`-m "not train" -W error`, fresh venv per wheel, tests of the unpacked sdist) | each of the 6 wheels: Windows cp311/312/313, manylinux cp311/312/313 (in the image) | 124 passed, 2 skipped (needs torch; needs `examples/`), 1 deselected - each |
 | pytest, wheel installed in a fresh venv, **container without any network** (`docker run --network none`), AlmaLinux 8.10 / glibc 2.28 (the manylinux image's own CPython) | manylinux cp311 / cp312 / cp313 | 125 passed, 1 skipped (needs torch), 5 deselected - each |
 | same suite, fresh venvs | Ubuntu 24.04 (WSL2), Python 3.11 / 3.12, manylinux wheels | 125 passed, 1 skipped, 5 deselected - each |
+| same suite, fresh venvs, the released Windows wheels (after removing the `DELVEWHEEL` file) | Windows, Python 3.11.6 / 3.12.10 / 3.13.17 | 125 passed, 1 skipped, 5 deselected - each |
 | full suite with SB3 training | Windows, Python 3.11.6, torch 2.15.0 CPU, SB3 2.9.2, final cp311 wheel (fresh venv); `UFC_TRACE_VERIFY` set | 131 passed |
 | full suite with SB3 training | Ubuntu 24.04, Python 3.12.3, torch 2.15.0 CPU, SB3 2.9.2, final manylinux cp312 wheel | 131 passed |
 

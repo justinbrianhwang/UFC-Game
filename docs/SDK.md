@@ -54,7 +54,12 @@ the extension links only the C/C++ runtime (`libstdc++`, `libgcc_s`, `libm`, `li
 dependency. The plain `linux_x86_64` wheels of the 2.3.0 release candidate (built on Ubuntu 24.04,
 glibc 2.39) are not part of the release.
 
-The Windows wheels link the Microsoft C++ runtime dynamically (`/MD`), which is installed with Python.
+The Windows wheels link the Microsoft C++ runtime dynamically (`/MD`). Python itself ships
+`vcruntime140.dll`; `msvcp140.dll` is bundled in the wheel (`ufc_env.libs/`, name-mangled by `delvewheel`,
+which cibuildwheel runs on Windows), so no separate Visual C++ Redistributable is needed. `delvewheel` also
+writes a diagnostic file (`*.dist-info/DELVEWHEEL`) containing the build machine's command line and paths;
+for the local release wheels it was removed afterwards (unpack, delete that one file, repack with
+`wheel pack`, every other file byte-identical) and the result was tested again.
 
 ### Install
 
