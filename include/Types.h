@@ -43,6 +43,34 @@ enum class FinishMethod { None, KO, TKO, Submission, Decision, Draw };
 // Simple = 4 action buttons + directions (SimpleControls), Pro = one key per technique.
 enum class ControlScheme { Simple, Pro };
 
+// Which combat rules a match uses. Legacy = the v2.3.0 rules, unchanged and the default everywhere
+// (SDK, evaluation, traces). Advanced = stance, feints, clinch, takedowns, ground positions and
+// submissions (docs/ADVANCED_COMBAT.md). The selected ruleset is recorded in traces and results.
+enum class Ruleset { Legacy, Advanced };
+
+// Advanced rules: which hand and leg lead. Independent of the screen-facing direction.
+enum class Stance { Orthodox, Southpaw };
+
+// Advanced rules: grappling intent for one control step (docs/COMBAT_STATE_MACHINE.md has the table
+// of where each action is legal). Timed attempts start on the first step they are requested in a
+// legal state; held actions act for as long as they are requested every step.
+enum class GrappleAction {
+    None,
+    ClinchEnter,       // standing, close range: timed attempt to tie up
+    Disengage,         // clinch: held, break away; standing: held, also resists a clinch entry
+    Takedown,          // standing or clinch: timed attempt
+    DefendTakedown,    // standing or clinch: held sprawl / underhooks
+    Control,           // clinch: held, gain control; ground (top): held, advance position
+    Sweep,             // ground (bottom, full or half guard): timed attempt to reverse
+    Escape,            // ground (bottom): held, improve position
+    StandUp,           // ground (either side in full or half guard): held, return to standing
+    GroundStrike,      // ground: timed strike (top: ground-and-pound; bottom in full guard: short shots)
+    Choke,             // ground: held submission (back control, mount, or bottom full guard)
+    Armbar,            // ground: held submission (mount, side control, or bottom full guard)
+    DefendSubmission,  // ground: held, reduce the opponent's submission progress
+    Count
+};
+
 // Simple axis-aligned box (x,y = top-left) so the core doesn't depend on raylib's Rectangle.
 struct Box {
     float x = 0, y = 0, w = 0, h = 0;
@@ -66,6 +94,10 @@ struct FighterCommand {
     bool hasAttack = false;     // an attack key was pressed this frame
     AttackType attack = AttackType::Jab;
     bool special = false;       // O
+    // ---- Advanced rules only (ignored by the Legacy ruleset; not part of trace schema 1)
+    bool switchStance = false;  // start an Orthodox <-> Southpaw switch
+    bool feint = false;         // fake the technique in `attack` (no damage)
+    GrappleAction grapple = GrappleAction::None;
 };
 
 const char* toString(AttackType t);
@@ -74,3 +106,6 @@ const char* toString(FighterState s);
 const char* toString(Difficulty d);
 const char* toString(FinishMethod m);
 const char* toString(ControlScheme c);
+const char* toString(Ruleset r);
+const char* toString(Stance s);
+const char* toString(GrappleAction a);

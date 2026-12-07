@@ -1,4 +1,5 @@
 #include "DamageSystem.h"
+#include "AdvancedCombat.h"
 #include "Fighter.h"
 #include <algorithm>
 
@@ -14,6 +15,9 @@ DamageResult DamageSystem::compute(const Fighter& attacker, const Fighter& defen
     if (outcome == HitOutcome::CounterHit) mult *= kCounterFactor * attacker.specialCounterBonus();
     // Slip Counter is itself a counter opportunity, even if the opponent is now recovering.
     mult *= combo.counterMult;
+    // Advanced rules only (both calls return early / are skipped under the Legacy ruleset).
+    if (attacker.advancedRules()) mult *= attacker.stanceDamageFactor(atk.type, defender);
+    if (defender.advancedRules() && defender.isSwitchingStance()) mult *= adv::kStanceSwitchDamageTaken;
     result.hpDamage = std::max(0.0f, atk.damage * attacker.powerFactor() * attacker.staminaDamageFactor()
         * mult * defender.defenseFactor() * (blocked ? kGuardFactor : 1));
     result.hitStun = blocked ? 0 : atk.hitStun + combo.extraHitStun;

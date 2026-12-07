@@ -1,4 +1,5 @@
 #include "Fighter.h"
+#include "AdvancedCombat.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -19,6 +20,8 @@ void Fighter::resetForMatch(float x, int facing) {
     specialCooldown_ = 0;
     knockdownCount_ = 0;
     exhausted_ = false;
+    stance_ = profile_.stance;
+    feintsThrown_ = 0;
     resetPositionForRound(x, facing);
 }
 void Fighter::resetPositionForRound(float x, int facing) {
@@ -32,6 +35,9 @@ void Fighter::resetPositionForRound(float x, int facing) {
     startedQueue_.clear();
     currentSpecial_ = SpecialMove{};
     currentAttack_ = AttackData{};
+    stanceTimer_ = feintCooldown_ = feintChainTimer_ = 0;
+    feint_ = feintRevealed_ = false;
+    feintChain_ = 0;
 }
 void Fighter::recoverBetweenRounds() {
     health_ = std::min(100.0f, health_ + 10);
@@ -59,6 +65,18 @@ void Fighter::update(float dt) {
         const float stat = .75f + static_cast<float>(profile_.stats.stamina) * .0025f;
         recoverStamina(regenTime * 13 * stat * (1 - .005f * bodyDamage_) *
                        (isGuarding() ? .5f : 1) * (1 + staminaRegenBonus_));
+    }
+    if (advanced_) {
+        if (stanceTimer_ > 0) {
+            stanceTimer_ -= dt;
+            if (stanceTimer_ <= 0) {
+                stanceTimer_ = 0;
+                stance_ = stance_ == Stance::Orthodox ? Stance::Southpaw : Stance::Orthodox;
+            }
+        }
+        feintCooldown_ = std::max(0.0f, feintCooldown_ - dt);
+        feintChainTimer_ = std::max(0.0f, feintChainTimer_ - dt);
+        if (feintChainTimer_ == 0) feintChain_ = 0;
     }
     if (state_ == FighterState::Attacking) advanceAttack(dt);
     else if (state_ == FighterState::Dodging) {
@@ -100,7 +118,7 @@ void Fighter::guard(bool on) {
     if (canAct()) setState(on ? FighterState::Guarding : FighterState::Idle);
 }
 bool Fighter::dodge(DodgeKind kind) {
-    if (kind == DodgeKind::None || !canAct() || stamina_ < 6) return false;
+    if (kind == DodgeKind::None || !canAct() || stamina_ < 6 || stanceTimer_ > 0) return false;
     spendStamina(6);
     regenDelay_ = .8f;
     dodgeElapsed_ = 0;
@@ -121,6 +139,7 @@ bool Fighter::attack(AttackType type) {
         return false;
     }
     const auto& data = AttackData::get(type);
+    if (stanceTimer_ > 0) return false;
     if (!canAct() || exhausted_ || stamina_ < data.staminaCost || (data.heavy && stamina_ < 20)) return false;
     spendStamina(data.staminaCost);
     specialActive_ = false;
@@ -128,7 +147,7 @@ bool Fighter::attack(AttackType type) {
     return true;
 }
 bool Fighter::useSpecial() {
-    if (!canAct() || exhausted_ || specialCooldown_ > 0) return false;
+    if (!canAct() || exhausted_ || specialCooldown_ > 0 || stanceTimer_ > 0) return false;
     SpecialMove move = specialAttack();
     if (move.steps.empty() || stamina_ < move.staminaCost || stamina_ < 20) return false;
     spendStamina(move.staminaCost);
@@ -164,7 +183,12 @@ void Fighter::advanceAttack(float dt) {
             if (bufferTimer_ < -0.00001f) hasBufferedAttack_ = false;
         }
         if (phaseTimer_ > .000001f) break;
-        if (phase_ == AttackPhase::Startup) {
+        if (phase_ == AttackPhase::Startup && feint_) {
+            // A feint never gets an active window; it is revealed when its startup ends.
+            feintRevealed_ = true;
+            phase_ = AttackPhase::Recovery;
+            phaseTimer_ = adv::kFeintRecovery;
+        } else if (phase_ == AttackPhase::Startup) {
             phase_ = AttackPhase::Active;
             phaseTimer_ = currentAttack_.activeTime;
         } else if (phase_ == AttackPhase::Active) {
@@ -184,6 +208,7 @@ void Fighter::finishAttack() {
     phase_ = AttackPhase::None;
     phaseTimer_ = recoveryPenalty_ = 0;
     specialActive_ = false;
+    feint_ = false;
     setState(guardHeld_ ? FighterState::Guarding : FighterState::Idle);
     const bool buffered = hasBufferedAttack_;
     hasBufferedAttack_ = false;
@@ -193,7 +218,7 @@ void Fighter::interruptAttack() {
     phase_ = AttackPhase::None;
     phaseTimer_ = recoveryPenalty_ = bufferTimer_ = 0;
     pendingSteps_.clear();
-    specialActive_ = hasBufferedAttack_ = attackHasHit_ = false;
+    specialActive_ = hasBufferedAttack_ = attackHasHit_ = feint_ = false;
     if (state_ == FighterState::Attacking) setState(guardHeld_ ? FighterState::Guarding : FighterState::Idle);
 }
 
@@ -278,4 +303,68 @@ float Fighter::defenseFactor() const { return 1.15f - .003f * std::clamp(profile
 float Fighter::moveSpeed() const {
     return (220 + profile_.stats.speed * 2.0f) * (1 - .0045f * legDamage_)
         * (stamina_ < 20 ? .7f : stamina_ < 50 ? .85f : 1) * (isGuarding() ? .5f : 1);
+}
+
+// ---------------------------------------------------------------- advanced rules
+namespace {
+bool leadSide(AttackType t) { return t == AttackType::Jab || t == AttackType::Hook || t == AttackType::LowKick; }
+bool rearSide(AttackType t) {
+    return t == AttackType::Cross || t == AttackType::Uppercut || t == AttackType::BodyPunch ||
+           t == AttackType::MiddleKick || t == AttackType::HighKick;
+}
+}
+bool Fighter::switchStance() {
+    if (!advanced_ || !canAct() || stanceTimer_ > 0 || stamina_ < adv::kStanceSwitchStamina) return false;
+    spendStamina(adv::kStanceSwitchStamina);
+    stanceTimer_ = adv::kStanceSwitchSeconds;
+    return true;
+}
+float Fighter::stanceSwitchProgress() const {
+    return stanceTimer_ > 0 ? std::clamp(1 - stanceTimer_ / adv::kStanceSwitchSeconds, 0.0f, 1.0f) : 0.0f;
+}
+bool Fighter::feint(AttackType type) {
+    if (!advanced_ || type < AttackType::Jab || type > AttackType::HighKick) return false;
+    if (!canAct() || exhausted_ || stanceTimer_ > 0 || feintCooldown_ > 0) return false;
+    const float cost = adv::kFeintStamina + adv::kFeintChainStamina * static_cast<float>(feintChain_);
+    if (stamina_ < cost) return false;
+    spendStamina(cost);
+    const auto& data = AttackData::get(type);
+    currentAttack_ = data;
+    phase_ = AttackPhase::Startup;
+    phaseTimer_ = std::min(data.startupTime, adv::kFeintStartup);
+    recoveryPenalty_ = 0;
+    attackHasHit_ = false;
+    specialActive_ = false;
+    feint_ = true;
+    regenDelay_ = std::max(regenDelay_, .4f);
+    setState(FighterState::Attacking);
+    stateTime_ = 0;
+    feintCooldown_ = adv::kFeintCooldown;
+    ++feintChain_;
+    feintChainTimer_ = adv::kFeintChainWindow;
+    ++feintsThrown_;
+    return true;
+}
+bool Fighter::popFeintRevealed() { const bool r = feintRevealed_; feintRevealed_ = false; return r; }
+bool Fighter::consumeSpecial(SpecialKind& kind) {
+    if (!canAct() || exhausted_ || specialCooldown_ > 0 || stanceTimer_ > 0) return false;
+    SpecialMove move = specialAttack();
+    if (move.steps.empty() || stamina_ < move.staminaCost || stamina_ < 20) return false;
+    spendStamina(move.staminaCost);
+    specialCooldown_ = move.cooldown;
+    kind = move.kind;
+    return true;
+}
+float Fighter::stanceDamageFactor(AttackType type, const Fighter& defender) const {
+    if (!advanced_) return 1.0f;
+    const bool same = stance_ == defender.stance_;
+    if (same && leadSide(type)) return adv::kClosedStanceLeadBonus;
+    if (!same && rearSide(type)) return adv::kOpenStanceRearBonus;
+    return 1.0f;
+}
+void Fighter::applyGrappleRecovery(float seconds) {
+    if (isKnockedOut()) return;
+    interruptAttack();
+    stunTimer_ = std::max(stunTimer_, nonnegative(seconds));
+    setState(FighterState::HitStun);
 }

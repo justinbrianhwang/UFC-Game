@@ -118,6 +118,7 @@ PadState InputManager::pad(KeyLayout layout, int g) const {
         p.special = keyPressed(PadAction::Special);
         p.guard = keyDown(PadAction::Guard);
         p.dash = keyDown(PadAction::Dash);
+        p.grappleHeld = keyDown(PadAction::Grapple);
     }
     if (g >= 0 && g < 2 && IsGamepadAvailable(g)) {
         const StickDirs& s = curStick_[g];
@@ -131,11 +132,28 @@ PadState InputManager::pad(KeyLayout layout, int g) const {
         p.punch |= IsGamepadButtonPressed(g, GAMEPAD_BUTTON_RIGHT_FACE_LEFT);    // X / Square
         p.kick |= IsGamepadButtonPressed(g, GAMEPAD_BUTTON_RIGHT_FACE_DOWN);     // A / Cross
         p.grapple |= IsGamepadButtonPressed(g, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT); // B / Circle
+        p.grappleHeld |= padDown(g, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT);
         p.special |= IsGamepadButtonPressed(g, GAMEPAD_BUTTON_RIGHT_FACE_UP);    // Y / Triangle
         p.guard |= padDown(g, GAMEPAD_BUTTON_RIGHT_TRIGGER_1) || padDown(g, GAMEPAD_BUTTON_RIGHT_TRIGGER_2) ||
                    GetGamepadAxisMovement(g, GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.3f;
         p.dash |= padDown(g, GAMEPAD_BUTTON_LEFT_TRIGGER_1) || padDown(g, GAMEPAD_BUTTON_LEFT_TRIGGER_2);
     }
+    return p;
+}
+
+PadState InputManager::proAdvancedPad() const {
+    // PRO keyboard, advanced ruleset: W/A/S/D directions, E hold = grapple (context), R = grapple press,
+    // Q = stance switch, F hold + technique key = feint, Space = guard, any punch key = punch.
+    PadState p;
+    p.left = IsKeyDown(KEY_A); p.right = IsKeyDown(KEY_D);
+    p.up = IsKeyDown(KEY_W); p.down = IsKeyDown(KEY_S);
+    p.guard = IsKeyDown(KEY_SPACE);
+    p.grappleHeld = IsKeyDown(KEY_E);
+    p.grapple = IsKeyPressed(KEY_R);
+    p.stanceSwitch = IsKeyPressed(KEY_Q);
+    p.feintModifier = IsKeyDown(KEY_F);
+    p.punch = IsKeyPressed(KEY_J) || IsKeyPressed(KEY_K) || IsKeyPressed(KEY_L) || IsKeyPressed(KEY_U) || IsKeyPressed(KEY_H);
+    p.kick = IsKeyPressed(KEY_N) || IsKeyPressed(KEY_B) || IsKeyPressed(KEY_M);
     return p;
 }
 

@@ -25,7 +25,9 @@ Match::Match(std::unique_ptr<Fighter> p1, std::unique_ptr<Fighter> p2, const Mat
     : fighters_{std::move(p1), std::move(p2)}, rounds_(config.training, config.rounds),
       ai_(cpuStyle(fighters_[1]), config.difficulty, config.seed), config_(config),
       difficulty_(config.difficulty), training_(config.training),
-      rng_(config.seed == 0 ? std::random_device{}() : config.seed) {
+      rng_(config.seed == 0 ? std::random_device{}() : config.seed),
+      // A separate stream for the advanced rules, so the Legacy stream is consumed exactly as before.
+      advRng_(config.seed == 0 ? std::random_device{}() : config.seed * 2654435761u + 0x9e3779b9u) {
     if (!fighters_[0]) throw std::invalid_argument("Match requires two fighters");
     config_.rounds = rounds_.maxRounds();
     if (training_) { config_.versus = false; config_.spectate = false; }
@@ -40,6 +42,9 @@ void Match::restart() {
         stats_[i].reset(); combos_[i].reset(); habits_[i].reset();
     }
     rounds_.reset(); result_ = {}; endTimer_ = fightSeconds_ = 0; roundKnockdowns_ = {0, 0}; events_.clear();
+    const bool advanced = advancedRules();
+    for (auto& f : fighters_) f->setAdvancedRules(advanced);
+    adv_.reset(); clinchDrive_ = {0, 0}; advAi_[0].reset(); advAi_[1].reset();
     if (!isVersus()) {
         ai_ = AIController(fighters_[1]->profile().style, difficulty_, rng_());
         ai_.setStationary(training_);
@@ -49,6 +54,12 @@ void Match::restart() {
     if (isSpectate()) {
         ai0_ = std::make_unique<AIController>(fighters_[0]->profile().style, config_.spectatorDifficulty, rng_());
         ai0_->setAdaptive(config_.adaptiveAI);
+    }
+    if (advanced) {
+        // Advanced decisions of the built-in AI use their own seeded streams (never the Legacy ones).
+        if (!isVersus()) advAi_[1] = std::make_unique<AdvancedAI>(fighters_[1]->profile().style, difficulty_, advRng_());
+        if (isSpectate()) advAi_[0] = std::make_unique<AdvancedAI>(fighters_[0]->profile().style, config_.spectatorDifficulty, advRng_());
+        if (training_) advAi_[1].reset();
     }
     push({MatchEvent::Type::RoundStart, 0, "ROUND 1", 960, 400});
 }
@@ -116,6 +127,7 @@ void Match::handleHit(int attacker, const HitReport& report) {
     }
     push(event);
     if (hit.outcome == HitOutcome::Hit || hit.outcome == HitOutcome::CounterHit) {
+        if (advancedRules()) adv_.quiet = 0;
         stats_[attacker].recordLanded(report.attack.target, hit.hpDamage);
         const int chain = combos_[attacker].registerLandedHit();
         stats_[attacker].recordCombo(chain);
@@ -190,6 +202,13 @@ void Match::update(float dt, const FighterCommand& playerCommand, const FighterC
             // Both controllers observe the same state before either command is applied.
             FighterCommand other = isVersus() ? p2Command : ai_.update(*fighters_[1], *fighters_[0], step);
             if (isVersus() && !first) { other.slip = other.duck = other.hasAttack = other.special = false; }
+            if (advancedRules()) {
+                if (!ai0_ && !first) cmd.switchStance = cmd.feint = false;
+                if (isVersus() && !first) other.switchStance = other.feint = false;
+                std::array<FighterCommand, 2> both{cmd, other};
+                advancedIntents(both, step, first);
+                cmd = both[0]; other = both[1];
+            }
             applyCommand(0, cmd, step);
             applyCommand(1, other, step);
             for (int i = 0; i < 2; ++i) habits_[i].observe(*fighters_[i], *fighters_[1 - i], step);
@@ -240,6 +259,7 @@ void Match::update(float dt, const FighterCommand& playerCommand, const FighterC
                     combos_[1 - i].breakChain();
             handleHit(0, hits[0]);
             handleHit(1, hits[1]);
+            if (advancedRules()) advancedUpdate(step);
             for (int i = 0; i < 2; ++i) stats_[i].recordDamageTaken(healthBefore[i] - fighters_[i]->getHealth());
         }
         CombatSystem::separate(*fighters_[0], *fighters_[1]);
@@ -269,7 +289,11 @@ void Match::update(float dt, const FighterCommand& playerCommand, const FighterC
             push({MatchEvent::Type::Fight, 0, "FIGHT!", 960, 400});
             push({MatchEvent::Type::Bell, 0, "", 960, 400});
         } else if (transition == RoundManager::Event::RoundTimeUp) {
-            rounds_.scoreRound(stats_[0], stats_[1]);
+            if (advancedRules()) {
+                rounds_.scoreRound(stats_[0], stats_[1], true);
+                // The referee stands both fighters up at the bell; an unfinished submission ends.
+                if (adv_.position != CombatPosition::Standing) advancedToStanding(adv::kSeparationGap, true);
+            } else rounds_.scoreRound(stats_[0], stats_[1]);
             for (auto& f : fighters_) { f->interruptAttack(); f->guard(false); }
             push({MatchEvent::Type::RoundEnd, 0, "TIME!", 960, 400});
             push({MatchEvent::Type::Bell, 0, "", 960, 400});

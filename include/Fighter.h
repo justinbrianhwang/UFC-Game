@@ -42,6 +42,7 @@ struct FighterProfile {
     FighterStats stats;
     FightStyle style = FightStyle::AllRounder;
     FighterLook look;
+    Stance stance = Stance::Orthodox;   // preferred stance (advanced rules only)
 };
 
 // Abstract base class for every fighter (spec section 16).
@@ -87,6 +88,26 @@ public:
     // Mastery growth: extra stamina recovery (0.05 = +5 %). Survives resetForMatch().
     void setStaminaRegenBonus(float bonus) { staminaRegenBonus_ = bonus < 0.0f ? 0.0f : bonus; }
     float staminaRegenBonus() const { return staminaRegenBonus_; }
+
+    // ---- advanced rules (all inert unless setAdvancedRules(true); see docs/ADVANCED_COMBAT.md)
+    void setAdvancedRules(bool on) { advanced_ = on; }
+    bool advancedRules() const { return advanced_; }
+    Stance stance() const { return stance_; }
+    void setStance(Stance s) { stance_ = s; stanceTimer_ = 0.0f; }
+    bool switchStance();                               // false if not allowed in the current state
+    bool isSwitchingStance() const { return stanceTimer_ > 0.0f; }
+    float stanceSwitchProgress() const;                // 0 when not switching
+    bool feint(AttackType type);                       // fake startup of a strike: no hitbox, no damage
+    bool isFeinting() const { return feint_; }
+    bool popFeintRevealed();                           // a feint's startup ended during the last update
+    int feintsThrown() const { return feintsThrown_; }
+    // Pays a special's stamina and cooldown without starting it (advanced: grappling specials become
+    // takedown attempts). Returns false if the special is not available now.
+    bool consumeSpecial(SpecialKind& kind);
+    // Outgoing damage multiplier from the stance relationship (1 when not applicable).
+    float stanceDamageFactor(AttackType type, const Fighter& defender) const;
+    // Lockout used by the advanced rules (failed takedown / clinch entry): fighter cannot act.
+    void applyGrappleRecovery(float seconds);
 
     // ---- attack introspection for CombatSystem
     bool isAttackActive() const { return phase_ == AttackPhase::Active; }
@@ -192,4 +213,15 @@ protected:
     bool guardHeld_ = false;
     int knockdownCount_ = 0;
     float staminaRegenBonus_ = 0.0f;
+
+    // advanced rules
+    bool advanced_ = false;
+    Stance stance_ = Stance::Orthodox;
+    float stanceTimer_ = 0.0f;              // remaining switch time
+    bool feint_ = false;
+    bool feintRevealed_ = false;
+    float feintCooldown_ = 0.0f;
+    float feintChainTimer_ = 0.0f;
+    int feintChain_ = 0;
+    int feintsThrown_ = 0;
 };

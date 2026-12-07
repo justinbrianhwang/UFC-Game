@@ -45,6 +45,7 @@ public:
     // Simple scheme: keys of `layout`, merged with gamepad `gamepad` (-1 = none).
     PadState pad(KeyLayout layout, int gamepad) const;
     FighterCommand proCommand() const;               // Pro scheme (one key per technique, keyboard only)
+    PadState proAdvancedPad() const;                 // Pro scheme, advanced-ruleset keys (E, R, Q, F)
     FighterCommand fighterCommand() const { return proCommand(); }
     bool gamepadConnected(int i) const;
 

@@ -1,5 +1,7 @@
 #pragma once
 #include "AIController.h"
+#include "AdvancedAI.h"
+#include "AdvancedCombat.h"
 #include "CombatSystem.h"
 #include "ComboSystem.h"
 #include "FightStatistics.h"
@@ -16,7 +18,12 @@ struct MatchEvent {
     enum class Type {
         AttackStarted, Hit, Blocked, Missed, Dodged, PerfectDodge, CounterHit,
         Combo, Special, Knockdown, KO, TKO, Submission, RoundStart, Fight, RoundEnd,
-        Bell, Decision
+        Bell, Decision,
+        // advanced ruleset (appended; values of the types above are unchanged)
+        StanceSwitch, FeintRevealed, ClinchAttempt, ClinchEntered, ClinchDefended, ClinchBroken,
+        TakedownAttempt, TakedownLanded, TakedownDefended, Scramble, PositionAdvanced, Sweep,
+        SweepDefended, Escape, StandUp, GroundStrike, GroundStrikeBlocked, SubmissionAttempt,
+        SubmissionEscaped, SubmissionAbandoned, RefereeBreak, ActionRejected
     };
     Type type;
     int fighter = 0;          // index of the fighter who caused it (attacker / scorer)
@@ -51,6 +58,7 @@ struct MatchConfig {
     // spectatorDifficulty, side 1 uses difficulty); commands passed to update() are ignored.
     bool spectate = false;
     Difficulty spectatorDifficulty = Difficulty::Hard;
+    Ruleset ruleset = Ruleset::Legacy;            // Legacy keeps the v2.3.0 rules bit for bit
 };
 
 // Match owns the two fighters (composition, std::unique_ptr) and every combat subsystem.
@@ -90,6 +98,9 @@ public:
     float timeSinceEnd() const { return endTimer_; }
     // Seconds fought so far in this match (Fighting phase only; frozen once the fight is over).
     float fightSeconds() const { return fightSeconds_; }
+    Ruleset ruleset() const { return config_.ruleset; }
+    bool advancedRules() const { return config_.ruleset == Ruleset::Advanced; }
+    const AdvancedState& advanced() const { return adv_; }
 
 private:
     void applyCommand(int i, const FighterCommand& cmd, float dt);
@@ -100,6 +111,22 @@ private:
     void startRoundPositions();
     void push(MatchEvent e) { events_.push_back(std::move(e)); }
     float rand01();
+
+    // ---- advanced ruleset (src/MatchAdvanced.cpp); never called under the Legacy ruleset
+    void advancedIntents(std::array<FighterCommand, 2>& cmds, float dt, bool first);
+    void advancedUpdate(float dt);
+    void advancedToStanding(float gap, bool keepCentre);
+    void advancedEnterClinch(int controller);
+    void advancedEnterGround(int top, GroundPosition position);
+    void advancedResolveAttempts();
+    void advancedHeld(float dt);
+    void advancedSubmission(float dt);
+    void advancedPlacement(float dt);
+    void advancedStats(float dt);
+    float grappleScore(int side) const;
+    bool backToCage(int side) const;
+    float cageDistance(int side) const;
+    void advEvent(MatchEvent::Type type, int side, const std::string& text, float magnitude = 0.0f);
 
     std::array<std::unique_ptr<Fighter>, 2> fighters_;
     std::array<FightStatistics, 2> stats_;
@@ -118,4 +145,10 @@ private:
     std::array<int, 2> roundKnockdowns_{0, 0};   // knockdowns suffered this round (TKO rule)
     std::vector<MatchEvent> events_;
     std::mt19937 rng_;
+    // advanced ruleset
+    AdvancedState adv_;
+    std::mt19937 advRng_;
+    std::array<float, 2> clinchDrive_{0.0f, 0.0f};
+    std::array<GroundPosition, 2> attemptGround_{GroundPosition::None, GroundPosition::None};
+    std::array<std::unique_ptr<AdvancedAI>, 2> advAi_;
 };

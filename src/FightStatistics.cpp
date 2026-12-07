@@ -2,7 +2,7 @@
 #include <algorithm>
 
 void FightStatistics::reset() { *this = FightStatistics{}; }
-void FightStatistics::resetRound() { roundLanded_ = roundKnockdowns_ = roundAttempts_ = 0; roundDamage_ = 0; }
+void FightStatistics::resetRound() { roundLanded_ = roundKnockdowns_ = roundAttempts_ = 0; roundDamage_ = 0; roundGrappling_ = {}; }
 void FightStatistics::recordAttempt() { ++total_; ++roundAttempts_; }
 void FightStatistics::recordLanded(Target target, float damage) {
     ++landed_; ++roundLanded_;

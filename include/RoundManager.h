@@ -31,6 +31,10 @@ public:
 
     // Score the round that just ended with a 10-point-must system. stats[0]=player, [1]=cpu.
     void scoreRound(const FightStatistics& a, const FightStatistics& b);
+    // Advanced ruleset: adds effective grappling (docs/ADVANCED_COMBAT.md "Judging"); control time
+    // is capped so position alone cannot outscore damage. The Legacy overload above is unchanged.
+    void scoreRound(const FightStatistics& a, const FightStatistics& b, bool advanced);
+    static float grapplingScore(const GrapplingStats& g);
     std::array<int, 2> totalScore() const;
     const std::vector<std::array<int, 2>>& scorecards() const { return cards_; }
 

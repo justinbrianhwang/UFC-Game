@@ -106,12 +106,17 @@ FighterCommand BattleScreen::playerCommand(int side, float dt) {
     if (side == 0 && demoAI_) return demoAI_->update(self, other, dt);
     if (side == 1 && demoAI2_) return demoAI2_->update(self, other, dt);
     InputManager& in = game_.input();
+    const bool advanced = match_->advancedRules();
+    const AdvancedControlContext ctx = AdvancedControlContext::from(match_->advanced(), side);
     if (match_->isVersus()) {
         KeyLayout layout = side == 0 ? KeyLayout::VersusP1 : KeyLayout::VersusP2;
+        if (advanced) return simple_[side].translateAdvanced(in.pad(layout, side), self.getFacing(), dt, ctx);
         return simple_[side].translate(in.pad(layout, side), self.getFacing(), dt);
     }
-    if (game_.profile().controls == ControlScheme::Simple)
+    if (game_.profile().controls == ControlScheme::Simple) {
+        if (advanced) return simple_[0].translateAdvanced(in.pad(KeyLayout::Solo, 0), self.getFacing(), dt, ctx);
         return simple_[0].translate(in.pad(KeyLayout::Solo, 0), self.getFacing(), dt);
+    }
     // Pro keyboard layout; a gamepad still works with the simple mapping
     FighterCommand c = in.proCommand();
     FighterCommand g = simple_[0].translate(in.pad(KeyLayout::None, 0), self.getFacing(), dt);
@@ -124,6 +129,14 @@ FighterCommand BattleScreen::playerCommand(int side, float dt) {
     if (!c.hasAttack && g.hasAttack) {
         c.hasAttack = true;
         c.attack = g.attack;
+    }
+    if (advanced) {
+        PadState pro = in.proAdvancedPad();
+        const PadState pad = in.pad(KeyLayout::None, 0);       // a gamepad keeps the SIMPLE mapping
+        pro.left |= pad.left; pro.right |= pad.right; pro.up |= pad.up; pro.down |= pad.down;
+        pro.grappleHeld |= pad.grappleHeld; pro.grapple |= pad.grapple; pro.guard |= pad.guard;
+        pro.punch |= pad.punch; pro.kick |= pad.kick;
+        SimpleControls::advancedOverlay(pro, self.getFacing(), ctx, c);
     }
     return c;
 }

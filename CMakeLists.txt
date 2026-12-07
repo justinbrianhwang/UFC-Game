@@ -56,6 +56,8 @@ file(GLOB CORE_SOURCES CONFIGURE_DEPENDS
     src/ComboSystem.cpp
     src/AIController.cpp
     src/Match.cpp
+    src/MatchAdvanced.cpp
+    src/AdvancedAI.cpp
     src/RoundManager.cpp
     src/FightStatistics.cpp
     src/SimpleControls.cpp
@@ -150,6 +152,9 @@ target_compile_definitions(logic_tests PRIVATE UFC_SOURCE_DIR="${CMAKE_SOURCE_DI
 
 enable_testing()
 add_test(NAME logic_tests COMMAND logic_tests)
+add_executable(advanced_tests tests/advanced_tests.cpp)
+target_link_libraries(advanced_tests PRIVATE ufc_core)
+add_test(NAME advanced_tests COMMAND advanced_tests)
 endif()
 
 if(UFC_BUILD_TOOLS)
@@ -162,4 +167,8 @@ target_link_libraries(fight_env_demo PRIVATE ufc_core)
 # direct C++ verification of a trace (no Python): used by the cross-interface consistency checks
 add_executable(trace_verify tools/trace_verify.cpp)
 target_link_libraries(trace_verify PRIVATE ufc_core)
+
+# native-AI balance experiment, Legacy and Advanced rulesets separately
+add_executable(advanced_balance tools/advanced_balance.cpp)
+target_link_libraries(advanced_balance PRIVATE ufc_core)
 endif()

@@ -1,0 +1,110 @@
+# Advanced combat (ruleset `advanced-1`)
+
+The advanced ruleset adds stance switching, feints, a standing clinch, takedowns and their defence, five
+shared ground positions, sweeps, escapes, stand-ups, ground strikes, choke and armbar submissions and cage
+interaction. It runs in the same C++ core as everything else (game, headless `FightEnv`, Python bindings,
+Gymnasium / PettingZoo, live server, parallel evaluation and replay); no rule is implemented in Python,
+in the network layer or in rendering.
+
+It is **opt-in**. `MatchConfig::ruleset` defaults to `Ruleset::Legacy`, which keeps the v2.3.0 rules,
+random stream and state hashes exactly (Legacy traces, the 384-configuration reference benchmark and the
+v2.2.0 checkpoint reproduce; see "Legacy isolation" below). Results of the two rulesets are not directly
+comparable.
+
+The exact transition table, legality, formulas and constants are in
+[COMBAT_STATE_MACHINE.md](COMBAT_STATE_MACHINE.md); the constants live in `include/AdvancedCombat.h`.
+
+## Overview
+
+| Mechanic | What it does |
+|---|---|
+| Stance | Orthodox / Southpaw, independent of facing. 0.30 s switch (4 stamina) during which the fighter cannot strike and takes 15 % more damage. Closed stance favours lead-side techniques (x1.06), open stance rear-side techniques (x1.08). |
+| Feints | Fake startup of a strike (max 0.18 s) and 0.12 s recovery, no damage, no active window, 2 stamina + 2 per recent feint, 0.35 s cooldown. Indistinguishable from a real startup until revealed; can be counter-hit. |
+| Clinch | Timed entry (0.25 s) within 150 px; a control value contested by both sides; knees for the controlling fighter, short punches for both, no kicks; the controller walks the pair; disengage contest; referee break after 12 quiet seconds. |
+| Takedowns | Timed shot (0.45 s, 0.35 s from the clinch) within 170 px; sprawl (held), striking during the shot, the cage behind the defender and grappling / stamina decide; strong takedowns land in half guard. Failed shots cost stamina and a 0.5 s lockout. |
+| Ground | Full guard, half guard, side control, mount, back control with one shared top / bottom relationship. Top advances (passes) and strikes; bottom escapes, sweeps, stands up (faster near the fence) and strikes or submits from full guard. Referee stand-up after 18 quiet seconds. |
+| Submissions | Choke (back control, mount, bottom full guard) and armbar (mount, side control, bottom full guard): progress against held defence, stamina cost, escape and reversal, abandonment. A game abstraction; no injury model. |
+| Cage | Distance to the fence and "back to the cage" (70 px standing, 120 px on the ground) feed takedown defence, clinch control, clinch entry and the wall walk; time pinned on the fence is recorded. Fighters never leave the arena or pass through each other. |
+| Rounds | At the bell the referee stands the fighters up; unfinished submissions end. KO, TKO (including a ground-and-pound referee stoppage), submission and decision end the fight exactly once. |
+| Judging | Legacy round score plus effective grappling (takedowns, sweeps, reversals, advances, escapes, submission threat), with control time capped at 7.5 points per round. |
+
+## Controls
+
+The same buttons, mapped by position (`SimpleControls::advancedOverlay`, used for SIMPLE, versus,
+gamepad and the PRO keyboard).
+
+| Position | SIMPLE / gamepad | PRO keyboard |
+|---|---|---|
+| standing | GRAPPLE (neutral / forward / up): takedown; GRAPPLE + back / down: clinch entry; GUARD + GRAPPLE: switch stance; DASH + PUNCH / KICK: feint of that technique; GUARD + DOWN (hold): sprawl | T takedown, G clinch entry, Q switch stance, F (hold) + technique key: feint, Space + S: sprawl |
+| clinch | hold GRAPPLE: control; hold GRAPPLE + back: disengage; GRAPPLE + forward / up: takedown; KICK: knee; PUNCH: hook (up: uppercut, down: body punch); GUARD + DOWN: defend takedown | hold E: control (+ A/D back: disengage); R + forward / W: takedown; technique keys as SIMPLE |
+| ground, top | hold GRAPPLE: advance; + up: choke; + down: armbar; + back: stand up; PUNCH: ground strike | hold E (with W / S / back as SIMPLE); punch keys: ground strike |
+| ground, bottom | hold GRAPPLE: escape; + up: choke; + down: armbar; + back: stand up; GRAPPLE + forward: sweep; PUNCH: ground strike (full guard); hold GUARD: cover up | hold E / R + forward: as SIMPLE; Space: cover up |
+| opponent's submission | hold GRAPPLE or GUARD: defend | hold E or Space |
+| own submission | keep holding GRAPPLE | keep holding E |
+
+Legacy controls are unchanged under the Legacy ruleset. Key bindings for the SIMPLE buttons are the
+existing ones (Settings -> Key bindings); the PRO keys are fixed. External agents use the same actions
+through the SDK (action schema 2).
+
+## Built-in (native) AI
+
+`AdvancedAI` adds the advanced decisions on top of the Legacy `AIController` (which still chooses standing
+strikes, guard, dodges and footwork):
+
+- standing: takedown and clinch attempts by style (grapplers and wrestlers much more often), sprawls and
+  disengages in reaction to a visible attempt after the difficulty's reaction time, occasional stance
+  switches (counter / power strikers, all-rounders) and feints (counter strikers, pocket boxers,
+  all-rounders, volume strikers);
+- clinch: control, knees when in control, takedowns from control (grapplers) or disengaging (strikers);
+- ground top: advance, ground strikes, chokes and armbars when the position allows (more readily against a
+  tired or hurt opponent); strikers may stand up out of the guard;
+- ground bottom: defend submissions, cover up against a visible ground strike, sweeps and guard
+  submissions (grapplers), escapes and stand-ups.
+
+Information access: like the Legacy native AI it reads both fighters directly (privileged, labelled as
+such in evaluation); it never reads the opponent's submitted command for the current step, and it uses its
+own seeded random stream.
+
+## Legacy isolation
+
+- New command fields (`switchStance`, `feint`, `grapple`) are ignored under the Legacy ruleset
+  (`advanced_tests`: identical per-step state hashes with and without them over 4,000 random steps).
+- New fighter fields and damage multipliers are inert unless the fighter's advanced flag is set by an
+  advanced match; the Legacy random stream is never used by the advanced rules.
+- Executed on this build: C++ Legacy suite 562,664 checks, 0 failures; Python suite 125 passed, 1 skipped;
+  `tools/legacy_regression.py`: 5/5 v2.2.0 traces verify and 384/384 unique reference configurations are
+  identical to the corrected v2.2.1 rows (the checkpoint check needs the training extras and is part of
+  the final verification).
+
+## Balance experiment (bounded, native AI)
+
+`advanced_balance --seeds 4 --difficulty hard|normal` runs all 64 ordered roster pairings (both physical
+sides) x 4 seeds per ruleset, both sides driven by the built-in AI. Raw output:
+`release/v2.4.0-work/results/phase1/balance_{hard,normal}_s4.json` (local). No match was excluded.
+
+| | Legacy, Hard | Advanced, Hard | Legacy, Normal | Advanced, Normal |
+|---|---|---|---|---|
+| matches / natural completion | 256 / 100 % | 256 / 100 % | 256 / 100 % | 256 / 100 % |
+| capped (900 s) | 0 | 0 | 0 | 0 |
+| side 0 / side 1 / draw | 138 / 118 / 0 | 133 / 119 / 4 | 129 / 127 / 0 | 111 / 133 / 12 |
+| KO / TKO / submission / decision | 233 / 0 / 23 / 0 | 180 / 0 / 40 / 32 | 238 / 2 / 16 / 0 | 166 / 2 / 29 / 47 |
+| mean fight time | 63.0 s | 98.7 s | 51.5 s | 99.6 s |
+
+Advanced, per finished match (Hard / Normal): takedown attempts 8.8 / 6.0, takedowns 1.36 / 1.99, clinch
+entries 1.25 / 1.43, submission attempts 2.8 / 4.1, sweeps 0.43 / 0.56, escapes 0.17 / 0.29, stand-ups
+0.14 / 0.27, ground strikes landed 0.10 / 2.04, feints 0.92 / 0.50, stance switches 0.39 / 0.39, time on
+top 37 s / 55 s (mostly half guard and side control; mount and back control are rarely reached),
+referee breaks 0.42 / 0.64.
+
+Observations, not tuned away: at Hard most takedown attempts are sprawled (about 15 % succeed) and most
+ground strikes are covered up, so ground-and-pound rarely decides fights; KO is still the most common
+finish; submissions and decisions are much more frequent than under the Legacy rules. Side 0 / side 1
+differences are within about 1.5 standard deviations of an even split for 256 matches. These are
+properties of the built-in AI at these difficulties, not of skilled play.
+
+## Simplifications and limits
+
+- One-dimensional arena; positions are abstract states, not body physics.
+- The scorecard is a simplified game rule, not the official professional MMA rules.
+- The numbers above are a small bounded experiment on one build; they describe the native AI, not
+  optimal play.

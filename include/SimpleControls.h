@@ -1,4 +1,5 @@
 #pragma once
+#include "AdvancedCombat.h"
 #include "Types.h"
 
 // Abstract controller state for one player for one frame. The front-end fills it from the
@@ -15,6 +16,21 @@ struct PadState {
     bool special = false;                 // edge
     bool guard = false;                   // held
     bool dash = false;                    // held
+    // advanced ruleset
+    bool grappleHeld = false;             // held: the grapple button is down
+    bool stanceSwitch = false;            // edge: explicit stance-switch key (PRO: Q); SIMPLE uses guard + grapple
+    bool feintModifier = false;           // held: explicit feint modifier (PRO: F); SIMPLE uses dash
+};
+
+// What the context-sensitive advanced controls need to know (public match state for one side).
+struct AdvancedControlContext {
+    CombatPosition position = CombatPosition::Standing;
+    bool top = false;                     // ground: this side is on top
+    GroundPosition ground = GroundPosition::None;
+    bool ownSubmission = false;           // this side is applying a submission
+    SubmissionKind ownKind = SubmissionKind::None;
+    bool opponentSubmission = false;      // the opponent is applying a submission to this side
+    static AdvancedControlContext from(const AdvancedState& s, int side);
 };
 
 // "Simple" control scheme: four action buttons whose technique depends on the direction held
@@ -39,6 +55,11 @@ public:
     // facing: +1 = fighter faces screen-right. dt advances the chain timer.
     FighterCommand translate(const PadState& pad, int facing, float dt);
     void reset();
+    // Advanced ruleset: the same buttons, mapped by position (docs/ADVANCED_COMBAT.md "Controls").
+    FighterCommand translateAdvanced(const PadState& pad, int facing, float dt, const AdvancedControlContext& ctx);
+    // Applies the advanced mapping on top of a command already built for this frame (also used by the
+    // PRO keyboard scheme). Pure: no state.
+    static void advancedOverlay(const PadState& pad, int facing, const AdvancedControlContext& ctx, FighterCommand& cmd);
     // Call for every attack of this player's fighter that actually started.
     void onAttackStarted(AttackType started);
 

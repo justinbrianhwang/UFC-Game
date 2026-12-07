@@ -65,3 +65,23 @@ const char* toString(ControlScheme c) {
     switch (c) { case ControlScheme::Simple: return "SIMPLE"; case ControlScheme::Pro: return "PRO"; }
     return "Unknown";
 }
+const char* toString(Ruleset r) {
+    switch (r) { case Ruleset::Legacy: return "legacy"; case Ruleset::Advanced: return "advanced"; }
+    return "unknown";
+}
+const char* toString(Stance s) {
+    switch (s) { case Stance::Orthodox: return "orthodox"; case Stance::Southpaw: return "southpaw"; }
+    return "unknown";
+}
+const char* toString(GrappleAction a) {
+    switch (a) {
+    case GrappleAction::None: return "none"; case GrappleAction::ClinchEnter: return "clinch_enter";
+    case GrappleAction::Disengage: return "disengage"; case GrappleAction::Takedown: return "takedown";
+    case GrappleAction::DefendTakedown: return "defend_takedown"; case GrappleAction::Control: return "control";
+    case GrappleAction::Sweep: return "sweep"; case GrappleAction::Escape: return "escape";
+    case GrappleAction::StandUp: return "stand_up"; case GrappleAction::GroundStrike: return "ground_strike";
+    case GrappleAction::Choke: return "choke"; case GrappleAction::Armbar: return "armbar";
+    case GrappleAction::DefendSubmission: return "defend_submission"; case GrappleAction::Count: break;
+    }
+    return "unknown";
+}

@@ -29,10 +29,17 @@ void RoundManager::startNextRound() {
     ++round_; phase_ = Phase::Intro; phaseTime_ = 0; timeLeft_ = kRoundSeconds;
 }
 void RoundManager::finish() { phase_ = Phase::Finished; phaseTime_ = 0; }
-void RoundManager::scoreRound(const FightStatistics& a, const FightStatistics& b) {
+float RoundManager::grapplingScore(const GrapplingStats& g) {
+    const float control = std::min(30.0f, g.groundTopSeconds + g.clinchControlSeconds);
+    return g.takedownsLanded * 6.0f + g.sweeps * 5.0f + g.reversals * 5.0f + g.advances * 3.0f +
+           g.escapes * 2.0f + g.submissionAttempts * 3.0f + g.maxSubmissionProgress * 8.0f + control * 0.25f;
+}
+void RoundManager::scoreRound(const FightStatistics& a, const FightStatistics& b) { scoreRound(a, b, false); }
+void RoundManager::scoreRound(const FightStatistics& a, const FightStatistics& b, bool advanced) {
     if (cards_.size() >= static_cast<std::size_t>(round_)) return;
-    const float scoreA = a.roundDamage() + a.roundLanded() * 2.0f + a.roundKnockdowns() * 25.0f;
-    const float scoreB = b.roundDamage() + b.roundLanded() * 2.0f + b.roundKnockdowns() * 25.0f;
+    float scoreA = a.roundDamage() + a.roundLanded() * 2.0f + a.roundKnockdowns() * 25.0f;
+    float scoreB = b.roundDamage() + b.roundLanded() * 2.0f + b.roundKnockdowns() * 25.0f;
+    if (advanced) { scoreA += grapplingScore(a.roundGrappling()); scoreB += grapplingScore(b.roundGrappling()); }
     if (std::abs(scoreA - scoreB) < .001f) { cards_.push_back({10, 10}); return; }
     const bool aWins = scoreA > scoreB;
     const auto& winner = aWins ? a : b;
