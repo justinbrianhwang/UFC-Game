@@ -48,7 +48,9 @@ _WIN = re.compile(r'(?<![A-Za-z0-9])[A-Za-z]:' + _SEP +
 _UNC = re.compile(r'(?<![A-Za-z0-9:<>\\])(?:\\\\\\\\|\\\\)(?=[A-Za-z0-9._$-])[^\\/\s"\'<>|]+' + _SEP +
                   r'(?:[^\\/:*?"<>|\r\n\t]+?' + _SEP + r')*[^\\/:*?"<>|\r\n\t\s,;\'")\]}]*')
 _URI = re.compile(r'\bfile:/{1,3}[^\s"\'<>]+', re.IGNORECASE)
-_POSIX = re.compile(r'(?<![\w.~:/\\>-])(?:~(?=/)|/(?=[^\s/]))(?:[^/\r\n\t"\'<>|]*?/)+[^/\s"\'<>|,;)\]}]*')
+# A path never starts right after a closing bracket: build ids such as
+# "GCC-14.2.1 20250110 (Red Hat 14.2.1-11)/Linux/<commit>" are not paths.
+_POSIX = re.compile(r'(?<![\w.~:/\\>)\]-])(?:~(?=/)|/(?=[^\s/]))(?:[^/\r\n\t"\'<>|]*?/)+[^/\s"\'<>|,;)\]}]*')
 _PATTERNS = (('file_uri', _URI), ('windows', _WIN), ('unc', _UNC), ('posix', _POSIX))
 
 TEXT_SUFFIXES = {'.md', '.toml', '.txt'}

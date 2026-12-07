@@ -238,6 +238,19 @@ def test_export_removes_paths_and_keeps_results(tmp_path):
         export_run(run, run / 'inside')
 
 
+@pytest.mark.parametrize('build_id', [
+    'GCC-14.2.1 20250110 (Red Hat 14.2.1-11)/Linux/c61b560',     # manylinux_2_28 toolchain
+    'Clang-15.0.0 (clang-1500.3.9.4)/macOS/c61b560',              # Apple clang
+    'Clang-18.1.3 (https://github.com/llvm/llvm-project.git abc)/Linux/c61b560',
+    'GCC-13.3.0/Linux/c61b560', 'MSVC-1950/Windows/c61b560', _core.build_id()])
+def test_export_keeps_build_ids_but_removes_real_paths(tmp_path, build_id):
+    from ufc_env.export import PathScrubber
+    scrub = PathScrubber(tmp_path / 'run')
+    assert scrub.text(build_id) == build_id
+    text = f'{build_id} (loaded /home/someone/models/a.zip)'
+    assert scrub.text(text) == f'{build_id} (loaded <local-path-1>)'
+
+
 def test_export_does_not_follow_symlinks(tmp_path):
     run = tmp_path / 'run'; run_evaluation(_config(), run)
     outside = tmp_path / 'outside.json'; outside.write_text('{"secret": 1}')
