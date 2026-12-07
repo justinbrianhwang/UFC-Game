@@ -4,6 +4,129 @@ This record separates test cases, C++ checks, simulation bouts, training timeste
 and replay steps, and states for every release what was executed, mocked, configured or not run.
 Newest release first; the v2.2.0 and v2.2.1 sections are historical records and are kept unchanged.
 
+## v2.3.0 final verification
+
+Local release candidate, **not published**. Code commit `89e153d`: the sdist, all six wheels and both game
+packages are built from it (later commits change only documentation). This section supersedes the
+"release candidate verification" section below for 2.3.0; that section is kept unchanged as the record of
+the first candidate. Same laptop (Intel Core i5-1235U, 2 performance + 8 efficiency cores, 12 logical CPUs,
+31.7 GB RAM): Windows 11 (build 26300), Ubuntu 24.04 under WSL2 with WSLg, and Docker Desktop (Docker
+Engine 29.10.1, Linux containers) for the official manylinux image. No GPU with CUDA (Intel Iris Xe only).
+
+Behaviour changes since the first candidate, each with a regression test: live trace files never replace
+an existing file and steps after an earlier `save_trace` are kept; live server option bounds and
+connection-flood handling; `ufc-eval export` no longer treats a parenthesised compiler version in the build
+id as a path (found by the manylinux tests); music files without the author's account metadata.
+
+### Builds
+
+| Artifact | Built on | From | Toolchain |
+|---|---|---|---|
+| `ufc_env-2.3.0.tar.gz` (sdist) | Windows | `89e153d` | scikit-build-core 1.1.2 via the in-tree backend |
+| wheels cp311 / cp312 / cp313 `win_amd64` | Windows, cibuildwheel 4.3.5 | the sdist | MSVC 19.50 (toolset 14.50); CPython 3.11.9 / 3.12.10 / 3.13.17 (nuget) |
+| wheels cp311 / cp312 / cp313 `manylinux_2_27_x86_64.manylinux_2_28_x86_64` | official `quay.io/pypa/manylinux_2_28_x86_64` image (digest `sha256:e0adf185...`), cibuildwheel 4.3.5 in Docker | the sdist | GCC 14.2.1 (gcc-toolset-14), `auditwheel repair --plat manylinux_2_28_x86_64` |
+| game `UFC_Championship.exe`, `trace_verify.exe` | Windows, fresh build directory | `git archive 89e153d` | MSVC 19.50, static runtime |
+| Ubuntu game package | WSL2 Ubuntu 24.04 | `git archive 89e153d` + raylib 5.5 source | built by `run.sh` from a fresh extract, GCC 13.3 |
+
+auditwheel tagged the Linux wheels `manylinux_2_27_x86_64.manylinux_2_28_x86_64`: the extension's highest
+versioned symbols are GLIBC_2.27 and GLIBCXX_3.4.21 / CXXABI_1.3.11, and it links only `libstdc++.so.6`,
+`libm.so.6`, `libgcc_s.so.1` and `libc.so.6` (`ldd` and `auditwheel show` in the image).
+
+Not built: macOS wheels (no macOS machine; configured for the free `macos-15-intel` and `macos-15`
+runners, never run).
+
+### Automated tests (execution)
+
+| Suite | Where | Result |
+|---|---|---|
+| C++ `logic_tests` (43 groups) | Windows MSVC, built from `git archive 89e153d` | 562,664 checks, 0 failures |
+| C++ `logic_tests` | Ubuntu GCC 13.3, built from the extracted Ubuntu game package | 562,664 checks, 0 failures |
+| pytest via cibuildwheel (`-m "not train" -W error`, fresh venv per wheel, tests of the unpacked sdist) | each of the 6 wheels: Windows cp311/312/313, manylinux cp311/312/313 (in the image) | 124 passed, 2 skipped (needs torch; needs `examples/`), 1 deselected - each |
+| pytest, wheel installed in a fresh venv, **container without any network** (`docker run --network none`), AlmaLinux 8.10 / glibc 2.28 (the manylinux image's own CPython) | manylinux cp311 / cp312 / cp313 | 125 passed, 1 skipped (needs torch), 5 deselected - each |
+| same suite, fresh venvs | Ubuntu 24.04 (WSL2), Python 3.11 / 3.12, manylinux wheels | 125 passed, 1 skipped, 5 deselected - each |
+| full suite with SB3 training | Windows, Python 3.11.6, torch 2.15.0 CPU, SB3 2.9.2, final cp311 wheel (fresh venv); `UFC_TRACE_VERIFY` set | 131 passed |
+| full suite with SB3 training | Ubuntu 24.04, Python 3.12.3, torch 2.15.0 CPU, SB3 2.9.2, final manylinux cp312 wheel | 131 passed |
+
+"tests of the kit": the repository's `python/tests`, `examples/` and `tools/` only, without the package
+source, so `ufc_env` is always the installed wheel. The oldest-allowed-versions run (torch 2.0.1, SB3 2.4.0,
+gymnasium 1.0.0, pettingzoo 1.24.0, numpy 1.26.4) was executed for the first candidate (below) and was not
+repeated for this build.
+
+New tests since the first candidate (`test_live_hardening.py` and additions to the 2.2.2 / 2.3.0 files):
+a reply lost after processing and resent on a new connection (applied once, the resend returns the cached
+transition, the same step with another action is `stale_step`); a different action for the same step while
+waiting (`conflict`, the first one is applied); two clients submitting simultaneously for 300 steps (same
+step ids and hashes on both); tokens of another session, of a closed session and of a session removed after
+the reattach timeout; error messages, `sessions` and `observe` never contain tokens; tokens absent from the
+`ufc-server` output, from trace files and from an export; the session limit and its release; option bounds;
+a 60-connection flood (16 served, 44 refused, then normal service); 5,000 malformed requests on one
+connection while another client keeps playing; trace files never overwritten across two servers, and late
+steps kept after `save_trace`; dashboard and registry with HTML/script injection in model names, agent
+names and metadata (no element or event-handler attribute from user text); build ids of the manylinux,
+Apple clang, LLVM, Ubuntu GCC and MSVC shape survive `export`.
+
+### Real processes (execution, not mocked)
+
+| Check | Windows 11 (final exe) | Ubuntu 24.04 WSLg (final package, built from a fresh extract) |
+|---|---|---|
+| replay exit codes 0 / 2 / 3 / 4 and ordinary close 0, directly and through `ufc-watch --wait` (window closed with a normal close request, never killed) | all pass | all pass (the trace is the Windows-recorded live match: cross-platform replay verified) |
+| live viewer: Python agent vs native Hard in the window, 4,431-step match | identical to the headless server; trace verifies | same |
+| 1.5 s policy delay at step 600 | step 600 and fight clock 7.99996 s unchanged | same |
+| window closed mid-match | game exits 0; 300-step partial trace verifies and equals the client's steps | same |
+| `tools/live_stress.py`: 16 recording sessions played to the end in parallel + 20,000 malformed requests + 60-connection flood, `ufc-server` as a separate process | 16/16 traces verify; 20,000/20,000 malformed requests answered; 17th session `limit`; no token in output or traces; server process tree 42.1 MB at start, 45.1 MB peak, 43.0 MB at the end | same checks pass; 39.0 / 41.6 / 40.1 MB |
+
+### Vectorized training (execution)
+
+- `tools/vec_autoreset_check.py` (SB3 `SubprocVecEnv`, 4 environments, two with a 1,500-step budget, fixed
+  observation-independent actions vs native Hard): 8 finished episodes, 5 natural and 3 time-limit
+  truncations; every episode equals its single-environment replay from the recorded seed in rewards (no
+  reward added or repeated by the automatic reset), length, terminated/truncated flags and
+  `terminal_observation`; `TimeLimit.truncated` set exactly for the truncations; the 4 observations returned
+  with a done flag equal a fresh reset with the next episode seed; all episode seeds unique and outside the
+  held-out range. Identical results on Windows (final wheel) and Ubuntu (final wheel).
+- `examples/train_ppo_parallel.py --envs 4 --timesteps 40000 --max-steps 6000 --eval-workers 2` (Windows,
+  final wheel): 40,960 timesteps, 7 natural training episodes across the 4 environments, unique episode
+  seeds, model saved, reloaded with `SB3PolicyAgent` (prediction compared), evaluated: 4/4 matches complete
+  (all truncated at 6,000 steps: the short-trained policy does not finish fights). A small infrastructure
+  check, not a trained fighter.
+
+### Compatibility (execution, final Windows wheel; inputs hashed before and after, unchanged)
+
+- v2.2.0 example traces: 5 / 5 verify.
+- Corrected v2.2.1 reference benchmark, **all 384 unique configurations** (`examples/benchmark_reference.toml`,
+  8 workers): 384 / 384 found by gameplay id and identical (category, outcomes, method, round, simulated
+  time, steps, statistics, returns) to the corrected rows derived from the v2.2.0 release asset.
+- v2.2.0 PPO checkpoint: 6 / 6 evaluation matches identical in all those fields, returns included, when the
+  evaluation uses the reward configuration recorded in the v2.2.0 manifest (a first attempt without it
+  differed only in the returns, as expected).
+- First match (`examples/first_match.py`) in the offline AlmaLinux container: side 1 KO after 2,512 steps,
+  the same as v2.2.0 / v2.2.1; its trace verifies.
+
+### Offline operation (execution)
+
+- Windows, final wheel: `tools/offline_check.py --with-training` (Python audit hook in every process): all
+  steps pass, zero refused attempts.
+- Linux, OS level: the manylinux cp311 / cp312 / cp313 checks ran in a container started with
+  `--network none` (only the loopback interface exists; connections to outside addresses failed with
+  `ENETUNREACH` and name lookups failed). Installing from a local wheel directory, the first match, the
+  offline workflow (live server and Python client with recording, parallel evaluation, registry,
+  dashboard, export), `ufc-eval init / plan / run --workers 2` and the test suite all ran there. This
+  covers every process, native code included, but only on Linux; no OS-level isolation was applied on
+  Windows (that would need a firewall change, which was not made).
+
+### Measurements
+
+Repeated parallel throughput (5 runs per worker count on Windows and on WSL2) and the WSL2 analysis are in
+[PARALLEL_SIMULATION.md](PARALLEL_SIMULATION.md#repeated-measurements-final-build).
+
+### Not executed
+
+- macOS builds and tests (no macOS machine; configured only). There is no macOS game package.
+- Any CUDA run: no NVIDIA GPU. Only the "CUDA requested but unavailable" error path is tested.
+- The GitHub Actions workflow (written, never run).
+- OS-level network isolation on Windows.
+- Human keyboard/gamepad playtesting (out of scope).
+
 ## v2.3.0 release candidate verification
 
 Local release candidate, **not published**. Code commit `823b903` (later commits change only docs and one

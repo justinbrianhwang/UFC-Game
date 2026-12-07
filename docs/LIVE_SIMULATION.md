@@ -136,9 +136,21 @@ recorded live matches the trace recorded by `MatchSession` byte for byte after t
 within one build; bitwise equality across operating systems and compilers is observed for the builds in
 [SDK_VERIFICATION.md](SDK_VERIFICATION.md), not guaranteed in general.
 
+## Robustness checks
+
+`tools/live_stress.py` runs `ufc-server` as a separate process with 16 recording sessions played to the end
+in parallel, one connection sending 20,000 malformed requests and another thread opening 60 connections.
+On Windows 11 and on Ubuntu 24.04 all 16 traces verified, every malformed request was answered, the 17th
+session was refused with `limit`, no token appeared in the server output or the traces, and the server's
+memory stayed at about 40-45 MB (start, peak and end within 3.5 MB of each other). Edge cases such as lost
+replies, resends on a new connection, conflicting actions, simultaneous submissions, expired tokens and trace
+files that already exist are covered by `python/tests/test_live_hardening.py`; limits and token handling are
+described in [PROTOCOL.md](PROTOCOL.md#transport).
+
 ## Limitations
 
-- Local only: loopback TCP, no remote hosting or authentication beyond session tokens.
+- Local only: loopback TCP, no remote hosting or authentication beyond session tokens. Tokens are compared
+  with ordinary string comparison (not constant-time); the server is meant for a single trusted computer.
 - One step per round trip: a live match is slower than in-process simulation. Measured with
   `tools/live_throughput.py` (scripted agent vs native Hard, one client): Windows 11 2,494 steps/s live vs
   4,868 in-process; Ubuntu 24.04 (WSL2) 3,095 vs 6,028 - still about 40-50 times real time. Use `ufc-eval`

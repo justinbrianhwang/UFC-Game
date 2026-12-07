@@ -45,11 +45,67 @@ or on `device = "cpu"` with several workers (small MLP policies are usually fast
 single-observation inference). There is no automatic batching across matches; a shared inference
 server is not part of this release.
 
-### Measured throughput
+### Repeated measurements (final build)
+
+`tools/bench_parallel.py --workers 1 2 4 8 --repeat 5` with the final 2.3.0 wheels (commit `89e153d`):
+the same 128-match configuration, 5 repetitions per worker count, interleaved (1, 2, 4, 8, 1, 2, ...). The
+repetitions measure throughput only; they are not additional evaluation samples (every run plays the same
+128 matches, 286,792 simulation steps). No run was excluded. Same laptop as below (i5-1235U), Docker
+Desktop stopped, no other workload started; the laptop's power and thermal state were not controlled.
+
+**Windows 11**, Python 3.11.6, final cp311 wheel. Mean ± standard deviation [min - max] of 5 runs; CPU
+time from psutil sampling of the process tree.
+
+| workers | wall s | matches/s | steps/s | CPU utilisation of the machine | CPU s per match | peak memory MB (max) | speed-up of means | per-repetition speed-up (median) |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 151.5 ± 68.6 [65.0 - 204.4] | 1.06 ± 0.61 | 2,382 ± 1,376 | 7.8 % | 1.13 ± 0.51 | 61 | 1.00 | - |
+| 2 | 69.6 ± 16.2 [46.5 - 83.4] | 1.94 ± 0.53 | 4,339 ± 1,179 | 15.4 % | 1.05 ± 0.25 | 147 | 2.18 | 1.40 - 2.55 (2.40) |
+| 4 | 44.8 ± 10.3 [38.0 - 63.0] | 2.96 ± 0.54 | 6,624 ± 1,202 | 27.8 % | 1.24 ± 0.22 | 231 | 3.38 | 1.71 - 5.14 (3.18) |
+| 8 | 40.9 ± 6.8 [32.9 - 48.7] | 3.20 ± 0.55 | 7,171 ± 1,233 | 40.7 % | 1.66 ± 0.11 | 399 | 3.70 | 1.87 - 4.77 (4.11) |
+
+The 1-worker runs fell into two groups: about 200 s in repetitions 1-3 and 65-89 s in repetitions 4-5,
+with 1.48 vs 0.49-0.67 CPU seconds per match. The same work took about three times the CPU time, i.e. the
+single process ran on a slower core or at a lower clock (on this CPU most likely an efficiency core or a
+power-saving state chosen by Windows); it was not waiting. Speed-ups computed against those slow runs are
+therefore inflated; the per-repetition ranges show the spread. The first candidate's single runs (below)
+had 70.3 s for 1 worker, inside this range.
+
+**Ubuntu 24.04 under WSL2**, Python 3.12.3, final manylinux cp312 wheel. CPU time exact
+(`getrusage(RUSAGE_CHILDREN)`, includes every worker process).
+
+| workers | wall s | matches/s | steps/s | CPU utilisation of the machine | CPU s per match | peak memory MB (max) | speed-up of means | per-repetition speed-up (median) |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 99.5 ± 8.6 [87.0 - 109.4] | 1.30 ± 0.12 | 2,901 ± 261 | 3.9 % | 0.37 ± 0.04 | 45 | 1.00 | - |
+| 2 | 59.1 ± 4.4 [54.9 - 64.8] | 2.18 ± 0.16 | 4,874 ± 355 | 10.0 % | 0.57 ± 0.18 | 144 | 1.68 | 1.57 - 1.79 (1.69) |
+| 4 | 54.2 ± 1.9 [52.9 - 57.4] | 2.36 ± 0.08 | 5,293 ± 179 | 15.6 % | 0.81 ± 0.21 | 230 | 1.83 | 1.62 - 2.07 (1.90) |
+| 8 | 54.3 ± 7.1 [45.7 - 64.1] | 2.39 ± 0.31 | 5,348 ± 687 | 19.2 % | 0.98 ± 0.18 | 404 | 1.83 | 1.49 - 2.27 (1.98) |
+
+All 40 runs completed 128/128 matches with no failure, truncation or non-zero exit, and every run's rows
+equal the first 1-worker run apart from the latency fields.
+
+**Why WSL2 scales unevenly** (measured indicators; the cause is likely but not proven):
+
+- The CPU time needed per match grows with the worker count, from 0.37 s (1 worker) to 0.81 s (4) and 0.98 s
+  (8). Each worker process runs 2-3 times slower than a single process, so the extra processes add little.
+- With 8 workers the processes received only 0.192 x 12 = about 2.3 CPUs on average over the run, although
+  8 runnable processes existed. The same code on Windows reached about 4.9 CPUs with 8 workers. The WSL2
+  virtual machine's vCPUs do not get a full physical core each.
+- A single process pinned to each vCPU in turn (`taskset`, 16 matches, twice per vCPU) ran at 1,971 -
+  3,627 steps/s, and the same vCPU differed by up to 36 % between the two passes (vCPU 1: 2,668 and 3,627).
+  The vCPUs have no fixed speed: Hyper-V places them on whichever host core is free, and this laptop CPU
+  has 2 performance cores with hyper-threading (4 threads, faster) and 8 efficiency cores (slower), shared
+  with Windows itself.
+- So in WSL2 more workers mostly means more processes sharing the same few fast host threads plus slower
+  efficiency cores; beyond 2 workers the gain is small and varies between runs. A native Linux installation
+  or a desktop CPU with uniform cores was not measured; numbers there may differ substantially.
+
+### Measured throughput (first release candidate, single runs)
 
 `tools/bench_parallel.py --workers 1 2 4 8` runs `examples/parallel_benchmark.toml` (128 full matches:
 the scripted agent and the native AI at several levels, side-swapped) into fresh directories and compares
-every row with the 1-worker run. Numbers depend on the machine; these are single runs, not averages.
+every row with the 1-worker run. Numbers depend on the machine; these are single runs, not averages. They
+are kept as measured for the first candidate (code `823b903`); the repeated measurements above supersede
+them.
 
 Machine: laptop with an Intel Core i5-1235U (2 performance + 8 efficiency cores, 12 logical CPUs) and
 31.7 GB RAM. Windows 11 with Python 3.11.6 and the release wheel; Ubuntu 24.04 under WSL2 on the same

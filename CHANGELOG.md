@@ -30,7 +30,12 @@ is used or required.
   or a 127.0.0.1 server, built on the same summary function as `summary.json`.
 - Examples: `live_agent.py`, `live_two_models.py`, `numpy_policy_agent.py` (non-PyTorch adapter),
   `parallel_benchmark.toml`. Tools: `trace_verify` (direct C++ replay), `replay_exit_check.py`,
-  `live_viewer_check.py`, `offline_check.py`, `window_close.py`.
+  `live_viewer_check.py`, `offline_check.py`, `window_close.py`, `live_throughput.py`, `live_stress.py`
+  (16 recorded sessions with a malformed-request and a connection flood), `vec_autoreset_check.py`
+  (SB3 vectorized automatic resets against single-environment replays); `bench_parallel.py --repeat N`.
+- Wheels: manylinux_2_28 x86_64 wheels built with cibuildwheel in the official manylinux image and repaired
+  with auditwheel; the manual workflow now uses the current free runners (`macos-15-intel`, `macos-15`,
+  `windows-2025`, `ubuntu-24.04`) and current action versions.
 - Summaries: per-agent combat means (damage, strikes, accuracy, knockdowns, final stamina); rows record
   final health and stamina. `compute_summary` is a pure function.
 
@@ -45,6 +50,9 @@ is used or required.
 - Live server resource bounds: `max_connections` (1-32) and `max_sessions` (1-64) are validated; during a
   connection flood at most 16 refused connections wait for their error message; on POSIX a descriptor
   that `select()` cannot watch is closed.
+- `ufc-eval export` treated the end of a build id such as `GCC-14.2.1 20250110 (Red Hat 14.2.1-11)/Linux/<commit>`
+  (manylinux toolchain; Apple clang has the same shape) as a local path and replaced it in the shared copy;
+  a path is no longer recognised directly after a closing bracket. Found by the manylinux wheel tests.
 - Release packaging: the ID3 artist tag of the three music files contained the author's personal account
   name, and the song-page links pointed to that account; both were removed together with Suno's
   now-invalid C2PA signature block (it signs every byte of the file). The audio frames are byte-identical

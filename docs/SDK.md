@@ -31,30 +31,28 @@ Commands installed with the wheel: `ufc-eval` (plan / run / summarize / replay /
 
 ### Platform support (v2.3.0)
 
-The SDK (Python wheel) and the game (graphical executable) are separate: macOS rows below are about the
-SDK only; there is no macOS game package.
+The SDK (Python wheel) and the game (graphical executable) are separate. The SDK is headless and needs
+no display; the game needs a desktop session with OpenGL 3.3. macOS rows below are about the SDK only:
+there is no macOS game package and the game has not been built or run on macOS.
 
-"Executed" means a wheel was built from the sdist on that platform, installed in a new virtual
-environment and tested from outside the source tree. "Configured" means the build is set up
-(`pyproject.toml` `[tool.cibuildwheel]`, `.github/workflows/wheels.yml`) but has not been run.
+"Executed" means a wheel was built from the sdist with `cibuildwheel` (the same configuration the
+workflow uses), installed in a new virtual environment and tested from outside the source tree.
+"Configured" means the build is set up (`pyproject.toml` `[tool.cibuildwheel]`,
+`.github/workflows/wheels.yml`, manual trigger, free standard GitHub runners) but has not been run.
 
 | OS / architecture | Python | Compiler | Status | Evidence |
 |---|---|---|---|---|
-| Windows 10/11 x64 | 3.11 | MSVC 19.50 | **executed** | see [SDK_VERIFICATION.md](SDK_VERIFICATION.md#v230-release-candidate-verification) |
-| Windows 10/11 x64 | 3.12 | MSVC 19.50 | **executed** | same |
-| Windows 10/11 x64 | 3.13 | MSVC 19.50 | **executed** | same |
-| Linux x86_64, Ubuntu 24.04 (glibc 2.39), plain `linux_x86_64` wheel | 3.11, 3.12 | GCC 13.3 | **executed** | same |
-| Linux x86_64 manylinux_2_28 (glibc >= 2.28) | 3.11, 3.12, 3.13 | gcc-toolset (manylinux image) | configured, **not executed** | no container runtime was available locally |
-| macOS x86_64 (10.15+) | 3.11, 3.12, 3.13 | Apple Clang | configured, **not executed** | no macOS machine |
-| macOS arm64 (11.0+) | 3.11, 3.12, 3.13 | Apple Clang | configured, **not executed** | no macOS machine |
-| Linux x86_64 Ubuntu 24.04 | 3.13 | GCC 13.3 | not verified | no interpreter installed there |
+| Windows 10/11 x64 | 3.11, 3.12, 3.13 | MSVC 19.50 | **executed** | [SDK_VERIFICATION.md](SDK_VERIFICATION.md#v230-final-verification) |
+| Linux x86_64 manylinux_2_28 (glibc >= 2.28) | 3.11, 3.12, 3.13 | GCC 14.2 (gcc-toolset-14 in the official manylinux_2_28 image) | **executed** (built and tested in the image; installed and tested on AlmaLinux 8 / glibc 2.28 without network, and on Ubuntu 24.04) | same |
+| macOS x86_64 (10.15+) | 3.11, 3.12, 3.13 | Apple Clang | configured, **not executed** | no macOS machine; runner `macos-15-intel` |
+| macOS arm64 (11.0+) | 3.11, 3.12, 3.13 | Apple Clang | configured, **not executed** | no macOS machine; runner `macos-15` |
 
-The locally built Linux wheels are plain `linux_x86_64` wheels (Ubuntu 24.04, glibc 2.39). They are
-not manylinux wheels and are not renamed as such; they are not expected to load on older
-distributions. manylinux_2_28 wheels are produced by `cibuildwheel` inside the official
-`quay.io/pypa/manylinux_2_28_x86_64` image and repaired/checked with `auditwheel repair --plat
-manylinux_2_28_x86_64`, which fails if the extension needs a library outside the policy (the SDK links
-only libstdc++/libgcc/libc/libm; it has no GUI dependencies). That has not been run yet.
+The Linux wheels are real manylinux wheels: built inside the official `quay.io/pypa/manylinux_2_28_x86_64`
+image and repaired with `auditwheel repair --plat manylinux_2_28_x86_64`. auditwheel tags them
+`manylinux_2_27_x86_64.manylinux_2_28_x86_64` (the extension needs nothing newer than glibc 2.27) and
+the extension links only the C/C++ runtime (`libstdc++`, `libgcc_s`, `libm`, `libc`); it has no GUI
+dependency. The plain `linux_x86_64` wheels of the 2.3.0 release candidate (built on Ubuntu 24.04,
+glibc 2.39) are not part of the release.
 
 The Windows wheels link the Microsoft C++ runtime dynamically (`/MD`), which is installed with Python.
 
@@ -68,12 +66,15 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe -c "import ufc_env, ufc_env._core as c; print(ufc_env.__version__, c.build_id())"
 ```
 
-Ubuntu 24.04:
+Linux x86_64 (any distribution with glibc 2.28 or newer and Python 3.11-3.13):
 
 ```bash
 python3.12 -m venv .venv
-.venv/bin/python -m pip install ufc_env-2.3.0-cp312-cp312-linux_x86_64.whl
+.venv/bin/python -m pip install ufc_env-2.3.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
 ```
+
+The wheels are attached to the GitHub release once it is published. Until then (or on macOS, or for
+another Python version) build and install from a checkout with `python -m pip install .` (see below).
 
 Training extra (Stable-Baselines3 + PyTorch, CPU build shown; pick a CUDA build of PyTorch to train on
 your own NVIDIA GPU):
@@ -122,7 +123,10 @@ After installation nothing needs the Internet. `tools/offline_check.py` runs the
 server and a Python agent playing a recorded live match, parallel evaluation with 2 workers, training
 and reloading a small SB3 policy on the CPU, the model registry, the dashboard (file and 127.0.0.1
 server) and `ufc-eval export` - while a Python audit hook in every process refuses any connection or
-name lookup that is not loopback. It passed with zero refused attempts (Windows, Python 3.11).
+name lookup that is not loopback. It passed with zero refused attempts (Windows, Python 3.11). The hook
+only sees Python code. On Linux the same workflow, the first match and the test suite were also run in a
+container without any network interface except loopback (`docker run --network none`, glibc 2.28), which
+covers native code as well; on Windows no OS-level isolation was tested.
 
 ## First match and custom agents
 
