@@ -147,6 +147,42 @@ std::string LiveProtocol::randomToken() {
     for (int i = 0; i < 4; ++i) { char buf[9]; std::snprintf(buf, sizeof buf, "%08x", static_cast<unsigned>(rd())); out += buf; }
     return out;
 }
+json::Value advancedJson(const AdvancedObservation& a) {
+    json::Value d = json::Value::object(), fighters = json::Value::array();
+    d.set("position", json::Value::integer(int(a.position))); d.set("clinchControl", json::Value::number32(a.clinchControl));
+    d.set("ground", json::Value::integer(int(a.ground))); d.set("top", json::Value::integer(a.top));
+    d.set("submission", json::Value::integer(int(a.submission)));
+    d.set("submissionAttacker", json::Value::integer(a.submissionAttacker));
+    d.set("submissionProgress", json::Value::number32(a.submissionProgress));
+    for (const auto& f : a.fighters) {
+        json::Value x = json::Value::object();
+        x.set("stance", json::Value::integer(int(f.stance)));
+        x.set("stanceSwitchProgress", json::Value::number32(f.stanceSwitchProgress));
+        x.set("cageDistance", json::Value::number32(f.cageDistance)); x.set("backToCage", json::Value::boolean(f.backToCage));
+        x.set("attempt", json::Value::integer(int(f.attempt))); x.set("attemptProgress", json::Value::number32(f.attemptProgress));
+        x.set("heldAction", json::Value::integer(int(f.heldAction))); x.set("heldProgress", json::Value::number32(f.heldProgress));
+        x.set("recovery", json::Value::number32(f.recovery));
+        fighters.push(x);
+    }
+    d.set("fighters", fighters);
+    return d;
+}
+json::Value grapplingJson(const GrapplingStats& g) {
+    json::Value d = json::Value::object();
+    const auto i = [&](const char* k, int v) { d.set(k, json::Value::integer(v)); };
+    const auto f = [&](const char* k, float v) { d.set(k, json::Value::number32(v)); };
+    i("feints", g.feints); i("stance_switches", g.stanceSwitches); i("clinch_attempts", g.clinchAttempts);
+    i("clinch_entries", g.clinchEntries); i("clinch_breaks", g.clinchBreaks); f("clinch_control_seconds", g.clinchControlSeconds);
+    i("takedown_attempts", g.takedownAttempts); i("takedowns_landed", g.takedownsLanded);
+    i("takedown_defense_attempts", g.takedownDefenseAttempts); i("takedowns_defended", g.takedownsDefended);
+    f("ground_top_seconds", g.groundTopSeconds); f("ground_bottom_seconds", g.groundBottomSeconds);
+    i("advances", g.advances); i("sweeps", g.sweeps); i("reversals", g.reversals); i("escapes", g.escapes);
+    i("stand_ups", g.standUps); i("ground_strikes_attempted", g.groundStrikesAttempted);
+    i("ground_strikes_landed", g.groundStrikesLanded); i("submission_attempts", g.submissionAttempts);
+    i("submission_finishes", g.submissionFinishes); i("submission_escapes", g.submissionEscapes);
+    f("max_submission_progress", g.maxSubmissionProgress); i("rejected_actions", g.rejectedActions);
+    return d;
+}
 json::Value LiveProtocol::observationJson(const Observation& o) {
     json::Value d = json::Value::object(), fighters = json::Value::array();
     for (const auto& f : o.fighters) fighters.push(fighterJson(f));
@@ -155,7 +191,11 @@ json::Value LiveProtocol::observationJson(const Observation& o) {
     d.set("roundTimeLeft", json::Value::number32(o.roundTimeLeft)); d.set("roundPhase", json::Value::integer(int(o.roundPhase)));
     d.set("over", json::Value::boolean(o.over)); d.set("winner", json::Value::integer(o.winner));
     d.set("method", json::Value::integer(int(o.method))); d.set("fightSeconds", json::Value::number32(o.fightSeconds));
+    if (o.adv.ruleset == Ruleset::Advanced) d.set("advanced", advancedJson(o.adv));
     return d;
+}
+std::string LiveProtocol::stateHash(const LiveSession& s, const Observation& o) {
+    return hex64(s.ruleset == Ruleset::Advanced ? hashObservationV2(o, &s.env->match().advanced()) : hashObservation(o));
 }
 json::Value LiveProtocol::statsJson(const FightEnv& env, int side) {
     const FightStatistics& s = env.match().stats(side);
@@ -166,25 +206,32 @@ json::Value LiveProtocol::statsJson(const FightEnv& env, int side) {
     d.set("landed", json::Value::integer(s.landedStrikes())); d.set("attempts", json::Value::integer(s.totalStrikes()));
     d.set("knockdowns", json::Value::integer(s.knockdowns())); d.set("counters", json::Value::integer(s.counterHits()));
     d.set("perfect_dodges", json::Value::integer(s.perfectDodges()));
+    if (env.match().advancedRules()) d.set("grappling", grapplingJson(s.grappling()));
     return d;
 }
-json::Value LiveProtocol::commandJson(const FighterCommand& c) {
+json::Value LiveProtocol::commandJson(const FighterCommand& c, bool advanced) {
     json::Value d = json::Value::object();
     d.set("moveDir", json::Value::number32(c.moveDir)); d.set("fastStep", json::Value::boolean(c.fastStep));
     d.set("guard", json::Value::boolean(c.guard)); d.set("slip", json::Value::boolean(c.slip));
     d.set("duck", json::Value::boolean(c.duck)); d.set("hasAttack", json::Value::boolean(c.hasAttack));
     d.set("attack", json::Value::integer(int(c.attack))); d.set("special", json::Value::boolean(c.special));
+    if (advanced) {
+        d.set("switchStance", json::Value::boolean(c.switchStance)); d.set("feint", json::Value::boolean(c.feint));
+        d.set("grapple", json::Value::integer(int(c.grapple)));
+    }
     return d;
 }
 // A command uses screen coordinates (moveDir -1 = left), exactly as stored in traces. All eight fields
 // are required, booleans must be JSON booleans, attack an integer 0..10 and moveDir finite in [-1, 1].
-bool LiveProtocol::parseCommand(const json::Value& v, FighterCommand& out, std::string& error) {
-    static const char* fields[] = {"moveDir", "fastStep", "guard", "slip", "duck", "hasAttack", "attack", "special"};
+// Advanced sessions additionally require switchStance, feint (booleans) and grapple (integer 0..12).
+bool LiveProtocol::parseCommand(const json::Value& v, FighterCommand& out, std::string& error, bool advanced) {
+    static const char* fields[] = {"moveDir", "fastStep", "guard", "slip", "duck", "hasAttack", "attack", "special",
+                                   "switchStance", "feint", "grapple"};
     try {
         if (!v.isObject()) { error = "command must be an object"; return false; }
         for (const auto& m : v.members()) {
             bool known = false;
-            for (const char* f : fields) known |= m.first == f;
+            for (int k = 0; k < (advanced ? 11 : 8); ++k) known |= m.first == fields[k];
             if (!known) { error = "unknown command field: " + m.first; return false; }
         }
         FighterCommand c;
@@ -196,6 +243,12 @@ bool LiveProtocol::parseCommand(const json::Value& v, FighterCommand& out, std::
         const long long attack = v.at("attack").asInt();
         if (attack < 0 || attack >= static_cast<long long>(AttackType::Count)) { error = "attack must be an integer 0..10"; return false; }
         c.attack = static_cast<AttackType>(attack);
+        if (advanced) {
+            c.switchStance = v.at("switchStance").asBool(); c.feint = v.at("feint").asBool();
+            const long long grapple = v.at("grapple").asInt();
+            if (grapple < 0 || grapple >= static_cast<long long>(GrappleAction::Count)) { error = "grapple must be an integer 0..12"; return false; }
+            c.grapple = static_cast<GrappleAction>(grapple);
+        }
         out = c; return true;
     } catch (const std::exception& e) { error = e.what(); return false; }
 }
@@ -253,6 +306,7 @@ json::Value LiveProtocol::sessionSummary(const LiveSession& s, double now) const
     d.set("fighters", fighters); d.set("controllers", controllers); d.set("names", names); d.set("attached", attached);
     d.set("rounds", json::Value::integer(s.rounds)); d.set("max_steps", json::Value::integer(s.maxSteps));
     d.set("record", json::Value::boolean(s.record));
+    d.set("ruleset", json::Value::string(toString(s.ruleset)));
     if (!s.failure.empty()) d.set("failure", json::Value::string(s.failure));
     if (s.waitingSince >= 0) d.set("waiting_seconds", json::Value::number(now - s.waitingSince));
     return d;
@@ -268,14 +322,22 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
     if (!isKnown) reject("unknown_op", "Unknown operation: " + op);
     if (op == "hello") {
         const long long version = intField(req, "protocol", -1, -1, 1000000);
-        if (version != kLiveProtocolVersion) {
+        if (version < kLiveMinProtocolVersion || version > kLiveProtocolVersion) {
             closeAfter = true;
-            reject("protocol_mismatch", "Server speaks protocol " + std::to_string(kLiveProtocolVersion) +
-                   ", client requested " + std::to_string(version));
+            reject("protocol_mismatch", "Server speaks protocols " + std::to_string(kLiveMinProtocolVersion) + ".." +
+                   std::to_string(kLiveProtocolVersion) + ", client requested " + std::to_string(version));
         }
         conns_[conn].hello = true;
+        conns_[conn].protocol = static_cast<int>(version);
         conns_[conn].client = shortString(req.find("client"), "client");
-        body.set("protocol", json::Value::integer(kLiveProtocolVersion));
+        body.set("protocol", json::Value::integer(version));
+        if (version >= 2) {
+            json::Value rulesets = json::Value::array(), schemas = json::Value::object();
+            rulesets.push(json::Value::string("legacy")); rulesets.push(json::Value::string("advanced"));
+            schemas.set("legacy", json::Value::integer(1)); schemas.set("advanced", json::Value::integer(2));
+            body.set("rulesets", rulesets); body.set("schemas", schemas);
+            body.set("advanced_ruleset_version", json::Value::integer(adv::kRulesetVersion));
+        }
         body.set("server", json::Value::string("ufc-live"));
         body.set("engine_version", json::Value::string(kEngineVersion));
         body.set("build_id", json::Value::string(buildId()));
@@ -314,6 +376,13 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
             claim = {c->items()[0].asBool(), c->items()[1].asBool()};
         }
         if (const json::Value* r = req.find("record"); r && !r->isNull()) s->record = r->asBool();
+        if (const json::Value* r = req.find("ruleset"); r && !r->isNull()) {
+            if (conns_[conn].protocol < 2) reject("protocol_required", "ruleset selection needs protocol 2");
+            const std::string name = shortString(r, "ruleset");
+            if (name == "advanced") s->ruleset = Ruleset::Advanced;
+            else if (name != "legacy") reject("bad_request", "ruleset must be \"legacy\" or \"advanced\"");
+        }
+        s->protocol = conns_[conn].protocol;
         if (s->record && options_.traceDir.empty()) reject("recording_disabled", "Start the server with a trace directory to record");
         if (!s->controllers[0].external && !s->controllers[1].external)
             reject("bad_request", "At least one controller must be \"external\" (a client advances the match)");
@@ -329,7 +398,7 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
             }
             else sideTokens.push(json::Value());
         }
-        MatchConfig config; config.rounds = s->rounds; config.seed = 1;
+        MatchConfig config; config.rounds = s->rounds; config.seed = 1; config.ruleset = s->ruleset;
         s->env = std::make_unique<FightEnv>(s->fighters[0], s->fighters[1], config);
         body.set("session", json::Value::string(s->id)); body.set("owner_token", json::Value::string(s->ownerToken));
         body.set("side_tokens", sideTokens); body.set("controllers", controllers);
@@ -338,6 +407,9 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
         return body;
     }
     LiveSession& s = session(req);
+    // never reinterpret protocol-1 messages for an advanced session
+    if (s.ruleset == Ruleset::Advanced && conns_[conn].protocol < 2)
+        reject("protocol_required", "Session " + s.id + " uses the advanced ruleset; connect with protocol 2");
     if (op == "attach") {
         const std::string token = shortString(&field(req, "token"), "token");
         const std::string name = shortString(req.find("name"), "name");    // validated before any change
@@ -369,7 +441,7 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
         body = sessionSummary(s, now);
         const Observation o = s.env->observe();
         body.set("observation", observationJson(o));
-        body.set("hash", json::Value::string(hex64(hashObservation(o))));
+        body.set("hash", json::Value::string(stateHash(s, o)));
         json::Value stats = json::Value::array(); stats.push(statsJson(*s.env, 0)); stats.push(statsJson(*s.env, 1));
         body.set("stats", stats); body.set("result", resultJson(s.env->match().result()));
         if (s.episode > 0) {
@@ -394,8 +466,9 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
             if (m.first != "0" && m.first != "1") reject("bad_request", "action keys must be \"0\" or \"1\"");
             const int side = m.first[0] - '0';
             FighterCommand c; std::string error;
-            if (!parseCommand(m.second, c, error)) reject("invalid_action", "side " + m.first + ": " + error);
-            commands[side] = c; canonical[side] = commandJson(c).dump(); sides.push_back(side);
+            const bool advanced = s.ruleset == Ruleset::Advanced;
+            if (!parseCommand(m.second, c, error, advanced)) reject("invalid_action", "side " + m.first + ": " + error);
+            commands[side] = c; canonical[side] = commandJson(c, advanced).dump(); sides.push_back(side);
         }
         // a retry of the request that produced the current state returns the cached transition
         if (requested == s.step - 1 && !s.lastTransition.empty()) {
@@ -462,14 +535,15 @@ json::Value LiveProtocol::dispatch(int conn, const json::Value& id, const std::s
             for (int i = 0; i < 2; ++i) { controllers.push(json::Value::string(s.controllers[i].spec)); policies.push(json::Value::unsignedInteger(policy[i])); }
             meta.set("live_session", json::Value::string(s.id)); meta.set("episode", json::Value::integer(s.episode));
             meta.set("controllers", controllers); meta.set("root_seed", json::Value::unsignedInteger(root));
-            meta.set("policy_seeds", policies); meta.set("protocol", json::Value::integer(kLiveProtocolVersion));
+            meta.set("policy_seeds", policies); meta.set("protocol", json::Value::integer(s.protocol));
+            meta.set("ruleset", json::Value::string(toString(s.ruleset)));
             s.env->startRecording(s.id + "-e" + std::to_string(s.episode), meta.dump());
         }
         s.category = "running"; s.failure.clear(); s.step = 0; s.lastTransition.clear(); s.lastCanonical = {};
         s.traceFile.clear(); s.stepStartedAt = -1; s.lastStepAt = now; s.waitingSince = now;
         s.viewerEvents.clear(); ++s.viewerSerial; lastActive_ = s.id;
         body.set("session", json::Value::string(s.id)); body.set("step", json::Value::integer(0));
-        body.set("observation", observationJson(o)); body.set("hash", json::Value::string(hex64(hashObservation(o))));
+        body.set("observation", observationJson(o)); body.set("hash", json::Value::string(stateHash(s, o)));
         json::Value seeds = json::Value::object(), policies = json::Value::array();
         policies.push(json::Value::unsignedInteger(policy[0])); policies.push(json::Value::unsignedInteger(policy[1]));
         seeds.set("root", json::Value::unsignedInteger(root)); seeds.set("native", json::Value::integer(FightEnv::nativeSeedFor(root)));
@@ -527,12 +601,12 @@ json::Value LiveProtocol::transition(LiveSession& s, const std::array<FighterCom
     json::Value t = json::Value::object();
     t.set("session", json::Value::string(s.id)); t.set("step", json::Value::integer(s.step));
     t.set("observation", observationJson(r.observation));
-    t.set("hash", json::Value::string(hex64(hashObservation(r.observation))));
+    t.set("hash", json::Value::string(stateHash(s, r.observation)));
     json::Value events = json::Value::array();
     for (const auto& e : r.events) events.push(eventJson(e));
     t.set("events", events);
     json::Value stats = json::Value::array(), commands = json::Value::array();
-    for (int i = 0; i < 2; ++i) { stats.push(statsJson(*s.env, i)); commands.push(commandJson(applied[i])); }
+    for (int i = 0; i < 2; ++i) { stats.push(statsJson(*s.env, i)); commands.push(commandJson(applied[i], s.ruleset == Ruleset::Advanced)); }
     t.set("stats", stats); t.set("commands", commands);
     t.set("terminated", json::Value::boolean(s.category == "natural"));
     t.set("truncated", json::Value::boolean(s.category == "truncated"));

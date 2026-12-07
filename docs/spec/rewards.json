@@ -1,0 +1,25 @@
+{
+ "reward_v1": {
+  "version": "reward_v1",
+  "win": 1.0,
+  "loss": -1.0,
+  "draw": 0.0,
+  "damage_dealt": 0.0,
+  "damage_taken": 0.0,
+  "knockdowns": 0.0,
+  "stamina": 0.0
+ },
+ "reward_v2": {
+  "version": "reward_v2",
+  "win": 1.0,
+  "loss": -1.0,
+  "draw": 0.0,
+  "damage_dealt": 0.0,
+  "damage_taken": 0.0,
+  "knockdowns": 0.0,
+  "stamina": 0.0,
+  "position": 0.0,
+  "submission": 0.0,
+  "gamma": 1.0
+ }
+}

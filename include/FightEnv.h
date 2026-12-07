@@ -1,4 +1,5 @@
 #pragma once
+#include "AdvancedCombat.h"
 #include "FightStatistics.h"
 #include "Match.h"
 #include "RoundManager.h"
@@ -40,6 +41,9 @@ struct Observation {
     int winner = -1;                         // side 0/1, -1 draw or not over
     FinishMethod method = FinishMethod::None;
     float fightSeconds = 0.0f;
+    // Advanced ruleset (schema 2). Filled only for advanced matches; NOT part of hashObservation (v1),
+    // which keeps Legacy traces and hashes unchanged; hashObservationV2 covers it.
+    AdvancedObservation adv;
 };
 
 struct StepResult {
@@ -68,6 +72,7 @@ public:
     StepResult step(const FighterCommand& a, const FighterCommand& b, float dt = 1.0f / 60.0f);
     Observation observe() const;
     const Match& match() const { return *match_; }
+    Ruleset ruleset() const { return config_.ruleset; }
 
     static Observation observe(const Match& match);
 

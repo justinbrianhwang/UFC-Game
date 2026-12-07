@@ -17,7 +17,11 @@
 // client never advances simulated time. LiveProtocol holds no sockets so it can be tested directly;
 // LiveServer adds a loopback-only TCP transport (newline-delimited JSON).
 
-inline constexpr int kLiveProtocolVersion = 1;
+// Protocol 2 adds ruleset selection, the advanced observation block, advanced command fields and schema-2
+// hashes. A connection states its protocol in hello; protocol-1 connections keep the 2.3.0 messages and
+// may only use Legacy sessions.
+inline constexpr int kLiveProtocolVersion = 2;
+inline constexpr int kLiveMinProtocolVersion = 1;
 inline constexpr std::size_t kLiveMaxMessageBytes = 64 * 1024;
 inline constexpr int kLiveMaxConnections = 32;   // upper bound for LiveOptions::maxConnections
 inline constexpr int kLiveMaxSessions = 64;      // upper bound for LiveOptions::maxSessions
@@ -41,6 +45,8 @@ struct LiveController {
 
 struct LiveSession {
     std::string id;
+    Ruleset ruleset = Ruleset::Legacy;
+    int protocol = 1;                   // protocol of the creating connection (recorded in trace metadata)
     int fighters[2] = {0, 1};
     int rounds = 3;
     long long maxSteps = 20000;
@@ -96,11 +102,12 @@ public:
     static std::string randomToken();
     static json::Value observationJson(const Observation& o);
     static json::Value statsJson(const FightEnv& env, int side);
-    static json::Value commandJson(const FighterCommand& c);
-    static bool parseCommand(const json::Value& v, FighterCommand& out, std::string& error);
+    static json::Value commandJson(const FighterCommand& c, bool advanced = false);
+    static bool parseCommand(const json::Value& v, FighterCommand& out, std::string& error, bool advanced = false);
+    static std::string stateHash(const LiveSession& s, const Observation& o);
 
 private:
-    struct Conn { bool hello = false; double openedAt = 0; std::string client; };
+    struct Conn { bool hello = false; double openedAt = 0; std::string client; int protocol = 1; };
     LiveOptions options_;
     std::map<int, Conn> conns_;
     std::map<std::string, std::unique_ptr<LiveSession>> sessions_;

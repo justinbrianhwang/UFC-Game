@@ -33,6 +33,7 @@ struct TraceHeader {
     double controlDt = 1.0 / 60.0;
     std::string label;              // free text, single line
     std::string metadataJson;       // single-line JSON written by the SDK (policies, seeds, ...)
+    Ruleset ruleset = Ruleset::Legacy;  // schema 2 only ("ruleset=advanced"); schema 1 is always Legacy
 };
 
 struct TraceStep {
@@ -49,8 +50,14 @@ struct FightTrace {
     static bool load(const std::string& utf8Path, FightTrace& out, std::string* error = nullptr);
 };
 
-// FNV-1a 64-bit over the exact bit patterns of every Observation field, in declaration order.
+// FNV-1a 64-bit over the exact bit patterns of every schema-1 Observation field, in declaration order.
+// Unchanged since v2.2.0; it does not cover Observation::adv.
 std::uint64_t hashObservation(const Observation& o);
+// Trace schema 2 (advanced ruleset): continues the v1 hash over every AdvancedObservation field and, when
+// `hidden` is given, the hidden advanced state that decides future outcomes (attempt timers, held
+// progress, recovery, quiet time, unanswered strikes, submission timer), so a divergence in advanced
+// state is found at the step it happens. See docs/REPRODUCIBILITY.md.
+std::uint64_t hashObservationV2(const Observation& o, const AdvancedState* hidden = nullptr);
 
 // Re-simulates a trace one control step at a time (used by the game viewer and by tests).
 class TracePlayer {

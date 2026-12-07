@@ -101,6 +101,9 @@ public:
     Ruleset ruleset() const { return config_.ruleset; }
     bool advancedRules() const { return config_.ruleset == Ruleset::Advanced; }
     const AdvancedState& advanced() const { return adv_; }
+    // Cage geometry (any ruleset): distance from the nearest fence and whether the fence is behind the fighter.
+    float cageDistance(int side) const;
+    bool backToCage(int side) const;
 
 private:
     void applyCommand(int i, const FighterCommand& cmd, float dt);
@@ -124,8 +127,6 @@ private:
     void advancedPlacement(float dt);
     void advancedStats(float dt);
     float grappleScore(int side) const;
-    bool backToCage(int side) const;
-    float cageDistance(int side) const;
     void advEvent(MatchEvent::Type type, int side, const std::string& text, float magnitude = 0.0f);
 
     std::array<std::unique_ptr<Fighter>, 2> fighters_;

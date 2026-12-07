@@ -1,0 +1,991 @@
+{
+ "version": 1,
+ "dtype": "float32",
+ "shape": [
+  109
+ ],
+ "fields": [
+  {
+   "name": "self.signed_distance",
+   "dtype": "float32",
+   "range": [
+    -1,
+    1
+   ],
+   "normalization": "clip(raw/1420, -1, 1)"
+  },
+  {
+   "name": "self.wall_behind",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1420, 0, 1)"
+  },
+  {
+   "name": "self.wall_ahead",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1420, 0, 1)"
+  },
+  {
+   "name": "self.health",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "self.stamina",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "self.head_damage",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "self.body_damage",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "self.leg_damage",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "self.state.idle",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.state.walking",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.state.attacking",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.state.guarding",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.state.dodging",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.state.hit_stun",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.state.knockdown",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.state.knockout",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.state.victory",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.phase.none",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.phase.startup",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.phase.active",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.phase.recovery",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.attack.none",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.attack.jab",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.attack.cross",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.attack.hook",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.attack.uppercut",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.attack.body_punch",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.attack.low_kick",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.attack.middle_kick",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.attack.high_kick",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.attack.takedown",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.attack.clinch",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.attack.special",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.phase_progress",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.special_cooldown",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/30, 0, 1)"
+  },
+  {
+   "name": "self.knockdowns",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/4, 0, 1)"
+  },
+  {
+   "name": "self.guarding",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.dodging",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.stats.power",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "self.stats.speed",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "self.stats.stamina",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "self.stats.defense",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "self.stats.grappling",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "self.style.pressure_boxer",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.style.counter_striker",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.style.pocket_boxer",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.style.all_rounder",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.style.volume_striker",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.style.power_striker",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.style.grappler",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "self.style.wrestler",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.signed_distance",
+   "dtype": "float32",
+   "range": [
+    -1,
+    1
+   ],
+   "normalization": "clip(raw/1420, -1, 1)"
+  },
+  {
+   "name": "opponent.wall_behind",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1420, 0, 1)"
+  },
+  {
+   "name": "opponent.wall_ahead",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1420, 0, 1)"
+  },
+  {
+   "name": "opponent.health",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "opponent.stamina",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "opponent.head_damage",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "opponent.body_damage",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "opponent.leg_damage",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "opponent.state.idle",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.state.walking",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.state.attacking",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.state.guarding",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.state.dodging",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.state.hit_stun",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.state.knockdown",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.state.knockout",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.state.victory",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.phase.none",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.phase.startup",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.phase.active",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.phase.recovery",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.attack.none",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.attack.jab",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.attack.cross",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.attack.hook",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.attack.uppercut",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.attack.body_punch",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.attack.low_kick",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.attack.middle_kick",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.attack.high_kick",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.attack.takedown",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.attack.clinch",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.attack.special",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.phase_progress",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.special_cooldown",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/30, 0, 1)"
+  },
+  {
+   "name": "opponent.knockdowns",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/4, 0, 1)"
+  },
+  {
+   "name": "opponent.guarding",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.dodging",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.stats.power",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "opponent.stats.speed",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "opponent.stats.stamina",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "opponent.stats.defense",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "opponent.stats.grappling",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/100, 0, 1)"
+  },
+  {
+   "name": "opponent.style.pressure_boxer",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.style.counter_striker",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.style.pocket_boxer",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.style.all_rounder",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.style.volume_striker",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.style.power_striker",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.style.grappler",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "opponent.style.wrestler",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/1, 0, 1)"
+  },
+  {
+   "name": "round",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/5, 0, 1)"
+  },
+  {
+   "name": "max_rounds",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/5, 0, 1)"
+  },
+  {
+   "name": "round_time_left",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "clip(raw/60, 0, 1)"
+  },
+  {
+   "name": "round_phase.intro",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "one-hot"
+  },
+  {
+   "name": "round_phase.fighting",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "one-hot"
+  },
+  {
+   "name": "round_phase.break",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "one-hot"
+  },
+  {
+   "name": "round_phase.finished",
+   "dtype": "float32",
+   "range": [
+    0,
+    1
+   ],
+   "normalization": "one-hot"
+  }
+ ],
+ "coordinates": "All positions projected onto observer's pre-action facing; opponent signed distance is negative."
+}

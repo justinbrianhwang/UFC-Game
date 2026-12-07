@@ -88,6 +88,8 @@ inline constexpr float kSubmissionMinStamina = 15.0f;
 inline constexpr float kSubmissionStaminaPerSecond = 7.0f;
 inline constexpr float kSubmissionDefendStaminaPerSecond = 5.0f;
 inline constexpr float kSubmissionEscapeAfter = 0.5f;   // progress back to 0 after this -> escaped
+inline constexpr float kSubmissionStartStamina = 5.0f;  // paid when an attempt starts
+inline constexpr float kSubmissionRetryLockout = 2.0f;  // no new attempt for this long after an escape / release
 
 // takedowns, clinch entries and sweeps use one bounded roll: score * (kRollBase + kRollSpan * u)
 inline constexpr float kRollBase = 0.85f;
@@ -121,6 +123,7 @@ struct AdvancedState {
     std::array<GrappleAction, 2> progressAction{GrappleAction::None, GrappleAction::None};
     std::array<GrappleAttempt, 2> attempt;
     std::array<float, 2> recovery{0.0f, 0.0f};                  // lockout after a failed attempt
+    std::array<float, 2> submissionLockout{0.0f, 0.0f};         // no new submission after a failed one
     std::array<GrappleAction, 2> held{GrappleAction::None, GrappleAction::None};  // this step's intent
     std::array<bool, 2> guardHeld{false, false};
     SubmissionState submission;
@@ -137,7 +140,6 @@ struct AdvancedState {
 struct AdvancedFighterObservation {
     Stance stance = Stance::Orthodox;
     float stanceSwitchProgress = 0.0f;       // 0 = not switching, else 0..1
-    bool feintRevealed = false;              // the last startup turned out to be a feint (this step)
     float cageDistance = 0.0f;               // px from the nearest fence
     bool backToCage = false;
     float attemptProgress = 0.0f;            // own visible timed attempt 0..1 (0 if none)

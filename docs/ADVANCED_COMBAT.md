@@ -80,21 +80,29 @@ own seeded random stream.
 
 `advanced_balance --seeds 4 --difficulty hard|normal` runs all 64 ordered roster pairings (both physical
 sides) x 4 seeds per ruleset, both sides driven by the built-in AI. Raw output:
-`release/v2.4.0-work/results/phase1/balance_{hard,normal}_s4.json` (local). No match was excluded.
+`release/v2.4.0-work/results/phase1/` (local; every run is kept). No match was excluded.
 
 | | Legacy, Hard | Advanced, Hard | Legacy, Normal | Advanced, Normal |
 |---|---|---|---|---|
 | matches / natural completion | 256 / 100 % | 256 / 100 % | 256 / 100 % | 256 / 100 % |
 | capped (900 s) | 0 | 0 | 0 | 0 |
-| side 0 / side 1 / draw | 138 / 118 / 0 | 133 / 119 / 4 | 129 / 127 / 0 | 111 / 133 / 12 |
-| KO / TKO / submission / decision | 233 / 0 / 23 / 0 | 180 / 0 / 40 / 32 | 238 / 2 / 16 / 0 | 166 / 2 / 29 / 47 |
-| mean fight time | 63.0 s | 98.7 s | 51.5 s | 99.6 s |
+| side 0 / side 1 / draw | 138 / 118 / 0 | 131 / 118 / 7 | 129 / 127 / 0 | 127 / 116 / 13 |
+| KO / TKO / submission / decision | 233 / 0 / 23 / 0 | 175 / 0 / 42 / 32 | 238 / 2 / 16 / 0 | 166 / 2 / 33 / 42 |
+| mean fight time | 63.0 s | 99.5 s | 51.5 s | 99.0 s |
 
-Advanced, per finished match (Hard / Normal): takedown attempts 8.8 / 6.0, takedowns 1.36 / 1.99, clinch
-entries 1.25 / 1.43, submission attempts 2.8 / 4.1, sweeps 0.43 / 0.56, escapes 0.17 / 0.29, stand-ups
-0.14 / 0.27, ground strikes landed 0.10 / 2.04, feints 0.92 / 0.50, stance switches 0.39 / 0.39, time on
-top 37 s / 55 s (mostly half guard and side control; mount and back control are rarely reached),
-referee breaks 0.42 / 0.64.
+Advanced, per finished match (Hard / Normal): takedown attempts 8.9 / 6.3, takedowns 1.40 / 1.99, clinch
+entries 1.28 / 1.47, submission attempts 1.58 / 2.23, submission finishes 0.16 / 0.13, sweeps 0.39 / 0.48,
+escapes 0.32 / 0.45, stand-ups 0.12 / 0.28, ground strikes landed 0.09 / 2.10, feints 0.88 / 0.49, stance
+switches 0.40 / 0.39, time on top 38 s / 53 s (mostly side control and half guard; mount and back control
+are rarely reached), referee breaks 0.43 / 0.67.
+
+Change made from these runs (recorded, not hidden): the first run (`balance_*_s4.json`) and an SDK smoke
+match between two elite grapplers showed a submission loop (119 attempts, 118 instant escapes, best
+progress 0.007). A 5-stamina start cost and a 2 s retry lockout were added to the rules, and the native AI
+now attempts submissions only with reasonable odds. Effect: submission attempts per match 2.84 -> 1.58
+(Hard) and 4.11 -> 2.23 (Normal), finishes 0.156 -> 0.164 and 0.113 -> 0.129; the grappler mirror
+regression test now sees 12 attempts in 18 fight minutes. The table above is the run after the change
+(`balance_*_s4_v2_sublockout.json`).
 
 Observations, not tuned away: at Hard most takedown attempts are sprawled (about 15 % succeed) and most
 ground strikes are covered up, so ground-and-pound rarely decides fights; KO is still the most common

@@ -1,4 +1,7 @@
-# Live simulation protocol, version 1
+# Live simulation protocol, versions 1 and 2
+
+Version 2 (2.4.0) adds ruleset selection and the advanced ruleset's observation block, command fields
+and state hash. Everything in version 1 is unchanged; a 2.4.0 server accepts both (see "Versioning").
 
 The local simulation server (`ufc-server`, or the game started with `--live`) exposes the C++
 `FightEnv` over a small, versioned, line-based protocol. This document is the contract; the Python
@@ -127,12 +130,21 @@ All eight fields are required; booleans must be JSON booleans; `attack` is an in
 finite in [-1, 1]. The Python client converts schema-1 actions (MultiDiscrete vector, ego-centric dict or
 `FighterCommand`) with the facing of the same pre-action observation, as `MatchSession` does.
 
+In an advanced session (protocol 2) every command additionally requires `"switchStance"` and `"feint"`
+(JSON booleans) and `"grapple"` (integer 0..12, `GrappleAction`, see
+[ACTION_SCHEMA_V2.md](ACTION_SCHEMA_V2.md)). The same three fields in a Legacy session are refused as
+unknown fields (`invalid_action`), so neither format is ever reinterpreted as the other.
+
 ### Observations, statistics, transitions
 
 `observation` is the raw `FightEnv` observation (both fighters, round, clock, phase, result fields);
 floats are written with 9 significant digits, which round-trips every float32 exactly, and the client
 rounds them back to float32 before encoding the schema-1 vector. `hash` is the 64-bit FNV-1a state hash
-used in traces (16 hex digits). A transition contains `session`, `step`, `observation`, `hash`,
+used in traces (16 hex digits). In an advanced session the observation also has an `"advanced"` object
+(position, clinch control, ground position and top side, submission, and per fighter stance, switch
+progress, cage distance, visible attempt and held-transition progress, recovery), statistics have a
+`"grappling"` object, and `hash` is the trace-schema-2 hash (`hashObservationV2`, which also covers the
+hidden advanced timers). A transition contains `session`, `step`, `observation`, `hash`,
 `events` (hits, blocks, knockdowns, ...), `stats` (per side), `commands` (both applied commands,
 including the native AI's), `terminated`, `truncated`, `category`, `result` and `trace`.
 
@@ -176,11 +188,18 @@ suffix is added (`s1-e1-2.ufctrace`) instead of replacing it. Clients only learn
 `bad_json`, `bad_request`, `not_hello`, `protocol_mismatch`, `handshake_timeout`, `unknown_op`,
 `unknown_session`, `unauthorized`, `side_in_use`, `limit`, `invalid_action`, `not_external`,
 `stale_step`, `future_step`, `conflict`, `not_reset`, `episode_over`, `paused`, `recording_disabled`,
-`message_too_large`, `session_reset`, `session_closed`, `session_failed`.
+`message_too_large`, `session_reset`, `session_closed`, `session_failed`, `protocol_required` (protocol 2
+needed: selecting a ruleset, or any request about an advanced session from a protocol-1 connection).
 
 ## Versioning
 
-`hello` carries `protocol`; a different version is refused with `protocol_mismatch` and the connection is
-closed. Additive fields in responses do not change the version; any change to request semantics,
-step rules or command format does. Observation schema 1 and action schema 1 are unchanged by the
-protocol.
+`hello` carries `protocol`; a 2.4.0 server accepts 1 and 2 and answers with the requested version
+(anything else is refused with `protocol_mismatch` and the connection is closed). A protocol-2 hello
+response adds `rulesets` (`["legacy", "advanced"]`), `schemas` (`{"legacy": 1, "advanced": 2}`) and
+`advanced_ruleset_version`. `create` accepts `"ruleset": "legacy" | "advanced"` on protocol 2 only
+(default Legacy); session summaries report `ruleset`. A protocol-1 connection keeps the 2.3.0 messages
+and can only use Legacy sessions; requests about an advanced session are refused with
+`protocol_required`. A 2.3.x server speaks protocol 1 only: connect with
+`SimulationClient(..., protocol=1)`. Additive fields in responses do not change the version; any change
+to request semantics, step rules or command format does. Observation schema 1 and action schema 1 are
+unchanged by the protocol.

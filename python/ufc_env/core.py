@@ -8,8 +8,9 @@ from typing import Any
 import numpy as np
 from . import _core
 from .actions import to_native
-from .schema import CONTROL_DT, AgentObservation, encode_observation
-from .rewards import RewardConfig
+from .schema import (ACTION_NVECS, ACTION_NVECS_V2, CONTROL_DT, AgentObservation, encode_observation,
+                     schema_for_ruleset)
+from .rewards import AdvancedRewardConfig, RewardConfig
 
 class AgentFailure(RuntimeError):
     """A failed episode, distinct from a natural result or budget truncation."""
@@ -26,16 +27,23 @@ class MatchSession:
     """Own one isolated native match. Do not access one session concurrently from threads."""
     def __init__(self, fighter_a: int = 0, fighter_b: int = 1, rounds: int = 3,
                  agents: tuple[Any, Any] = (None, None), max_steps: int = 20000,
-                 reward_config: RewardConfig | None = None):
+                 reward_config: RewardConfig | AdvancedRewardConfig | None = None, ruleset: str = "legacy"):
+        """``ruleset`` "legacy" (default: the v2.3.0 rules, observation/action schema 1) or "advanced"
+        (ruleset advanced-1, observation/action schema 2, default reward ``reward_v2`` terminal-only)."""
         if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps <= 0:
             raise ValueError("max_steps must be a positive integer")
+        self.schema = schema_for_ruleset(ruleset)
+        self.ruleset = ruleset
         self.fighters = (fighter_a, fighter_b)
-        self.native = _core.FightEnv(fighter_a, fighter_b, rounds)
+        self.native = _core.FightEnv(fighter_a, fighter_b, rounds, ruleset)
         if len(agents) != 2 or (agents[0] is not None and agents[0] is agents[1]):
             raise ValueError("Use two independent agent instances")
         self.agents = agents
         self.max_steps = max_steps
-        self.reward_config = reward_config or RewardConfig()
+        if reward_config is None: reward_config = AdvancedRewardConfig() if ruleset == "advanced" else RewardConfig()
+        if isinstance(reward_config, AdvancedRewardConfig) and ruleset != "advanced":
+            raise ValueError("reward_v2 needs the advanced ruleset")
+        self.reward_config = reward_config
         self.category = "uninitialized"
         self.closed = False
 
@@ -60,14 +68,35 @@ class MatchSession:
             for i, agent in enumerate(self.agents):
                 if agent is not None:
                     if getattr(agent, "privileged", False): agent.bind_env(self.native, i, self.fighters[i])
-                    agent.reset(policy_seeds[i], {"side": i, "fighters": self.fighters, "seeds": deepcopy(self.seeds)})
+                    agent.reset(policy_seeds[i], {"side": i, "fighters": self.fighters, "seeds": deepcopy(self.seeds),
+                                                  "ruleset": self.ruleset, "observation_schema": self.schema,
+                                                  "action_schema": self.schema})
         except Exception as exc:
             self._fail(exc)
         return self.observations()
 
     def observations(self) -> tuple[AgentObservation, AgentObservation]:
         data = self.raw.to_dict()
-        return tuple(encode_observation(data, i, self.fighters) for i in range(2))
+        return tuple(encode_observation(data, i, self.fighters, self.schema) for i in range(2))
+
+    def action_mask(self, side: int) -> np.ndarray:
+        """Public, advisory availability mask for the training action vector of ``side``.
+
+        One boolean per value of every action dimension, concatenated (schema 1: 22 values, schema 2:
+        39). Only the grapple and stance-switch dimensions are ever restricted (from public state:
+        position, role, distance, an active submission, whether a switch can start). Choosing a masked
+        value is not an error: the engine treats it as a tactical no-op. Policies that do not consume the
+        mask are not mask-aware.
+        """
+        if side not in (0, 1): raise ValueError("side must be 0 or 1")
+        nvec = ACTION_NVECS_V2 if self.schema == 2 else ACTION_NVECS
+        mask = np.ones(sum(nvec), dtype=bool)
+        if self.schema == 2:
+            legal = int(self.native.legal_grapple_mask(side))
+            start = sum(nvec[:5])
+            mask[start:start + nvec[5]] = [(legal >> i) & 1 == 1 for i in range(nvec[5])]
+            if not self.native.can_switch_stance(side): mask[start + nvec[5] + 1] = False
+        return mask
 
     def _fail(self, exc: Exception) -> None:
         self.category = "failed"; self.error = f"{type(exc).__name__}: {exc}"
@@ -86,8 +115,9 @@ class MatchSession:
                     finally: self.latencies[i].append(time.perf_counter() - start)
                 actions = tuple(supplied)
             if len(actions) != 2: raise ValueError("Submit exactly two simultaneous actions")
-            commands = [to_native(actions[i], self.raw.fighters[i].facing) for i in range(2)]
+            commands = [to_native(actions[i], self.raw.fighters[i].facing, self.schema) for i in range(2)]
             previous = self.raw
+            adv_before = previous.to_dict().get("advanced") if self.schema == 2 else None
             result = self.native.step(*commands)
             self.raw = result.observation; self.steps += 1
             new_stats = [self.native.stats(i) for i in range(2)]
@@ -95,14 +125,26 @@ class MatchSession:
             truncated = self.steps >= self.max_steps and not terminated
             if terminated: self.category = "natural"
             elif truncated: self.category = "truncated"
-            rewards = tuple(self.reward_config.transition(self.stats[i], new_stats[i],
-                            self.raw.fighters[i].stamina - previous.fighters[i].stamina,
-                            self.raw.winner, i, terminated) for i in range(2))
+            info = {"category": self.category, "steps": self.steps, "seeds": deepcopy(self.seeds),
+                    "result": self.native.result(), "stats": deepcopy(new_stats)}
+            if isinstance(self.reward_config, AdvancedRewardConfig):
+                adv_after = self.raw.to_dict().get("advanced")
+                parts = [self.reward_config.components(self.stats[i], new_stats[i],
+                         self.raw.fighters[i].stamina - previous.fighters[i].stamina, self.raw.winner, i, terminated,
+                         adv_before, adv_after) for i in range(2)]
+                rewards = tuple(float(sum(p.values())) for p in parts)
+                info["reward_components"] = parts
+            else:
+                rewards = tuple(self.reward_config.transition(self.stats[i], new_stats[i],
+                                self.raw.fighters[i].stamina - previous.fighters[i].stamina,
+                                self.raw.winner, i, terminated) for i in range(2))
+            if self.schema == 2:
+                info["ruleset"] = self.ruleset
+                info["grappling"] = [self.native.grappling(i) for i in range(2)]
+                info["events"] = [str(e.type).split(".")[-1] for e in result.events]
             self.stats = new_stats
             self.returns = [self.returns[i] + rewards[i] for i in range(2)]
-            return Transition(self.observations(), rewards, terminated, truncated,
-                              {"category": self.category, "steps": self.steps, "seeds": deepcopy(self.seeds),
-                               "result": self.native.result(), "stats": deepcopy(new_stats)})
+            return Transition(self.observations(), rewards, terminated, truncated, info)
         except Exception as exc:
             self._fail(exc)
 

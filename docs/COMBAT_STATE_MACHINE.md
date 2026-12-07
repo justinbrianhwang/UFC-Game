@@ -136,12 +136,13 @@ that brings health to 0 is a KO. 18 s without a significant event on the ground:
 
 | Step | Rule |
 |---|---|
-| start | the attacker holds `choke` / `armbar` in a legal position with >= 15 stamina; position progress stops |
+| start | the attacker holds `choke` / `armbar` in a legal position with >= 15 stamina and no retry lockout; it pays 5 stamina; position progress stops |
 | progress | `+ dt * (0.22 * grapple(a) * pos * hp - defence)`; pos: back choke 1.35, mount choke 1.15, mount armbar 1.15, side-control armbar 1.0, from guard 0.85; hp = 1 + 0.6 * (1 - defender health / 100); defence = 0.30 * grapple(d) while the defender holds `defend_submission`, else 0.04 |
 | cost | attacker 7 stamina/s, defending defender 5 stamina/s |
 | finish | progress reaches 1: the fight ends (Submission) |
 | escape | progress back at 0 after 0.5 s: escaped. If the attacker was on top in mount, side control or back control this is a reversal: the defender ends on top in half guard |
 | abandon | the attacker stops holding the action or runs out of stamina |
+| retry lockout | after an escape or an abandoned attempt the attacker cannot start another submission for 2 s (the actions are illegal in the mask meanwhile). Added after a balance run showed elite grapplers looping on instantly escaped attempts (119 attempts in one fight). |
 
 This is a game abstraction. It does not model injuries or medical outcomes.
 

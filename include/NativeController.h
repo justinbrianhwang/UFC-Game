@@ -1,4 +1,5 @@
 #pragma once
+#include "AdvancedAI.h"
 #include "FightEnv.h"
 
 // Privileged reference policy: reads Fighter internals beyond the public observation.
@@ -13,4 +14,7 @@ private:
     Difficulty difficulty_;
     bool adaptive_;
     std::unique_ptr<AIController> controller_;
+    // Advanced ruleset only: created on first use in an advanced match, seeded from the reset seed.
+    std::unique_ptr<AdvancedAI> advanced_;
+    unsigned seed_ = 1;
 };

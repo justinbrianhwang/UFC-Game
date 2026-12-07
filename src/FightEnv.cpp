@@ -1,6 +1,7 @@
 #include "FightEnv.h"
 #include "FighterFactory.h"
 #include "ReplayTrace.h"
+#include <algorithm>
 #include "Version.h"
 #include <cmath>
 #include <stdexcept>
@@ -20,6 +21,8 @@ Observation FightEnv::reset(unsigned seed) {
         h.engineVersion = kEngineVersion; h.buildId = buildId();
         h.fighterA = fighterA_; h.fighterB = fighterB_; h.rounds = match_->rounds().maxRounds();
         h.nativeSeed = seed; h.controlDt = 1.0f / 60.0f;
+        h.ruleset = config_.ruleset;
+        h.schemaVersion = config_.ruleset == Ruleset::Advanced ? 2 : 1;
     }
     return observe();
 }
@@ -32,7 +35,11 @@ StepResult FightEnv::step(const FighterCommand& a, const FighterCommand& b, floa
         trace_->header.controlDt = dt;
     }
     if (!match_->isOver()) match_->update(dt, a, b);
-    if (recording_) trace_->steps.push_back({a, b, hashObservation(observe())});
+    if (recording_) {
+        const Observation o = observe();
+        trace_->steps.push_back({a, b, config_.ruleset == Ruleset::Advanced ? hashObservationV2(o, &match_->advanced())
+                                                                            : hashObservation(o)});
+    }
     return {observe(), match_->drainEvents(), match_->isOver()};
 }
 FightEnv::~FightEnv() = default;
@@ -74,7 +81,27 @@ Observation FightEnv::observe(const Match& match) {
     out.round = match.rounds().round(); out.maxRounds = match.rounds().maxRounds();
     out.roundTimeLeft = match.rounds().timeLeft(); out.roundPhase = match.rounds().phase();
     out.over = match.isOver(); out.winner = match.result().winner; out.method = match.result().method;
-    out.fightSeconds = match.fightSeconds(); return out;
+    out.fightSeconds = match.fightSeconds();
+    if (match.advancedRules()) {
+        const AdvancedState& s = match.advanced();
+        auto& a = out.adv;
+        a.ruleset = Ruleset::Advanced;
+        a.position = s.position; a.clinchControl = s.clinchControl; a.ground = s.ground; a.top = s.top;
+        a.submission = s.submission.kind; a.submissionAttacker = s.submission.attacker;
+        a.submissionProgress = s.submission.progress;
+        for (int i = 0; i < 2; ++i) {
+            const Fighter& f = match.fighter(i);
+            auto& af = a.fighters[i];
+            af.stance = f.stance(); af.stanceSwitchProgress = f.stanceSwitchProgress();
+            af.cageDistance = match.cageDistance(i); af.backToCage = match.backToCage(i);
+            const auto& at = s.attempt[i];
+            af.attempt = at.action;
+            af.attemptProgress = at.active() && at.duration > 0 ? std::min(1.0f, at.elapsed / at.duration) : 0.0f;
+            af.heldAction = s.progressAction[i]; af.heldProgress = std::min(1.0f, s.progress[i]);
+            af.recovery = s.recovery[i];
+        }
+    }
+    return out;
 }
 BoutResult simulateBout(int fighterA, int fighterB, Difficulty difficultyA, Difficulty difficultyB,
                         unsigned seed, bool adaptive, int rounds, float maxSimSeconds) {

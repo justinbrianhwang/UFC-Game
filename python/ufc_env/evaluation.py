@@ -21,8 +21,15 @@ import numpy as np
 from . import _core
 from .agents import load_agent
 from .core import MatchSession
-from .rewards import RewardConfig
-from .schema import SDK_VERSION, OBSERVATION_SCHEMA_VERSION, ACTION_SCHEMA_VERSION, CONTROL_DT, ROSTER
+from .rewards import RewardConfig, reward_from_dict
+from .schema import SDK_VERSION, OBSERVATION_SCHEMA_VERSION, ACTION_SCHEMA_VERSION, CONTROL_DT, ROSTER, RULESETS, schema_for_ruleset
+
+
+def config_ruleset(config: dict) -> str:
+    """The configuration's ruleset: "legacy" (default, the v2.3.0 rules) or "advanced"."""
+    ruleset = config.get('ruleset', 'legacy')
+    if ruleset not in RULESETS: raise ValueError("ruleset must be 'legacy' or 'advanced'")
+    return ruleset
 
 SEED_CONVENTION = "root uint64 -> SplitMix64 increment/finalizer low32; zero output -> 0x6d2b79f5; SeedSequence(root).spawn(3): environment, agent A, agent B; agent streams follow identities across sides"
 
@@ -133,9 +140,12 @@ def gameplay_identity(config: dict, job: dict, *, file_hashes: dict[str, str] | 
         sides[job[f'{label}_side']] = {'policy': policy_identity(config['agents'][job[f'agent_{label}']], file_hashes),
                                        'fighter': job[f'fighter_{label}'],
                                        'policy_seed': job[f'policy_seed_{label}']}
+    ruleset = config_ruleset(config)
     identity = {'side0': sides[0], 'side1': sides[1], 'root_seed': job['root_seed'],
                 'rounds': config.get('rounds', 3), 'max_steps': config.get('max_steps', 20000),
-                'reward': RewardConfig(**config.get('reward', {})).to_dict()}
+                'reward': reward_from_dict(config.get('reward'), ruleset).to_dict()}
+    # Only advanced configurations carry the key, so every Legacy identity is unchanged.
+    if ruleset != 'legacy': identity['ruleset'] = f"{ruleset}-{_core.ADVANCED_RULESET_VERSION}"
     return hashlib.sha256(_json(identity).encode('utf-8')).hexdigest()
 
 
@@ -151,7 +161,7 @@ def schedule_with_report(config: dict) -> tuple[list[dict], list[dict]]:
     rounds=config.get('rounds',3); cap=config.get('max_steps',20000)
     if isinstance(rounds,bool) or not isinstance(rounds,int) or not 1<=rounds<=5: raise ValueError('rounds must be 1..5')
     if isinstance(cap,bool) or not isinstance(cap,int) or cap<=0: raise ValueError('max_steps must be positive')
-    RewardConfig(**config.get('reward',{}))
+    reward_from_dict(config.get('reward'), config_ruleset(config))
     seeds=config.get('seeds',[0])
     if not isinstance(seeds,list) or not seeds or any(isinstance(s,bool) or not isinstance(s,int) or not 0<=s<2**64 for s in seeds):
         raise ValueError('seeds must be a nonempty uint64 list')
@@ -261,8 +271,10 @@ def play_match(config: dict, job: dict, out: Path, record_trace: bool | None = N
         side_agents=[None,None]; fighters=[0,0]; policy=[0,0]
         for label,i in (('a',0),('b',1)):
             side=job[f'{label}_side']; side_agents[side]=agents[i]; fighters[side]=job[f'fighter_{label}']; policy[side]=job[f'policy_seed_{label}']
+        ruleset=config_ruleset(config)
         session=MatchSession(*fighters,rounds=config.get('rounds',3),agents=tuple(side_agents),
-                             max_steps=config.get('max_steps',20000),reward_config=RewardConfig(**config.get('reward',{})))
+                             max_steps=config.get('max_steps',20000),
+                             reward_config=reward_from_dict(config.get('reward'),ruleset),ruleset=ruleset)
         session.reset(job['root_seed'],policy_seeds=tuple(policy))
         if record_trace is None:            # direct calls; run_evaluation passes the resolved selection
             traces=config.get('record_traces','none')
@@ -284,8 +296,10 @@ def play_match(config: dict, job: dict, out: Path, record_trace: bool | None = N
                 row['method']=method
                 for label in ('a','b'):
                     row[f'outcome_{label}']='D' if session.raw.winner==-1 else 'W' if session.raw.winner==job[f'{label}_side'] else 'L'
+            if session.ruleset!='legacy': row['ruleset']=session.ruleset
             for label in ('a','b'):
                 side=job[f'{label}_side']; row[f'stats_{label}']=session.native.stats(side)
+                if session.ruleset!='legacy': row[f'grappling_{label}']=session.native.grappling(side)
                 fighter=session.raw.fighters[side]
                 row[f'final_{label}']={'health':float(fighter.health),'stamina':float(fighter.stamina)}
                 row[f'latency_{label}']=latency(session.latencies[side]); row[f'return_{label}']=session.returns[side]
@@ -570,7 +584,10 @@ def run_evaluation(config: dict, out: str | Path, *, config_source: str | None =
     torch_runtime=_torch_runtime(config)     # fails early if a requested CUDA device is missing
     manifest={'status':'running','torch_runtime':torch_runtime,'engine_version':_core.ENGINE_VERSION,'native_api_version':_core.NATIVE_API_VERSION,
               'build_id':_core.build_id(),'git_commit':_git_commit(),'sdk_version':SDK_VERSION,
-              'observation_schema_version':OBSERVATION_SCHEMA_VERSION,'action_schema_version':ACTION_SCHEMA_VERSION,
+              'ruleset':config_ruleset(config),
+              'ruleset_version':(f"advanced-{_core.ADVANCED_RULESET_VERSION}" if config_ruleset(config)=='advanced' else 'legacy'),
+              'observation_schema_version':schema_for_ruleset(config_ruleset(config)),
+              'action_schema_version':schema_for_ruleset(config_ruleset(config)),
               'versions':{'python':platform.python_version(),'numpy':np.__version__,'torch':_version('torch'),
                           'stable_baselines3':_version('stable-baselines3'),'gymnasium':_version('gymnasium'),'pettingzoo':_version('pettingzoo')},
               'os':platform.platform(),'cpu':platform.processor(),'logical_cpus':os.cpu_count(),'workers':workers,

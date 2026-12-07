@@ -1,0 +1,132 @@
+{
+ "version": 2,
+ "space": "MultiDiscrete",
+ "nvec": [
+  3,
+  2,
+  2,
+  12,
+  3,
+  13,
+  2,
+  2
+ ],
+ "dimensions": [
+  {
+   "name": "move",
+   "size": 3,
+   "values": [
+    "back (-1)",
+    "none (0)",
+    "forward (+1)"
+   ],
+   "kind": "held",
+   "dict_field": "moveDir (float in [-1, 1], ego-centric: + toward the opponent)"
+  },
+  {
+   "name": "guard",
+   "size": 2,
+   "values": [
+    "off",
+    "on"
+   ],
+   "kind": "held",
+   "dict_field": "guard"
+  },
+  {
+   "name": "dash",
+   "size": 2,
+   "values": [
+    "off",
+    "on"
+   ],
+   "kind": "held",
+   "dict_field": "fastStep"
+  },
+  {
+   "name": "strike",
+   "size": 12,
+   "values": [
+    "none",
+    "jab",
+    "cross",
+    "hook",
+    "uppercut",
+    "body_punch",
+    "low_kick",
+    "middle_kick",
+    "high_kick",
+    "takedown",
+    "clinch",
+    "special"
+   ],
+   "kind": "edge",
+   "dict_field": "hasAttack + attack (0..10; 10 = special)"
+  },
+  {
+   "name": "dodge",
+   "size": 3,
+   "values": [
+    "none",
+    "slip",
+    "duck"
+   ],
+   "kind": "edge",
+   "dict_field": "slip / duck"
+  },
+  {
+   "name": "grapple",
+   "size": 13,
+   "values": [
+    "none",
+    "clinch_enter",
+    "disengage",
+    "takedown",
+    "defend_takedown",
+    "control",
+    "sweep",
+    "escape",
+    "stand_up",
+    "ground_strike",
+    "choke",
+    "armbar",
+    "defend_submission"
+   ],
+   "kind": "timed attempts start on first request; held actions act while requested",
+   "dict_field": "grapple (name or integer 0..12)"
+  },
+  {
+   "name": "stance_switch",
+   "size": 2,
+   "values": [
+    "no",
+    "switch"
+   ],
+   "kind": "edge",
+   "dict_field": "switchStance"
+  },
+  {
+   "name": "feint",
+   "size": 2,
+   "values": [
+    "no",
+    "feint"
+   ],
+   "kind": "edge",
+   "dict_field": "feint (fakes the technique given by strike / attack)"
+  }
+ ],
+ "noop": [
+  1,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "simultaneity": "both sides' actions are validated, then applied together in one 1/60 s step",
+ "validation": "syntax only (shape, dtype, range, enum, finite); tactically unavailable actions are ignored by the engine without changing state",
+ "mask": "advisory per-value availability from public state (MatchSession.action_mask / info['action_mask']); only grapple and stance_switch are ever restricted"
+}

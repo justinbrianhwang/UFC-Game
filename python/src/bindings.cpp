@@ -6,6 +6,7 @@
 #include "FighterFactory.h"
 #include "Version.h"
 #include "LiveServer.h"
+#include <cmath>
 #include <stdexcept>
 namespace py = pybind11;
 
@@ -26,6 +27,22 @@ py::dict fighterDict(const FighterObservation& o) {
     d["knockdowns"] = o.knockdowns;
     return d;
 }
+py::dict advancedDict(const AdvancedObservation& a) {
+    py::dict d; py::list fighters;
+    d["position"] = int(a.position); d["clinchControl"] = a.clinchControl; d["ground"] = int(a.ground);
+    d["top"] = a.top; d["submission"] = int(a.submission); d["submissionAttacker"] = a.submissionAttacker;
+    d["submissionProgress"] = a.submissionProgress;
+    for (const auto& f : a.fighters) {
+        py::dict x;
+        x["stance"] = int(f.stance); x["stanceSwitchProgress"] = f.stanceSwitchProgress;
+        x["cageDistance"] = f.cageDistance; x["backToCage"] = f.backToCage;
+        x["attempt"] = int(f.attempt); x["attemptProgress"] = f.attemptProgress;
+        x["heldAction"] = int(f.heldAction); x["heldProgress"] = f.heldProgress; x["recovery"] = f.recovery;
+        fighters.append(x);
+    }
+    d["fighters"] = fighters;
+    return d;
+}
 py::dict observationDict(const Observation& o) {
     py::dict d; py::list fighters;
     for (const auto& f : o.fighters) fighters.append(fighterDict(f));
@@ -39,7 +56,43 @@ py::dict observationDict(const Observation& o) {
     d["winner"] = o.winner;
     d["method"] = int(o.method);
     d["fightSeconds"] = o.fightSeconds;
+    // Only advanced matches carry the key, so Legacy dictionaries are exactly the v2.3.0 ones.
+    if (o.adv.ruleset == Ruleset::Advanced) d["advanced"] = advancedDict(o.adv);
     return d;
+}
+py::dict grapplingDict(const GrapplingStats& g) {
+    py::dict d;
+    d["feints"] = g.feints; d["stance_switches"] = g.stanceSwitches;
+    d["clinch_attempts"] = g.clinchAttempts; d["clinch_entries"] = g.clinchEntries; d["clinch_breaks"] = g.clinchBreaks;
+    d["clinch_control_seconds"] = g.clinchControlSeconds;
+    d["takedown_attempts"] = g.takedownAttempts; d["takedowns_landed"] = g.takedownsLanded;
+    d["takedown_defense_attempts"] = g.takedownDefenseAttempts; d["takedowns_defended"] = g.takedownsDefended;
+    d["ground_top_seconds"] = g.groundTopSeconds; d["ground_bottom_seconds"] = g.groundBottomSeconds;
+    py::dict top, bottom;
+    for (int p = 1; p <= 5; ++p) {
+        const char* name = toString(static_cast<GroundPosition>(p));
+        top[name] = g.topSeconds[p]; bottom[name] = g.bottomSeconds[p];
+    }
+    d["top_seconds"] = top; d["bottom_seconds"] = bottom;
+    d["advance_attempts"] = g.advanceAttempts; d["advances"] = g.advances;
+    d["sweep_attempts"] = g.sweepAttempts; d["sweeps"] = g.sweeps; d["reversals"] = g.reversals;
+    d["escape_attempts"] = g.escapeAttempts; d["escapes"] = g.escapes;
+    d["stand_up_attempts"] = g.standUpAttempts; d["stand_ups"] = g.standUps;
+    d["ground_strikes_attempted"] = g.groundStrikesAttempted; d["ground_strikes_landed"] = g.groundStrikesLanded;
+    d["ground_strike_damage"] = g.groundStrikeDamage;
+    d["submission_attempts"] = g.submissionAttempts; d["submission_finishes"] = g.submissionFinishes;
+    d["submission_escapes"] = g.submissionEscapes; d["max_submission_progress"] = g.maxSubmissionProgress;
+    d["cage_pinned_seconds"] = g.cagePinnedSeconds; d["rejected_actions"] = g.rejectedActions;
+    return d;
+}
+Ruleset parseRuleset(const py::object& value) {
+    if (py::isinstance<py::str>(value)) {
+        const auto s = value.cast<std::string>();
+        if (s == "legacy") return Ruleset::Legacy;
+        if (s == "advanced") return Ruleset::Advanced;
+        throw std::invalid_argument("ruleset must be 'legacy' or 'advanced'");
+    }
+    return value.cast<Ruleset>();
 }
 void sideCheck(int side) { if (side != 0 && side != 1) throw std::invalid_argument("side must be 0 or 1"); }
 py::dict statistics(const FightStatistics& s, float actualDealt) {
@@ -64,6 +117,26 @@ PYBIND11_MODULE(_core, m) {
     m.attr("ENGINE_VERSION") = kEngineVersion; m.attr("NATIVE_API_VERSION") = kNativeApiVersion;
     m.def("build_id", &buildId); m.def("native_seed_for", &FightEnv::nativeSeedFor);
     m.def("hash_observation", &hashObservation);
+    m.def("hash_observation_v2", [](const Observation& o) { return hashObservationV2(o); });
+    m.attr("ADVANCED_RULESET_VERSION") = adv::kRulesetVersion;
+    py::enum_<Ruleset>(m, "Ruleset").value("Legacy", Ruleset::Legacy).value("Advanced", Ruleset::Advanced);
+    py::enum_<Stance>(m, "Stance").value("Orthodox", Stance::Orthodox).value("Southpaw", Stance::Southpaw);
+    py::enum_<GrappleAction>(m, "GrappleAction")
+        .value("None", GrappleAction::None).value("ClinchEnter", GrappleAction::ClinchEnter)
+        .value("Disengage", GrappleAction::Disengage).value("Takedown", GrappleAction::Takedown)
+        .value("DefendTakedown", GrappleAction::DefendTakedown).value("Control", GrappleAction::Control)
+        .value("Sweep", GrappleAction::Sweep).value("Escape", GrappleAction::Escape)
+        .value("StandUp", GrappleAction::StandUp).value("GroundStrike", GrappleAction::GroundStrike)
+        .value("Choke", GrappleAction::Choke).value("Armbar", GrappleAction::Armbar)
+        .value("DefendSubmission", GrappleAction::DefendSubmission).value("Count", GrappleAction::Count);
+    py::enum_<CombatPosition>(m, "CombatPosition").value("Standing", CombatPosition::Standing)
+        .value("Clinch", CombatPosition::Clinch).value("Ground", CombatPosition::Ground);
+    py::enum_<GroundPosition>(m, "GroundPosition").value("None", GroundPosition::None)
+        .value("FullGuard", GroundPosition::FullGuard).value("HalfGuard", GroundPosition::HalfGuard)
+        .value("SideControl", GroundPosition::SideControl).value("Mount", GroundPosition::Mount)
+        .value("BackControl", GroundPosition::BackControl);
+    py::enum_<SubmissionKind>(m, "SubmissionKind").value("None", SubmissionKind::None)
+        .value("Choke", SubmissionKind::Choke).value("Armbar", SubmissionKind::Armbar);
     py::enum_<AttackType>(m, "AttackType")
         .value("Jab", AttackType::Jab)
         .value("Cross", AttackType::Cross)
@@ -134,6 +207,28 @@ PYBIND11_MODULE(_core, m) {
         .value("RoundEnd", MatchEvent::Type::RoundEnd)
         .value("Bell", MatchEvent::Type::Bell)
         .value("Decision", MatchEvent::Type::Decision)
+        .value("StanceSwitch", MatchEvent::Type::StanceSwitch)
+        .value("FeintRevealed", MatchEvent::Type::FeintRevealed)
+        .value("ClinchAttempt", MatchEvent::Type::ClinchAttempt)
+        .value("ClinchEntered", MatchEvent::Type::ClinchEntered)
+        .value("ClinchDefended", MatchEvent::Type::ClinchDefended)
+        .value("ClinchBroken", MatchEvent::Type::ClinchBroken)
+        .value("TakedownAttempt", MatchEvent::Type::TakedownAttempt)
+        .value("TakedownLanded", MatchEvent::Type::TakedownLanded)
+        .value("TakedownDefended", MatchEvent::Type::TakedownDefended)
+        .value("Scramble", MatchEvent::Type::Scramble)
+        .value("PositionAdvanced", MatchEvent::Type::PositionAdvanced)
+        .value("Sweep", MatchEvent::Type::Sweep)
+        .value("SweepDefended", MatchEvent::Type::SweepDefended)
+        .value("Escape", MatchEvent::Type::Escape)
+        .value("StandUp", MatchEvent::Type::StandUp)
+        .value("GroundStrike", MatchEvent::Type::GroundStrike)
+        .value("GroundStrikeBlocked", MatchEvent::Type::GroundStrikeBlocked)
+        .value("SubmissionAttempt", MatchEvent::Type::SubmissionAttempt)
+        .value("SubmissionEscaped", MatchEvent::Type::SubmissionEscaped)
+        .value("SubmissionAbandoned", MatchEvent::Type::SubmissionAbandoned)
+        .value("RefereeBreak", MatchEvent::Type::RefereeBreak)
+        .value("ActionRejected", MatchEvent::Type::ActionRejected)
         ;
     py::enum_<FightStyle>(m, "FightStyle")
         .value("PressureBoxer", FightStyle::PressureBoxer)
@@ -155,6 +250,9 @@ PYBIND11_MODULE(_core, m) {
         .def_readwrite("hasAttack", &FighterCommand::hasAttack)
         .def_readwrite("attack", &FighterCommand::attack)
         .def_readwrite("special", &FighterCommand::special)
+        .def_readwrite("switchStance", &FighterCommand::switchStance)
+        .def_readwrite("feint", &FighterCommand::feint)
+        .def_readwrite("grapple", &FighterCommand::grapple)
         ;
     py::class_<FighterObservation>(m, "FighterObservation")
         .def_readonly("x", &FighterObservation::x)
@@ -183,6 +281,7 @@ PYBIND11_MODULE(_core, m) {
         .def_readonly("winner", &Observation::winner)
         .def_readonly("method", &Observation::method)
         .def_readonly("fightSeconds", &Observation::fightSeconds)
+        .def_property_readonly("ruleset", [](const Observation& o) { return o.adv.ruleset; })
         .def("to_dict", &observationDict)
         ;
     py::class_<MatchEvent>(m, "MatchEvent")
@@ -209,13 +308,29 @@ PYBIND11_MODULE(_core, m) {
         } return result;
     });
     py::class_<FightEnv>(m, "FightEnv")
-        .def(py::init([](int a, int b, int rounds) {
+        .def(py::init([](int a, int b, int rounds, const py::object& ruleset) {
             if (a < 0 || a >= FighterFactory::count() || b < 0 || b >= FighterFactory::count())
                 throw std::invalid_argument("Invalid roster index");
             if (rounds < 1 || rounds > 5) throw std::invalid_argument("rounds must be 1..5");
-            MatchConfig c; c.rounds = rounds; c.seed = 1;
+            MatchConfig c; c.rounds = rounds; c.seed = 1; c.ruleset = parseRuleset(ruleset);
             return std::make_unique<FightEnv>(a, b, c);
-        }), py::arg("fighter_a"), py::arg("fighter_b"), py::arg("rounds") = 3)
+        }), py::arg("fighter_a"), py::arg("fighter_b"), py::arg("rounds") = 3, py::arg("ruleset") = "legacy")
+        .def_property_readonly("ruleset", [](const FightEnv& e) { return std::string(toString(e.ruleset())); })
+        .def("legal_grapple_mask", [](const FightEnv& e, int side) {
+            sideCheck(side);
+            const auto& m = e.match();
+            if (!m.advancedRules()) return std::uint32_t{1};
+            const float distance = std::abs(m.fighter(0).getX() - m.fighter(1).getX());
+            return legalGrappleMask(m.advanced(), side, distance);
+        }, py::arg("side"))
+        .def("grappling", [](const FightEnv& e, int side) { sideCheck(side); return grapplingDict(e.match().stats(side).grappling()); })
+        .def("can_switch_stance", [](const FightEnv& e, int side) {
+            sideCheck(side);
+            const auto& m = e.match(); const Fighter& f = m.fighter(side);
+            return m.advancedRules() && m.advanced().position == CombatPosition::Standing && f.canAct() &&
+                   !f.isSwitchingStance() && f.getStamina() >= adv::kStanceSwitchStamina;
+        }, py::arg("side"))
+        .def("advanced_hash", [](const FightEnv& e) { return hashObservationV2(e.observe(), &e.match().advanced()); })
         .def("reset", &FightEnv::reset, py::arg("native_seed"))
         .def("step", &FightEnv::step, py::arg("cmd_a"), py::arg("cmd_b"), py::arg("dt") = 1.0f / 60.0f,
              py::call_guard<py::gil_scoped_release>())
@@ -230,7 +345,7 @@ PYBIND11_MODULE(_core, m) {
             header["schema_version"] = h.schemaVersion; header["engine_version"] = h.engineVersion;
             header["build_id"] = h.buildId; header["fighter_a"] = h.fighterA; header["fighter_b"] = h.fighterB;
             header["rounds"] = h.rounds; header["native_seed"] = h.nativeSeed; header["control_dt"] = h.controlDt;
-            header["label"] = h.label; header["metadata_json"] = h.metadataJson;
+            header["label"] = h.label; header["metadata_json"] = h.metadataJson; header["ruleset"] = toString(h.ruleset);
             for (const auto& step : t.steps) {
                 py::dict row; row["a"] = py::cast(FighterCommand(step.a)); row["b"] = py::cast(FighterCommand(step.b));
                 row["state_hash"] = step.stateHash; steps.append(row);

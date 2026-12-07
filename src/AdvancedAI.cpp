@@ -41,8 +41,12 @@ GrappleAction AdvancedAI::choose(int side, const Fighter& self, const Fighter& o
     if (s.position != CombatPosition::Ground) return GrappleAction::None;
     const bool top = s.top == side;
     const GroundPosition p = s.ground;
+    // Submission odds: own grappling and stamina against the opponent's (what a fighter can feel).
+    const float mine = self.profile().stats.grappling * (0.55f + 0.45f * self.getStamina() / 100.0f);
+    const float theirs = opponent.profile().stats.grappling * (0.55f + 0.45f * opponent.getStamina() / 100.0f);
+    const bool goodOdds = mine > theirs * 1.05f || opponent.getHealth() < 40 || opponent.getStamina() < 25;
     if (top) {
-        const bool subReady = isLegal(legal, GrappleAction::Choke) || isLegal(legal, GrappleAction::Armbar);
+        const bool subReady = (isLegal(legal, GrappleAction::Choke) || isLegal(legal, GrappleAction::Armbar)) && goodOdds;
         const bool openOpponent = opponent.getStamina() < 45 || opponent.getHealth() < 50;
         if (subReady && self.getStamina() > 25 && (openOpponent || grappler_ > 0.8f) && uniform() < 0.35f + 0.3f * smart)
             return isLegal(legal, GrappleAction::Choke) && (p == GroundPosition::BackControl || uniform() < 0.5f)
@@ -56,7 +60,8 @@ GrappleAction AdvancedAI::choose(int side, const Fighter& self, const Fighter& o
     if (p == GroundPosition::FullGuard || p == GroundPosition::HalfGuard) {
         const float r = uniform();
         if (grappler_ > 0.6f) {
-            if (p == GroundPosition::FullGuard && r < 0.2f) return uniform() < 0.5f ? pick(GrappleAction::Armbar) : pick(GrappleAction::Choke);
+            if (p == GroundPosition::FullGuard && goodOdds && r < 0.2f)
+                return uniform() < 0.5f ? pick(GrappleAction::Armbar) : pick(GrappleAction::Choke);
             if (r < 0.55f) return pick(GrappleAction::Sweep);
             return p == GroundPosition::HalfGuard ? pick(GrappleAction::Escape) : pick(GrappleAction::StandUp);
         }

@@ -74,6 +74,12 @@ file(GLOB CORE_SOURCES CONFIGURE_DEPENDS
     src/fighters/*.cpp
 )
 add_library(ufc_core STATIC ${CORE_SOURCES})
+# Results must not depend on whether the compiler fuses a*b+c into one instruction (FMA). x86-64 builds
+# without -mfma never fuse; arm64 compilers do by default, which made x86-64 traces fail on Apple Silicon
+# in 2.3.0. MSVC does not contract by default.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(ufc_core PUBLIC -ffp-contract=off)
+endif()
 target_include_directories(ufc_core PUBLIC include src/fighters)
 set_target_properties(ufc_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(WIN32)

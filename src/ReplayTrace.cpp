@@ -10,16 +10,35 @@
 #include <map>
 #include <sstream>
 #include <stdexcept>
+#include <type_traits>
 
 namespace {
 void require(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
 template<class T> T number(const std::string& text) {
     std::istringstream in(text); in.imbue(std::locale::classic());
-    T value{}; require(bool(in >> value), "Invalid numeric field");
-    in >> std::ws; require(in.eof(), "Trailing numeric content"); return value;
+    if constexpr (std::is_same_v<T, float>) {
+        // Read floats through double: libc++ (macOS) rejects some float texts in operator>>(float&)
+        // that libstdc++ and MSVC accept (e.g. subnormals). The text is %.9g of a float, so rounding
+        // decimal -> double -> float gives the same float as a direct conversion.
+        double value = 0; require(bool(in >> value), "Invalid numeric field");
+        in >> std::ws; require(in.eof(), "Trailing numeric content");
+        require(std::isfinite(value), "Float out of range");
+        constexpr double kMax = std::numeric_limits<float>::max();
+        // Values that round to +-FLT_MAX (below the midpoint to the next power of two, 2^103 above it).
+        constexpr double kRoundsToMax = kMax + 0x1p103;
+        if (std::abs(value) > kMax) {
+            require(std::abs(value) < kRoundsToMax, "Float out of range");
+            return static_cast<float>(value < 0 ? -kMax : kMax);
+        }
+        return static_cast<float>(value);
+    } else {
+        T value{}; require(bool(in >> value), "Invalid numeric field");
+        in >> std::ws; require(in.eof(), "Trailing numeric content"); return value;
+    }
 }
 void validate(const TraceHeader& h) {
-    require(h.schemaVersion == 1, "Unsupported trace schema");
+    require(h.schemaVersion == 1 || h.schemaVersion == 2, "Unsupported trace schema");
+    require((h.schemaVersion == 2) == (h.ruleset == Ruleset::Advanced), "Trace schema and ruleset disagree");
     require(h.fighterA >= 0 && h.fighterA < FighterFactory::count() &&
             h.fighterB >= 0 && h.fighterB < FighterFactory::count(), "Invalid fighter");
     require(h.rounds >= 1 && h.rounds <= 5, "Invalid rounds");
@@ -28,6 +47,17 @@ void validate(const TraceHeader& h) {
             std::isfinite(static_cast<float>(h.controlDt)) && static_cast<float>(h.controlDt) > 0, "Invalid dt");
     for (const auto* s : {&h.engineVersion, &h.buildId, &h.label, &h.metadataJson})
         require(s->find_first_of("\r\n") == std::string::npos, "Multiline trace header");
+}
+void advancedCommand(std::ostream& out, const FighterCommand& c) {
+    require(c.grapple >= GrappleAction::None && c.grapple < GrappleAction::Count, "Invalid grapple action");
+    out << c.switchStance << ' ' << c.feint << ' ' << int(c.grapple) << ' ';
+}
+void advancedCommand(std::istream& in, FighterCommand& c) {
+    int stance, feint, grapple;
+    require(bool(in >> stance >> feint >> grapple), "Malformed command");
+    require((stance == 0 || stance == 1) && (feint == 0 || feint == 1), "Invalid boolean");
+    require(grapple >= 0 && grapple < int(GrappleAction::Count), "Invalid grapple action");
+    c.switchStance = stance != 0; c.feint = feint != 0; c.grapple = static_cast<GrappleAction>(grapple);
 }
 void command(std::ostream& out, const FighterCommand& c) {
     require(std::isfinite(c.moveDir), "Nonfinite movement");
@@ -81,6 +111,31 @@ std::uint64_t hashObservation(const Observation& o) {
     add(o.distance); add(o.round); add(o.maxRounds); add(o.roundTimeLeft); add(o.roundPhase);
     add(o.over); add(o.winner); add(o.method); add(o.fightSeconds); return hash;
 }
+std::uint64_t hashObservationV2(const Observation& o, const AdvancedState* hidden) {
+    std::uint64_t hash = hashObservation(o);
+    const auto add = [&](const auto& value) {
+        unsigned char bytes[sizeof(value)]; std::memcpy(bytes, &value, sizeof(value));
+        for (auto b : bytes) { hash ^= b; hash *= UINT64_C(1099511628211); }
+    };
+    const auto& a = o.adv;
+    add(a.ruleset); add(a.position); add(a.clinchControl); add(a.ground); add(a.top); add(a.submission);
+    add(a.submissionAttacker); add(a.submissionProgress);
+    for (const auto& f : a.fighters) {
+        add(f.stance); add(f.stanceSwitchProgress); add(f.cageDistance); add(f.backToCage); add(f.attemptProgress);
+        add(f.attempt); add(f.heldProgress); add(f.heldAction); add(f.recovery);
+    }
+    if (hidden) {
+        for (int i = 0; i < 2; ++i) {
+            const auto& t = hidden->attempt[i];
+            add(t.action); add(t.elapsed); add(t.duration); add(t.bonus);
+            add(hidden->progress[i]); add(hidden->progressAction[i]); add(hidden->recovery[i]);
+            add(hidden->held[i]); add(hidden->guardHeld[i]); add(hidden->unanswered[i]); add(hidden->unansweredTimer[i]);
+            add(hidden->submissionLockout[i]);
+        }
+        add(hidden->quiet); add(hidden->submission.elapsed);
+    }
+    return hash;
+}
 bool FightTrace::save(const std::string& path, std::string* error) const {
     try {
         validate(header);
@@ -88,10 +143,17 @@ bool FightTrace::save(const std::string& path, std::string* error) const {
         out.imbue(std::locale::classic()); require(bool(out), "Cannot open trace for writing");
         const auto& h = header;
         out << "UFCTRACE " << h.schemaVersion << "\nengine_version=" << h.engineVersion << "\nbuild_id=" << h.buildId
-            << "\nfighter_a=" << h.fighterA << "\nfighter_b=" << h.fighterB << "\nrounds=" << h.rounds
-            << "\nnative_seed=" << h.nativeSeed << "\ncontrol_dt=" << std::setprecision(17) << h.controlDt
+            << "\nfighter_a=" << h.fighterA << "\nfighter_b=" << h.fighterB << "\nrounds=" << h.rounds;
+        if (h.schemaVersion == 2) out << "\nruleset=" << toString(h.ruleset);
+        out << "\nnative_seed=" << h.nativeSeed << "\ncontrol_dt=" << std::setprecision(17) << h.controlDt
             << "\nstep_count=" << steps.size() << "\nlabel=" << h.label << "\nmetadata=" << h.metadataJson << "\n---\n";
-        for (const auto& s : steps) { command(out, s.a); command(out, s.b); out << std::hex << s.stateHash << std::dec << '\n'; }
+        for (const auto& s : steps) {
+            command(out, s.a);
+            if (h.schemaVersion == 2) advancedCommand(out, s.a);
+            command(out, s.b);
+            if (h.schemaVersion == 2) advancedCommand(out, s.b);
+            out << std::hex << s.stateHash << std::dec << '\n';
+        }
         out << "END " << steps.size() << '\n'; out.flush(); require(bool(out), "Trace write failed");
         if (error) error->clear(); return true;
     } catch (const std::exception& e) { if (error) *error = e.what(); return false; }
@@ -101,14 +163,20 @@ bool FightTrace::load(const std::string& path, FightTrace& out, std::string* err
         std::ifstream in(std::filesystem::u8path(path), std::ios::binary); in.imbue(std::locale::classic());
         require(bool(in), "Cannot open trace"); std::string line;
         const auto get = [&]() { require(bool(std::getline(in, line)), "Truncated trace"); if (!line.empty() && line.back() == '\r') line.pop_back(); };
-        get(); require(line == "UFCTRACE 1", "Unsupported or malformed trace schema");
+        get(); require(line == "UFCTRACE 1" || line == "UFCTRACE 2", "Unsupported or malformed trace schema");
+        const int schema = line == "UFCTRACE 2" ? 2 : 1;
         std::map<std::string, std::string> fields;
         for (get(); line != "---"; get()) {
             auto eq = line.find('='); require(eq != std::string::npos, "Malformed header");
             require(fields.emplace(line.substr(0, eq), line.substr(eq + 1)).second, "Duplicate header");
-            require(fields.size() <= 10, "Unknown header");
+            require(fields.size() <= (schema == 2 ? 11u : 10u), "Unknown header");
         }
         FightTrace result; auto& h = result.header;
+        h.schemaVersion = schema;
+        if (schema == 2) {
+            require(fields.count("ruleset") && fields.at("ruleset") == "advanced", "Unsupported ruleset");
+            h.ruleset = Ruleset::Advanced;
+        } else require(!fields.count("ruleset"), "Unknown header");
         h.engineVersion = fields.at("engine_version"); h.buildId = fields.at("build_id");
         h.fighterA = number<int>(fields.at("fighter_a")); h.fighterB = number<int>(fields.at("fighter_b"));
         h.rounds = number<int>(fields.at("rounds"));
@@ -120,7 +188,10 @@ bool FightTrace::load(const std::string& path, FightTrace& out, std::string* err
         require(count >= 0 && count <= std::numeric_limits<int>::max(), "Invalid step count");
         for (long long i = 0; i < count; ++i) {
             get(); std::istringstream row(line); row.imbue(std::locale::classic()); TraceStep step;
-            command(row, step.a); command(row, step.b);
+            command(row, step.a);
+            if (schema == 2) advancedCommand(row, step.a);
+            command(row, step.b);
+            if (schema == 2) advancedCommand(row, step.b);
             std::string hash; require(bool(row >> hash) && hash.size() <= 16 && !hash.empty() &&
                 hash.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos, "Invalid hash");
             step.stateHash = std::stoull(hash, nullptr, 16); row >> std::ws; require(row.eof(), "Extra step fields");
@@ -133,6 +204,7 @@ bool FightTrace::load(const std::string& path, FightTrace& out, std::string* err
 }
 TracePlayer::TracePlayer(FightTrace trace) : trace_(std::move(trace)) {
     validate(trace_.header); MatchConfig config; config.rounds = trace_.header.rounds; config.seed = trace_.header.nativeSeed;
+    config.ruleset = trace_.header.ruleset;
     env_ = std::make_unique<FightEnv>(trace_.header.fighterA, trace_.header.fighterB, config);
 }
 bool TracePlayer::done() const { return mismatchAt_ >= 0 || next_ >= stepCount(); }
@@ -141,6 +213,8 @@ bool TracePlayer::stepOnce() {
     const auto& s = trace_.steps[next_];
     auto result = env_->step(s.a, s.b, static_cast<float>(trace_.header.controlDt));
     lastEvents_ = std::move(result.events);
-    if (hashObservation(result.observation) != s.stateHash) mismatchAt_ = next_;
+    const std::uint64_t hash = trace_.header.schemaVersion == 2
+        ? hashObservationV2(result.observation, &env_->match().advanced()) : hashObservation(result.observation);
+    if (hash != s.stateHash) mismatchAt_ = next_;
     ++next_; return verified();
 }

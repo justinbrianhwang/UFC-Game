@@ -328,8 +328,12 @@ def test_server_cli_starts_and_reports_port(tmp_path):
         line = proc.stdout.readline()
         assert 'listening on 127.0.0.1:' in line
         port = int(line.split('127.0.0.1:')[1].split()[0])
+        # 2.4.0 speaks protocol 2 by default and still accepts protocol-1 clients (Legacy sessions)
         with SimulationClient(port=port, timeout=10) as c:
-            assert c.server_info['protocol'] == 1 and c.server_info['engine_version'] == _core.ENGINE_VERSION
+            assert c.server_info['protocol'] == 2 and c.server_info['engine_version'] == _core.ENGINE_VERSION
+            assert c.server_info['schemas'] == {'legacy': 1, 'advanced': 2}
+        with SimulationClient(port=port, timeout=10, protocol=1) as c:
+            assert c.server_info['protocol'] == 1 and 'schemas' not in c.server_info
     finally:
         proc.terminate(); proc.wait(timeout=10)
         proc.stdout.close(); proc.stderr.close()

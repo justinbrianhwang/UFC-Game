@@ -1853,7 +1853,10 @@ static void liveProtocol() {
     // handshake rules
     auto r = a.one(R"({"id":1,"op":"create"})");
     LCHECK(!ok(r) && code(r) == "not_hello");
-    r = b.one(R"({"id":1,"op":"hello","protocol":2})");
+    // 2.4.0: protocols 1 and 2 are supported (2 adds rulesets); anything else is refused
+    r = b.one(R"({"id":1,"op":"hello","protocol":3})");
+    LCHECK(!ok(r) && code(r) == "protocol_mismatch");
+    r = b.one(R"({"id":1,"op":"hello","protocol":0})");
     LCHECK(!ok(r) && code(r) == "protocol_mismatch");
     for (Peer* p : {&a, &b, &c}) LCHECK(ok(p->one(R"({"id":1,"op":"hello","protocol":1,"client":"test"})")));
     LCHECK(code(a.one("{not json")) == "bad_json");

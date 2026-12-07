@@ -8,7 +8,7 @@ backend-path = ["python/build_backend"]
 
 [project]
 name = "ufc-env"
-version = "2.3.0"
+version = "2.4.0"
 description = "Synchronous C++ fighting simulation research SDK"
 readme = "README.md"
 requires-python = ">=3.11"

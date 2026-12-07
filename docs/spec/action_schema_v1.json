@@ -1,0 +1,85 @@
+{
+ "version": 1,
+ "space": "MultiDiscrete",
+ "nvec": [
+  3,
+  2,
+  2,
+  12,
+  3
+ ],
+ "dimensions": [
+  {
+   "name": "move",
+   "size": 3,
+   "values": [
+    "back (-1)",
+    "none (0)",
+    "forward (+1)"
+   ],
+   "kind": "held",
+   "dict_field": "moveDir (float in [-1, 1], ego-centric: + toward the opponent)"
+  },
+  {
+   "name": "guard",
+   "size": 2,
+   "values": [
+    "off",
+    "on"
+   ],
+   "kind": "held",
+   "dict_field": "guard"
+  },
+  {
+   "name": "dash",
+   "size": 2,
+   "values": [
+    "off",
+    "on"
+   ],
+   "kind": "held",
+   "dict_field": "fastStep"
+  },
+  {
+   "name": "strike",
+   "size": 12,
+   "values": [
+    "none",
+    "jab",
+    "cross",
+    "hook",
+    "uppercut",
+    "body_punch",
+    "low_kick",
+    "middle_kick",
+    "high_kick",
+    "takedown",
+    "clinch",
+    "special"
+   ],
+   "kind": "edge",
+   "dict_field": "hasAttack + attack (0..10; 10 = special)"
+  },
+  {
+   "name": "dodge",
+   "size": 3,
+   "values": [
+    "none",
+    "slip",
+    "duck"
+   ],
+   "kind": "edge",
+   "dict_field": "slip / duck"
+  }
+ ],
+ "noop": [
+  1,
+  0,
+  0,
+  0,
+  0
+ ],
+ "simultaneity": "both sides' actions are validated, then applied together in one 1/60 s step",
+ "validation": "syntax only (shape, dtype, range, enum, finite); tactically unavailable actions are ignored by the engine without changing state",
+ "mask": null
+}

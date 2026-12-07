@@ -101,13 +101,17 @@ std::uint32_t legalGrappleMask(const AdvancedState& s, int side, float distance)
         if (top) {
             m |= bit(GrappleAction::Control) | bit(GrappleAction::GroundStrike);
             if (guardPosition(p)) m |= bit(GrappleAction::StandUp);
-            if (p == GroundPosition::BackControl || p == GroundPosition::Mount) m |= bit(GrappleAction::Choke);
-            if (p == GroundPosition::Mount || p == GroundPosition::SideControl) m |= bit(GrappleAction::Armbar);
+            if (s.submissionLockout[side] <= 0) {
+                if (p == GroundPosition::BackControl || p == GroundPosition::Mount) m |= bit(GrappleAction::Choke);
+                if (p == GroundPosition::Mount || p == GroundPosition::SideControl) m |= bit(GrappleAction::Armbar);
+            }
         } else {
             if (escapeTarget(p) != GroundPosition::None) m |= bit(GrappleAction::Escape);
             if (guardPosition(p)) m |= bit(GrappleAction::Sweep) | bit(GrappleAction::StandUp);
-            if (p == GroundPosition::FullGuard)
-                m |= bit(GrappleAction::GroundStrike) | bit(GrappleAction::Choke) | bit(GrappleAction::Armbar);
+            if (p == GroundPosition::FullGuard) {
+                m |= bit(GrappleAction::GroundStrike);
+                if (s.submissionLockout[side] <= 0) m |= bit(GrappleAction::Choke) | bit(GrappleAction::Armbar);
+            }
         }
         break;
     }
@@ -271,7 +275,9 @@ void Match::advancedEnterClinch(int controller) {
     for (auto& f : fighters_) f->interruptAttack();
 }
 void Match::advancedEnterGround(int top, GroundPosition position) {
+    const auto lockout = adv_.submissionLockout;   // survives a reversal (the escape just happened)
     adv_.position = CombatPosition::Ground;
+    adv_.submissionLockout = lockout;
     adv_.ground = position; adv_.top = top; adv_.clinchControl = 0;
     adv_.progress = {0, 0}; adv_.progressAction = {GrappleAction::None, GrappleAction::None};
     adv_.attempt = {}; adv_.submission = {}; adv_.quiet = 0;
@@ -524,8 +530,9 @@ void Match::advancedSubmission(float dt) {
     if (!s.active()) {
         for (int i = 0; i < 2; ++i) {
             const GrappleAction g = adv_.held[i];
-            if (!submissionAction(g) || adv_.attempt[i].active() ||
+            if (!submissionAction(g) || adv_.attempt[i].active() || adv_.submissionLockout[i] > 0 ||
                 fighters_[i]->getStamina() < adv::kSubmissionMinStamina) continue;
+            fighters_[i]->spendStamina(adv::kSubmissionStartStamina);
             s.kind = kindOf(g); s.attacker = i; s.progress = 0; s.elapsed = 0;
             adv_.progress = {0, 0}; adv_.progressAction = {GrappleAction::None, GrappleAction::None};
             adv_.attempt[1 - i] = {};
@@ -541,6 +548,7 @@ void Match::advancedSubmission(float dt) {
     Fighter& df = *fighters_[d];
     if (adv_.held[a] != actionOf(s.kind) || at.getStamina() <= 0) {
         advEvent(MatchEvent::Type::SubmissionAbandoned, a, toString(s.kind));
+        adv_.submissionLockout[a] = adv::kSubmissionRetryLockout;
         s = {};
         return;
     }
@@ -567,6 +575,7 @@ void Match::advancedSubmission(float dt) {
         const bool reversal = attackerTop && (adv_.ground == GroundPosition::Mount || adv_.ground == GroundPosition::SideControl ||
                                               adv_.ground == GroundPosition::BackControl);
         s = {};
+        adv_.submissionLockout[a] = adv::kSubmissionRetryLockout;
         adv_.quiet = 0;
         if (reversal) {
             advancedEnterGround(d, GroundPosition::HalfGuard);
@@ -611,6 +620,7 @@ void Match::advancedStats(float dt) {
 void Match::advancedUpdate(float dt) {
     for (int i = 0; i < 2; ++i) {
         adv_.recovery[i] = std::max(0.0f, adv_.recovery[i] - dt);
+        adv_.submissionLockout[i] = std::max(0.0f, adv_.submissionLockout[i] - dt);
         if (adv_.unansweredTimer[i] > 0) {
             adv_.unansweredTimer[i] = std::max(0.0f, adv_.unansweredTimer[i] - dt);
             if (adv_.unansweredTimer[i] == 0) adv_.unanswered[i] = 0;

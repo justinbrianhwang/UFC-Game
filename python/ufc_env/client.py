@@ -1,4 +1,4 @@
-"""Python client for the local live-simulation server (protocol 1, see docs/PROTOCOL.md).
+"""Python client for the local live-simulation server (protocol 2, see docs/PROTOCOL.md).
 
 The server (``ufc-server`` or the game's ``--live`` mode) owns the only authoritative simulation of
 each match. This client sends schema-1 actions, receives the post-step state and encodes it with
@@ -34,10 +34,10 @@ from typing import Any, Mapping
 import numpy as np
 
 from .actions import to_native
-from .rewards import RewardConfig
-from .schema import AgentObservation, encode_observation
+from .rewards import AdvancedRewardConfig, RewardConfig
+from .schema import AgentObservation, encode_observation, schema_for_ruleset
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2              # protocol 1 servers (2.3.x) are still reachable with protocol=1
 DEFAULT_PORT = 8765
 AGENTS = ("fighter_0", "fighter_1")
 _COMMAND_FIELDS = ("moveDir", "fastStep", "guard", "slip", "duck", "hasAttack", "attack", "special")
@@ -59,6 +59,9 @@ def _f32(value: float) -> float:
     return float(np.float32(value))
 
 
+_ADV_FLOATS = ("stanceSwitchProgress", "cageDistance", "attemptProgress", "heldProgress", "recovery")
+
+
 def _decode_observation(raw: dict) -> dict:
     data = dict(raw)
     data["fighters"] = []
@@ -67,6 +70,15 @@ def _decode_observation(raw: dict) -> dict:
         for key in _FIGHTER_FLOATS: f[key] = _f32(f[key])
         data["fighters"].append(f)
     for key in _OBS_FLOATS: data[key] = _f32(data[key])
+    if "advanced" in raw:
+        adv = dict(raw["advanced"])
+        for key in ("clinchControl", "submissionProgress"): adv[key] = _f32(adv[key])
+        adv["fighters"] = []
+        for fighter in raw["advanced"]["fighters"]:
+            f = dict(fighter)
+            for key in _ADV_FLOATS: f[key] = _f32(f[key])
+            adv["fighters"].append(f)
+        data["advanced"] = adv
     return data
 
 
@@ -76,10 +88,13 @@ def _decode_stats(stats: dict) -> dict:
     return out
 
 
-def _command_json(command) -> dict:
-    return {"moveDir": float(command.moveDir), "fastStep": bool(command.fastStep), "guard": bool(command.guard),
-            "slip": bool(command.slip), "duck": bool(command.duck), "hasAttack": bool(command.hasAttack),
-            "attack": int(command.attack), "special": bool(command.special)}
+def _command_json(command, advanced: bool = False) -> dict:
+    out = {"moveDir": float(command.moveDir), "fastStep": bool(command.fastStep), "guard": bool(command.guard),
+           "slip": bool(command.slip), "duck": bool(command.duck), "hasAttack": bool(command.hasAttack),
+           "attack": int(command.attack), "special": bool(command.special)}
+    if advanced:
+        out.update(switchStance=bool(command.switchStance), feint=bool(command.feint), grapple=int(command.grapple))
+    return out
 
 
 def policy_seeds_for(root: int) -> tuple[int, int]:
@@ -101,14 +116,17 @@ class SimulationClient:
     """One TCP connection to a local server. Not thread-safe; use one client per thread/process."""
 
     def __init__(self, host: str = "127.0.0.1", port: int = DEFAULT_PORT, *, timeout: float | None = 30.0,
-                 name: str = "ufc_env.client"):
+                 name: str = "ufc_env.client", protocol: int = PROTOCOL_VERSION):
+        """``protocol`` 2 (default) or 1 (Legacy sessions only; also what a 2.3.x server speaks)."""
+        if protocol not in (1, 2): raise ValueError("protocol must be 1 or 2")
+        self.protocol = protocol
         self.host, self.port, self.timeout = host, port, timeout
         self._sock = socket.create_connection((host, port), timeout=timeout)
         self._sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self._buffer = b""
         self._ids = itertools.count(1)
         self.closed = False
-        self.server_info = self.request("hello", protocol=PROTOCOL_VERSION, client=name[:64])
+        self.server_info = self.request("hello", protocol=protocol, client=name[:64])
         self.max_message_bytes = int(self.server_info["max_message_bytes"])
 
     # ------------------------------------------------------------------ transport
@@ -157,9 +175,12 @@ class SimulationClient:
     def create_match(self, fighter_a: int = 0, fighter_b: int = 1, rounds: int = 3, *,
                      controllers: tuple[str, str] = ("external", "external"), names: tuple[str, str] | None = None,
                      max_steps: int = 20000, record: bool = False, claim: tuple[bool, bool] | None = None,
-                     reward_config: RewardConfig | None = None) -> "LiveMatch":
+                     reward_config: RewardConfig | AdvancedRewardConfig | None = None,
+                     ruleset: str = "legacy") -> "LiveMatch":
+        schema_for_ruleset(ruleset)
         fields = {"fighter_a": fighter_a, "fighter_b": fighter_b, "rounds": rounds, "max_steps": max_steps,
                   "controllers": list(controllers), "record": record}
+        if ruleset != "legacy": fields["ruleset"] = ruleset   # protocol-1 messages stay exactly as before
         if names is not None: fields["names"] = [str(n)[:64] for n in names]
         if claim is not None: fields["claim"] = [bool(c) for c in claim]
         r = self.request("create", **fields)
@@ -167,7 +188,7 @@ class SimulationClient:
         sides = tuple(i for i in range(2) if external[i] and (claim is None or claim[i]))
         return LiveMatch(self, r["session"], (fighter_a, fighter_b), tuple(controllers), sides, owner=True,
                          owner_token=r["owner_token"], side_tokens=tuple(r["side_tokens"]), max_steps=max_steps,
-                         reward_config=reward_config)
+                         reward_config=reward_config, ruleset=ruleset)
 
     def attach(self, session: str, token: str, *, name: str | None = None,
                reward_config: RewardConfig | None = None) -> "LiveMatch":
@@ -177,7 +198,8 @@ class SimulationClient:
         r = self.request("attach", **fields)
         summary = r["summary"]
         match = LiveMatch(self, session, tuple(summary["fighters"]), tuple(summary["controllers"]), tuple(r["sides"]),
-                          owner=r["role"] == "owner", max_steps=summary["max_steps"], reward_config=reward_config)
+                          owner=r["role"] == "owner", max_steps=summary["max_steps"], reward_config=reward_config,
+                          ruleset=summary.get("ruleset", "legacy"))
         match.sync()
         return match
 
@@ -199,12 +221,17 @@ class LiveMatch:
 
     def __init__(self, client: SimulationClient, session: str, fighters, controllers, sides, *, owner: bool,
                  owner_token: str | None = None, side_tokens=(None, None), max_steps: int = 20000,
-                 reward_config: RewardConfig | None = None):
+                 reward_config: RewardConfig | AdvancedRewardConfig | None = None, ruleset: str = "legacy"):
         self.client, self.id, self.fighters, self.controllers = client, session, tuple(fighters), tuple(controllers)
         self.sides, self.owner = tuple(sides), owner
         self.owner_token, self.side_tokens = owner_token, tuple(side_tokens)
         self.max_steps = max_steps
-        self.reward_config = reward_config or RewardConfig()
+        self.ruleset = ruleset
+        self.schema = schema_for_ruleset(ruleset)
+        if reward_config is None: reward_config = AdvancedRewardConfig() if ruleset == "advanced" else RewardConfig()
+        if isinstance(reward_config, AdvancedRewardConfig) and ruleset != "advanced":
+            raise ValueError("reward_v2 needs the advanced ruleset")
+        self.reward_config = reward_config
         self.step_index = 0
         self.category = "created"
         self.seeds: dict[str, Any] = {}
@@ -220,7 +247,7 @@ class LiveMatch:
         return self.category in ("natural", "truncated", "failed", "closed")
 
     def _observations(self) -> dict[str, AgentObservation]:
-        return {AGENTS[i]: encode_observation(self.raw, i, self.fighters) for i in range(2)}
+        return {AGENTS[i]: encode_observation(self.raw, i, self.fighters, self.schema) for i in range(2)}
 
     def reset(self, seed: int, *, policy_seeds: tuple[int, int] | None = None) -> dict[str, AgentObservation]:
         """Start an episode with an explicit uint64 seed (0 included). Policy seeds default to MatchSession's."""
@@ -248,7 +275,8 @@ class LiveMatch:
         payload = {}
         for name, action in actions.items():
             side = AGENTS.index(name)
-            payload[str(side)] = _command_json(to_native(action, self.raw["fighters"][side]["facing"]))
+            payload[str(side)] = _command_json(to_native(action, self.raw["fighters"][side]["facing"], self.schema),
+                                               self.schema == 2)
         request = {"session": self.id, "step": self.step_index, "actions": payload}
         self._last_request = request
         return self._apply(self.client.request("step", timeout=timeout, **request))
@@ -271,9 +299,14 @@ class LiveMatch:
         stats = [_decode_stats(s) for s in t["stats"]]
         terminated, truncated = bool(t["terminated"]), bool(t["truncated"])
         winner = self.raw["winner"]
-        rewards = tuple(self.reward_config.transition(self.stats[i], stats[i],
-                        self.raw["fighters"][i]["stamina"] - previous["fighters"][i]["stamina"],
-                        winner, i, terminated) for i in range(2))
+        if isinstance(self.reward_config, AdvancedRewardConfig):
+            rewards = tuple(self.reward_config.transition(self.stats[i], stats[i],
+                            self.raw["fighters"][i]["stamina"] - previous["fighters"][i]["stamina"],
+                            winner, i, terminated, previous.get("advanced"), self.raw.get("advanced")) for i in range(2))
+        else:
+            rewards = tuple(self.reward_config.transition(self.stats[i], stats[i],
+                            self.raw["fighters"][i]["stamina"] - previous["fighters"][i]["stamina"],
+                            winner, i, terminated) for i in range(2))
         self.stats = stats; self.returns = [self.returns[i] + rewards[i] for i in range(2)]
         self.step_index = t["step"]; self.category = t["category"]; self._result = t["result"]
         info = {"category": t["category"], "steps": t["step"], "step": t["step"], "seeds": deepcopy(self.seeds),

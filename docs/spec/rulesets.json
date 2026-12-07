@@ -1,0 +1,19 @@
+{
+ "legacy": {
+  "observation_schema": 1,
+  "action_schema": 1,
+  "trace_schema": 1,
+  "default": true
+ },
+ "advanced": {
+  "version": "advanced-1",
+  "observation_schema": 2,
+  "action_schema": 2,
+  "trace_schema": 2,
+  "default": false
+ },
+ "live_protocol": {
+  "min": 1,
+  "max": 2
+ }
+}

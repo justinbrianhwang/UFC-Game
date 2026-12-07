@@ -6,7 +6,7 @@ from typing import Any
 import gymnasium as gym
 import numpy as np
 from .core import MatchSession
-from .schema import action_space, observation_space
+from .schema import action_space, observation_space, schema_for_ruleset
 
 class Seed(int):
     """A seed value in an info dict: a plain int for every use (arithmetic, ``json.dumps``), but not of
@@ -28,7 +28,8 @@ def _vector_safe(seeds: dict) -> dict:
 class UFCGymEnv(gym.Env):
     metadata = {"render_modes": []}
     def __init__(self, fighter_a: int = 0, fighter_b: int = 1, rounds: int = 3, side: int = 0,
-                 opponent: Any = None, max_steps: int = 20000, reward_config=None, render_mode=None):
+                 opponent: Any = None, max_steps: int = 20000, reward_config=None, render_mode=None,
+                 ruleset: str = "legacy"):
         if side not in (0, 1): raise ValueError("side must be 0 or 1")
         if render_mode is not None: raise ValueError("Watch recorded traces with ufc-watch")
         if isinstance(opponent, dict):
@@ -36,8 +37,9 @@ class UFCGymEnv(gym.Env):
             opponent = load_agent(opponent)
         self.side = side; self.opponent = opponent
         agents = [None, None]; agents[1-side] = opponent
-        self.session = MatchSession(fighter_a, fighter_b, rounds, tuple(agents), max_steps, reward_config)
-        self.observation_space = observation_space(); self.action_space = action_space()
+        self.session = MatchSession(fighter_a, fighter_b, rounds, tuple(agents), max_steps, reward_config, ruleset)
+        schema = schema_for_ruleset(ruleset)
+        self.observation_space = observation_space(schema); self.action_space = action_space(schema)
 
     def reset(self, *, seed=None, options=None):
         """Standard Gymnasium seeding.
@@ -59,7 +61,9 @@ class UFCGymEnv(gym.Env):
         self.action_space.seed(self.session.seeds["root"])
         seeds = deepcopy(self.session.seeds)
         seeds["episode_seed_source"] = source
-        return observations[self.side].vector.copy(), {"seeds": _vector_safe(seeds)}
+        info = {"seeds": _vector_safe(seeds)}
+        if self.session.schema == 2: info["action_mask"] = self.session.action_mask(self.side)
+        return observations[self.side].vector.copy(), info
 
     def step(self, action):
         if self.session.category != "running": raise RuntimeError("Reset before stepping")
@@ -71,6 +75,8 @@ class UFCGymEnv(gym.Env):
         finally: self.session.latencies[1-self.side].append(time.perf_counter()-start)
         transition = self.session.step(tuple(actions))
         info = dict(transition.info); info["seeds"] = _vector_safe(info["seeds"])
+        if self.session.schema == 2 and self.session.category == "running":
+            info["action_mask"] = self.session.action_mask(self.side)
         return (transition.observations[self.side].vector.copy(), transition.rewards[self.side],
                 transition.terminated, transition.truncated, info)
 

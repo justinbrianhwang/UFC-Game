@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 import numpy as np
 from . import _core
-from .schema import AgentObservation, ACTION_SCHEMA_VERSION, OBSERVATION_SCHEMA_VERSION
-from .rewards import RewardConfig
+from .schema import AgentObservation, ACTION_SCHEMA_VERSION, OBSERVATION_SCHEMA_VERSION, schema_for_ruleset
+from .rewards import RewardConfig, reward_from_dict
 
 @runtime_checkable
 class Agent(Protocol):
@@ -91,16 +91,19 @@ class SB3PolicyAgent(NoopAgent):
         path = Path(checkpoint)
         manifest_path = Path(manifest) if manifest else path.with_suffix('.manifest.json')
         self.manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-        expected = {"observation_schema_version": OBSERVATION_SCHEMA_VERSION,
-                    "action_schema_version": ACTION_SCHEMA_VERSION}
+        # A manifest without "ruleset" predates 2.4.0 and is a Legacy (schema 1) policy.
+        self.ruleset = self.manifest.get("ruleset", "legacy")
+        schema = schema_for_ruleset(self.ruleset)
+        expected = {"observation_schema_version": schema, "action_schema_version": schema}
         for key, value in expected.items():
             if self.manifest.get(key) != value: raise ValueError(f"Incompatible {key}")
-        self.reward_config = RewardConfig(**self.manifest['reward_config'])
+        self.schema = schema
+        self.reward_config = reward_from_dict(self.manifest['reward_config'], self.ruleset)
         self.model = PPO.load(path, device=self.device)
         if str(self.model.device) != self.device and not (self.device == 'cpu' and self.model.device.type == 'cpu'):
             raise RuntimeError(f"Policy loaded on {self.model.device}, expected {self.device}")
         from .schema import observation_space, action_space
-        if self.model.observation_space != observation_space() or self.model.action_space != action_space():
+        if self.model.observation_space != observation_space(schema) or self.model.action_space != action_space(schema):
             raise ValueError("Checkpoint spaces do not match the SDK schema")
         self.model.policy.set_training_mode(False)
         for parameter in self.model.policy.parameters(): parameter.requires_grad_(False)
@@ -116,6 +119,13 @@ class SB3PolicyAgent(NoopAgent):
 
     def reset(self, seed: int, metadata: dict[str, Any]) -> None:
         import torch
+        # Refuse an incompatible match before the first action (never run a Legacy policy on schema 2 or
+        # the reverse). Sessions always pass these keys; direct callers without them are not checked.
+        session_ruleset = metadata.get("ruleset", self.ruleset) if isinstance(metadata, dict) else self.ruleset
+        session_schema = metadata.get("observation_schema", self.schema) if isinstance(metadata, dict) else self.schema
+        if session_ruleset != self.ruleset or session_schema != self.schema:
+            raise ValueError(f"Policy was trained for ruleset {self.ruleset!r} (schema {self.schema}); this match uses "
+                             f"{session_ruleset!r} (schema {session_schema})")
         seed = int(seed) % (2**63)
         self.cpu_rng_state = torch.Generator(device='cpu').manual_seed(seed).get_state()
         if self.device.startswith('cuda'):

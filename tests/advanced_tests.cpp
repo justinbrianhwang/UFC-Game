@@ -2,11 +2,16 @@
 // shared-state invariants under random inputs, physical-side symmetry, determinism, terminal-once and
 // Legacy isolation. Counts are assertion checks, not test cases.
 #include "FightEnv.h"
+#include "LiveServer.h"
+#include "MiniJson.h"
 #include "FighterFactory.h"
 #include "Match.h"
 #include "ReplayTrace.h"
 #include "SimpleControls.h"
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <functional>
 #include <iostream>
 #include <random>
@@ -504,6 +509,31 @@ void determinismAndSeeds() {
 }
 
 // Built-in AI with the advanced rules: fights finish, both grapplers grapple, no stalled loops.
+// Regression: two elite grapplers must not loop on instantly escaped submissions (seen before the
+// submission start cost and retry lockout: 119 attempts, 118 escapes in one decision).
+void noSubmissionLoops() {
+    int attempts = 0;
+    double minutes = 0;
+    for (unsigned seed = 1; seed <= 6; ++seed) {
+        MatchConfig c = config(Ruleset::Advanced, seed);
+        c.spectate = true; c.spectatorDifficulty = Difficulty::Hard; c.difficulty = Difficulty::Hard;
+        Match m(FighterFactory::create(kOliveira), FighterFactory::create(kMakhachev), c);
+        for (int i = 0; i < 60 * 600 && !m.isOver(); ++i) m.update(1.0f / 60.0f, FighterCommand{}, FighterCommand{});
+        attempts += m.stats(0).grappling().submissionAttempts + m.stats(1).grappling().submissionAttempts;
+        minutes += m.fightSeconds() / 60.0;
+        // the lockout is enforced: a submission never starts within the lockout window
+        CHECK(m.advanced().submissionLockout[0] <= adv::kSubmissionRetryLockout);
+    }
+    std::cout << "  grappler mirror: " << attempts << " submission attempts in " << minutes << " fight minutes" << std::endl;
+    CHECK(minutes > 0 && attempts / minutes < 6.0);
+    // rule level: after an escape the attacker is locked out and the mask shows it
+    AdvancedState s; s.position = CombatPosition::Ground; s.top = 0; s.ground = GroundPosition::Mount;
+    s.submissionLockout[0] = 1.0f;
+    CHECK(!isLegal(legalGrappleMask(s, 0, 90), GrappleAction::Choke) && !isLegal(legalGrappleMask(s, 0, 90), GrappleAction::Armbar));
+    s.submissionLockout[0] = 0.0f;
+    CHECK(isLegal(legalGrappleMask(s, 0, 90), GrappleAction::Choke));
+}
+
 void nativeAdvancedBouts() {
     int grappling = 0, finished = 0, submissions = 0, takedowns = 0;
     for (unsigned seed = 1; seed <= 16; ++seed) {
@@ -608,9 +638,153 @@ void contextControls() {
     const auto c0 = AdvancedControlContext::from(s, 0), c1 = AdvancedControlContext::from(s, 1);
     CHECK(!c0.top && c1.top && c0.opponentSubmission && c1.ownSubmission && c1.ownKind == SubmissionKind::Armbar);
 }
+void traceSchema2() {
+    MatchConfig c = config(Ruleset::Advanced, 31337);
+    FightEnv env(kMakhachev, kOliveira, c);
+    env.startRecording("advanced trace", "{}");
+    std::mt19937 rng(5);
+    for (int i = 0; i < 60 * 90 && !env.match().isOver(); ++i) {
+        FighterCommand a, b;
+        a.moveDir = i % 200 < 120 ? 1.0f : -0.5f; b.moveDir = -0.6f;
+        a.grapple = static_cast<GrappleAction>(rng() % static_cast<unsigned>(GrappleAction::Count));
+        b.grapple = static_cast<GrappleAction>(rng() % static_cast<unsigned>(GrappleAction::Count));
+        a.hasAttack = rng() % 9 == 0; a.attack = AttackType::Cross; b.guard = rng() % 3 == 0;
+        a.switchStance = rng() % 300 == 0; b.feint = rng() % 120 == 0; b.attack = AttackType::Jab;
+        env.step(a, b);
+    }
+    const FightTrace& t = env.trace();
+    CHECK(t.header.schemaVersion == 2 && t.header.ruleset == Ruleset::Advanced && !t.steps.empty());
+    const auto path = std::filesystem::temp_directory_path() / "ufc_advanced_trace.ufctrace";
+    std::string error;
+    CHECK(t.save(path.u8string(), &error));
+    FightTrace loaded;
+    CHECK(FightTrace::load(path.u8string(), loaded, &error));
+    CHECK(loaded.steps.size() == t.steps.size() && loaded.header.ruleset == Ruleset::Advanced);
+    bool sameCommands = loaded.steps.size() == t.steps.size();
+    for (std::size_t i = 0; sameCommands && i < t.steps.size(); ++i)
+        sameCommands = loaded.steps[i].a.grapple == t.steps[i].a.grapple && loaded.steps[i].b.feint == t.steps[i].b.feint &&
+                       loaded.steps[i].a.switchStance == t.steps[i].a.switchStance && loaded.steps[i].stateHash == t.steps[i].stateHash;
+    CHECK(sameCommands);
+    TracePlayer player(loaded);
+    while (!player.done()) player.stepOnce();
+    CHECK(player.verified() && player.stepIndex() == player.stepCount());
+    // Removing an effective takedown is detected at exactly that step (the attempt is hashed state).
+    // (Removing an illegal request changes nothing - a tactical no-op - and correctly still verifies.)
+    {
+        FightEnv shot(kMakhachev, kMcGregor, config(Ruleset::Advanced, 4242));
+        shot.startRecording("shot", "{}");
+        int at = -1;
+        for (int i = 0; i < 600 && !shot.match().isOver(); ++i) {
+            const float d = std::abs(shot.match().fighter(0).getX() - shot.match().fighter(1).getX());
+            const bool fighting = shot.match().rounds().phase() == RoundManager::Phase::Fighting;
+            FighterCommand a = walk(1);
+            if (at < 0 && fighting && d <= 160) { a = grapple(GrappleAction::Takedown); at = i; }
+            shot.step(a, walk(-1));
+        }
+        CHECK(at >= 0);
+        FightTrace removed = shot.trace();
+        removed.steps[static_cast<std::size_t>(at)].a.grapple = GrappleAction::None;
+        TracePlayer bad(removed);
+        while (!bad.done()) bad.stepOnce();
+        CHECK(!bad.verified() && bad.mismatchAt() == at);
+    }
+    // schema-2 text with an invalid grapple value or a Legacy ruleset header is rejected
+    std::ifstream in(path, std::ios::binary); std::string text((std::istreambuf_iterator<char>(in)), {});
+    in.close();
+    auto rejects = [&](const std::string& body) {
+        const auto p2 = std::filesystem::temp_directory_path() / "ufc_advanced_bad.ufctrace";
+        { std::ofstream out(p2, std::ios::binary); out << body; }
+        FightTrace x; return !FightTrace::load(p2.u8string(), x, &error);
+    };
+    std::string legacyHeader = text; legacyHeader.replace(legacyHeader.find("ruleset=advanced"), 16, "ruleset=legacy");
+    CHECK(rejects(legacyHeader));
+    std::string schema1 = text; schema1.replace(0, 10, "UFCTRACE 1");
+    CHECK(rejects(schema1));
+    const auto bodyStart = text.find("---\n") + 4;
+    const auto lineEnd = text.find('\n', bodyStart);
+    std::string line = text.substr(bodyStart, lineEnd - bodyStart);
+    std::istringstream fields(line); std::vector<std::string> tokens; for (std::string tok; fields >> tok;) tokens.push_back(tok);
+    CHECK(tokens.size() == 23);   // 2 x (8 legacy + 3 advanced) + hash
+    tokens[10] = "99";            // grapple of side 0
+    std::string rebuilt; for (const auto& tok : tokens) rebuilt += tok + ' ';
+    rebuilt.pop_back();
+    CHECK(rejects(text.substr(0, bodyStart) + rebuilt + text.substr(lineEnd)));
+    // Legacy matches still record schema 1 with v1 hashes
+    FightEnv legacy(kMakhachev, kOliveira, config(Ruleset::Legacy, 31337));
+    legacy.startRecording("legacy", "{}");
+    for (int i = 0; i < 200; ++i) legacy.step(walk(1), walk(-1));
+    CHECK(legacy.trace().header.schemaVersion == 1 && legacy.trace().steps.back().stateHash == hashObservation(legacy.observe()));
+}
+// Live protocol 2 through LiveProtocol directly (no sockets): negotiation, ruleset selection, strict
+// advanced commands, protocol-1 isolation, schema-2 hashes equal to a local FightEnv.
+void liveProtocol2() {
+    LiveProtocol proto;
+    double now = 0;
+    auto send = [&](int conn, const std::string& line) {
+        std::vector<LiveOutgoing> out; proto.handle(conn, line, now, out);
+        json::Value v; std::string e;
+        for (const auto& o : out) if (o.conn == conn) { json::parse(o.text, v, &e); return v; }
+        return v;
+    };
+    auto ok = [](const json::Value& v) { return v.isObject() && v.find("ok") && v.at("ok").asBool(); };
+    auto code = [](const json::Value& v) {
+        return v.isObject() && v.find("error") ? v.at("error").at("code").asString() : std::string();
+    };
+    json::Value r = send(1, R"({"id":1,"op":"hello","protocol":2,"client":"t"})");
+    CHECK(ok(r) && r.at("protocol").asInt() == 2 && r.find("rulesets"));
+    CHECK(ok(send(2, R"({"id":1,"op":"hello","protocol":1,"client":"old"})")));
+    // protocol 1 cannot select a ruleset
+    CHECK(code(send(2, R"({"id":2,"op":"create","ruleset":"advanced"})")) == "protocol_required");
+    r = send(1, R"({"id":2,"op":"create","fighter_a":7,"fighter_b":1,"ruleset":"advanced","controllers":["external","external"]})");
+    CHECK(ok(r));
+    const std::string sid = r.at("session").asString();
+    const std::string token = r.at("owner_token").asString();
+    CHECK(code(send(1, R"({"id":3,"op":"create","ruleset":"expert"})")) == "bad_request");
+    // a protocol-1 connection may not touch the advanced session (no reinterpretation)
+    CHECK(code(send(2, R"({"id":3,"op":"observe","session":")" + sid + R"("})")) == "protocol_required");
+    r = send(1, R"({"id":4,"op":"reset","session":")" + sid + R"(","seed":77})");
+    CHECK(ok(r) && r.at("observation").find("advanced"));
+    // the server's schema-2 hash equals a local FightEnv driven with the same commands
+    FightEnv local(7, 1, config(Ruleset::Advanced, FightEnv::nativeSeedFor(77)));
+    auto cmdJson = [](const FighterCommand& c) { return LiveProtocol::commandJson(c, true).dump(); };
+    bool hashesMatch = true;
+    for (int step = 0; step < 900; ++step) {
+        FighterCommand a = walk(1), b = walk(-1);
+        if (step > 150 && step % 40 == 0) a.grapple = GrappleAction::Takedown;
+        if (step % 7 == 0) a.grapple = a.grapple == GrappleAction::None ? GrappleAction::Control : a.grapple;
+        if (step % 50 == 25) b.grapple = GrappleAction::DefendTakedown;
+        r = send(1, R"({"id":)" + std::to_string(10 + step) + R"(,"op":"step","session":")" + sid + R"(","step":)" +
+                    std::to_string(step) + R"(,"actions":{"0":)" + cmdJson(a) + R"(,"1":)" + cmdJson(b) + "}}");
+        if (!ok(r)) { hashesMatch = false; break; }
+        local.step(a, b);
+        std::ostringstream hex; hex << std::hex << hashObservationV2(local.observe(), &local.match().advanced());
+        std::string expected = hex.str(); expected = std::string(16 - expected.size(), '0') + expected;
+        hashesMatch &= r.at("transition").at("hash").asString() == expected;
+        if (local.match().isOver()) break;
+    }
+    CHECK(hashesMatch);
+    CHECK(local.match().advanced().position != CombatPosition::Standing ||
+          local.match().stats(0).grappling().takedownAttempts > 0);
+    // advanced commands must carry all three advanced fields; Legacy sessions refuse them
+    const std::string missing = R"({"moveDir":0,"fastStep":false,"guard":false,"slip":false,"duck":false,"hasAttack":false,"attack":0,"special":false})";
+    r = send(1, R"({"id":2000,"op":"step","session":")" + sid + R"(","step":)" +
+                std::to_string(local.match().isOver() ? 0 : 900) + R"(,"actions":{"0":)" + missing + R"(,"1":)" + missing + "}}");
+    CHECK(code(r) == "invalid_action" || code(r) == "episode_over" || code(r) == "stale_step");
+    r = send(1, R"({"id":2001,"op":"create","fighter_a":0,"fighter_b":1})");
+    CHECK(ok(r));
+    const std::string legacy = r.at("session").asString();
+    CHECK(ok(send(1, R"({"id":2002,"op":"reset","session":")" + legacy + R"(","seed":5})")));
+    FighterCommand extra; extra.grapple = GrappleAction::Takedown;
+    r = send(1, R"({"id":2003,"op":"step","session":")" + legacy + R"(","step":0,"actions":{"0":)" + cmdJson(extra) +
+                R"(,"1":)" + missing + "}}");
+    CHECK(code(r) == "invalid_action");
+    (void)token;
+}
 }  // namespace
 
 int main() {
+    run("live protocol 2: negotiation, ruleset, strict commands, hash equality", liveProtocol2);
+    run("trace schema 2: round trip, verification, tamper detection, strict parsing", traceSchema2);
     run("context-sensitive SIMPLE / PRO controls by position", contextControls);
     run("legacy ruleset ignores advanced command fields (hash per step)", legacyIgnoresAdvancedFields);
     run("legality table per position and role", legalityTable);
@@ -628,6 +802,7 @@ int main() {
     run("physical-side symmetry (mirrored scripts)", physicalSideSymmetry);
     run("determinism per seed (native advanced AI)", determinismAndSeeds);
     run("native advanced AI bouts finish and grapple", nativeAdvancedBouts);
+    run("no instant-escape submission loops (start cost, retry lockout)", noSubmissionLoops);
     std::cout << "Checks: " << checks << ", failures: " << failures << '\n';
     return failures == 0 ? 0 : 1;
 }

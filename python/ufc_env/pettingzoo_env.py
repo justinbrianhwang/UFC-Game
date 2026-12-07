@@ -5,20 +5,23 @@ from gymnasium.utils import seeding
 import numpy as np
 from pettingzoo import ParallelEnv
 from .core import MatchSession
-from .schema import action_space, observation_space
+from .schema import action_space, observation_space, schema_for_ruleset
 
 class UFCParallelEnv(ParallelEnv):
     metadata = {"name": "ufc_v1", "render_modes": [], "is_parallelizable": True}
     possible_agents = ["fighter_0", "fighter_1"]
 
-    def __init__(self, fighter_a=0, fighter_b=1, rounds=3, max_steps=20000, reward_config=None, render_mode=None):
+    def __init__(self, fighter_a=0, fighter_b=1, rounds=3, max_steps=20000, reward_config=None, render_mode=None,
+                 ruleset="legacy"):
         if render_mode is not None: raise ValueError("Watch recorded traces with ufc-watch")
         self.render_mode = render_mode
-        self.session = MatchSession(fighter_a, fighter_b, rounds, max_steps=max_steps, reward_config=reward_config)
+        self.session = MatchSession(fighter_a, fighter_b, rounds, max_steps=max_steps, reward_config=reward_config,
+                                    ruleset=ruleset)
+        schema = schema_for_ruleset(ruleset)
         self.agents = []
         self._np_random = None          # per-instance episode-seed generator, see reset()
-        self.observation_spaces = {a: observation_space() for a in self.possible_agents}
-        self.action_spaces = {a: action_space() for a in self.possible_agents}
+        self.observation_spaces = {a: observation_space(schema) for a in self.possible_agents}
+        self.action_spaces = {a: action_space(schema) for a in self.possible_agents}
 
     def observation_space(self, agent): return self.observation_spaces[agent]
     def action_space(self, agent): return self.action_spaces[agent]
