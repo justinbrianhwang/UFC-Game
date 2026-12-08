@@ -108,8 +108,8 @@ python3.12 -m venv .venv
 .venv/bin/python -m pip install ufc_env-2.4.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
 ```
 
-The 2.4.0 wheel files belong to a local release candidate and are not published yet; the published 2.3.0
-wheels (without the advanced rules and research tools) are attached to the
+The 2.4.0 wheel files are attached to the [v2.4.0 release](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.4.0); the 2.3.0 wheels (without the
+advanced rules and research tools) remain on the
 [v2.3.0 release](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0). Neither is on PyPI.
 Without a wheel file, build and install from a checkout with `python -m pip install .` (see below; add
 `".[train]"` for the model zoo). On macOS a checkout may build, but results there are not verified (see the

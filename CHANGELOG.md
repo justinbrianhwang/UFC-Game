@@ -1,6 +1,6 @@
 ﻿# Changelog
 
-## 2.4.0 - Advanced Combat & AI Research Platform (local release candidate, not published)
+## 2.4.0 - Advanced Combat & AI Research Platform
 
 Everything runs locally on the user's computer; no hosted service, account, API key or paid resource is
 used or required. The default ruleset is still Legacy: existing traces, checkpoints, configurations,

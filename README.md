@@ -20,11 +20,9 @@ Eight fighters with their own styles and signature moves · real-time striking w
 ![License](https://img.shields.io/badge/license-Apache--2.0-D20A0A)
 ![Unofficial](https://img.shields.io/badge/unofficial-non--commercial%20research-555555)
 
-<a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0"><img src="https://img.shields.io/badge/Download-v2.3.0-D20A0A?style=for-the-badge&logo=github&logoColor=white" alt="Download v2.3.0"></a>
+<a href="https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.4.0"><img src="https://img.shields.io/badge/Download-v2.4.0-D20A0A?style=for-the-badge&logo=github&logoColor=white" alt="Download v2.4.0"></a>
 
-**Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0)** — `.zip` for Windows, `.tar.gz` (with a one-step `run.sh`) for Ubuntu.
-
-*Version 2.4.0 (this source tree) is a local release candidate and has not been published yet; the latest published release is v2.3.0. Build 2.4.0 from source as shown in [Build](#build).*
+**Recommended:** download the ready-to-play build from the **[Releases page](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.4.0)** — `.zip` for Windows, `.tar.gz` (with a one-step `run.sh`) for Ubuntu.
 
 <img src="assets/figure/screenshots/battle.png" width="100%" alt="In-fight screenshot">
 
@@ -168,7 +166,7 @@ The code is split into a **game-logic core** (`ufc_core`, no raylib dependency, 
 
 ## Play
 
-Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0)** is the recommended way to play — no build tools needed. A checkout can always be built as shown in [Build](#build).
+Downloading from **[Releases](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.4.0)** is the recommended way to play — no build tools needed. A checkout can always be built as shown in [Build](#build).
 
 | Platform | File | Run |
 |---|---|---|
@@ -264,11 +262,10 @@ The game is the first stage of a **fighting-simulation research platform**. The 
 
 Synchronous control in the style of CARLA's synchronous mode: Python receives both fighters' observations from the same pre-action state, computes both actions, submits them together and explicitly advances the simulation by one fixed 1/60 s control step. Simulation time never depends on inference time.
 
-Install 2.4.0 from a checkout of this repository (needs a C++17 compiler and CMake; Windows x64 or Linux
-x86_64, Python 3.11-3.13), or from a 2.4.0 wheel file once one is published. The published v2.3.0 wheels
-([v2.3.0 release](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.3.0), not on PyPI) contain
-the 2.3.0 SDK without the advanced rules and research tools. macOS is not supported: 2.3.0 failed part of
-its tests there, and 2.4.0 has not been run on macOS (see docs/SDK.md "Platform support").
+Install 2.4.0 from a wheel attached to the [v2.4.0 release](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.4.0) (Windows x64 or Linux x86_64 with
+glibc 2.28+, Python 3.11-3.13; not on PyPI), e.g. `python -m pip install ufc_env-2.4.0-cp312-cp312-win_amd64.whl`,
+or from a checkout of this repository (needs a C++17 compiler and CMake). macOS is not supported: 2.3.0
+failed part of its tests there, and 2.4.0 has not been run on macOS (see docs/SDK.md "Platform support").
 
 ```bash
 python -m pip install .                    # base SDK: numpy, gymnasium, pettingzoo

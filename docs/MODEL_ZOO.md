@@ -110,11 +110,53 @@ other verification jobs shared the machine, so wall times are longer and not com
 | multimodal_ppo | 32 | 1.18 | yes | 31.5 s | natural, natural |
 
 The state-observation families (dqn, ppo_mlp, ppo_lstm, ppo_transformer, bc) reproduced the parameter
-changes of the first run above; the three image families did not (for example cnn_ppo 1.08 then, 1.01 now),
-and their evaluation categories changed. Training with image inputs on the CPU was therefore not
-bit-reproducible between these two runs; the cause (most likely multithreaded convolution / attention
-kernels) was not investigated. The simulation itself is unaffected: the rendered observations are
-deterministic and do not change match outcomes (cross-interface check in
+changes of the first run above; the three image families did not (for example cnn_ppo 1.08 then, 1.01 now).
+The release-candidate report attributed this to non-deterministic training kernels. A later investigation
+(below) showed that this was wrong: the two runs trained on different pixels.
+
+### Training reproducibility with image inputs
+
+Investigated after the release candidate, on the same laptop (Windows, i5-1235U, torch 2.15.0+cpu,
+Stable-Baselines3 2.9.2, `n_envs=1`), by hashing the initial parameters, every training observation, every
+rollout and the final parameters of `cnn_ppo`, `vit_ppo` and `multimodal_ppo` in separate processes:
+
+- **Repeated runs are bit-identical** when three inputs are the same: the `ufc_env` build, the art the CPU
+  rasterizer draws, and the PyTorch CPU thread count. This held for 24 paired runs (3 families x 1 or 10
+  threads x deterministic algorithms on or off), with 10 busy processes loading the CPU, with a different
+  family order in one process, and for full `ufc-zoo smoke --timesteps 1024` runs.
+- **Art source.** Without an explicit `assets_dir`, the renderer uses `UFC_ASSETS_DIR`, a repository checkout
+  or `./assets` in the *current working directory* ([VISUAL_OBSERVATIONS.md](VISUAL_OBSERVATIONS.md#assets)).
+  The rerun above was started in the repository root (painted sprites); other runs started elsewhere drew
+  the procedural fallback art. Different pixels give a different trained model (cnn_ppo L2 1.01 with the
+  sprites, 1.47 without). The model manifest records the *configured* `assets_dir` (`null` in both cases),
+  not the art that was found, so the two runs looked identical on paper.
+- **Renderer build.** The first run used the build of commit `c9e4a36`; the fight-night presentation added
+  later (`455ac39`) changed how the scene, and therefore the sprites, is drawn in some positions.
+- **Both earlier results were reproduced bit for bit**: the final 2.4.0 wheel with the game's `assets/`
+  gives exactly the rerun (cnn_ppo L2 1.010956..., vit_ppo 0.589605..., multimodal_ppo 1.181356..., same
+  evaluation matches), and a build of `c9e4a36` with the same assets gives exactly the first run (cnn_ppo
+  1.084150...).
+- **Thread count.** 1 and 10 PyTorch threads give different initial parameters and therefore different
+  models (each reproducible). `torch.use_deterministic_algorithms(True)` changed nothing on the CPU.
+- **Seeds are already independent and fixed**: SB3 seeds Python, NumPy and PyTorch from the training seed;
+  each training environment draws its episode seeds from its own generator (`seed * 1000 + rank`); the
+  native AI opponent is seeded by the episode seed; the observation stream hash was identical across thread
+  counts and deterministic settings.
+
+Settings for a repeatable image-input training run (verified only as described above):
+
+```bash
+export UFC_ASSETS_DIR=/path/to/UFC_Championship/assets   # or VisualConfig(assets_dir=...); never rely on the cwd
+python -c "import torch; torch.set_num_threads(4); from ufc_env.zoo.train import main; main(['train', '--family', 'cnn_ppo', '--out', 'runs/cnn', '--timesteps', '1024'])"
+```
+
+This exact command (`--timesteps 1024`, final Windows wheel, started twice from a folder without `assets/`)
+produced byte-identical policy weights and identical evaluation matches. Keep the `ufc_env` build, the
+PyTorch / Stable-Baselines3 versions, `--seed`, `--n-envs` and the thread count fixed, and record them with
+the run. Not verified: other machines, CPU models or operating systems,
+`n_envs > 1`, GPUs, other library versions. Model training is therefore reproducible here *within* one
+configuration; the simulation itself is deterministic independently of all of this (rendering never
+changes the match; cross-interface check in
 [SDK_VERIFICATION.md](SDK_VERIFICATION.md#v240-release-candidate-verification)).
 
 Inference latency per decision, measured with `tools/zoo_latency.py` (one process per family, the checkpoint

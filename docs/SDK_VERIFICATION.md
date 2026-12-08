@@ -6,14 +6,18 @@ Newest release first; the v2.2.0 and v2.2.1 sections are historical records and 
 
 ## v2.4.0 release candidate verification
 
-Local release candidate, **not published**. Code commit `bfa9ece`; the sdist and all six wheels are built
+Published as the [v2.4.0 release](https://github.com/justinbrianhwang/UFC-Game/releases/tag/v2.4.0) from
+these verified files. Before publication the README text in the Windows game archive and in the example-results
+archive lost the words "release candidate" and the example archive gained `LICENSE` and `NOTICE`; every other
+member is byte-identical. The Ubuntu source package was rebuilt from the tagged commit (documentation
+changes only). Code commit `bfa9ece`; the sdist and all six wheels are built
 from `1a2025e` (the same code plus documentation), the Windows game from `6200e10` (identical game,
 C++ and asset sources; only `pyproject.toml` and documentation changed afterwards, checked with
 `git diff`). Same laptop as for 2.3.0 (Intel Core i5-1235U, 2 performance + 8 efficiency cores, 12 logical
 CPUs, 31.7 GB RAM, Intel Iris Xe, no NVIDIA GPU): Windows 11 (build 26300), Ubuntu 24.04 under WSL2 with
 WSLg, Docker Desktop (Docker Engine 29.10.1) for the official manylinux image. Everything below is an
 execution unless marked otherwise. Raw reports: `release/v2.4.0-work/results/phase8/` (local); a sanitized
-selection is in the example-results archive of the release candidate.
+selection is in the example-results archive of the release.
 
 Found and fixed during this verification: the sdist did not contain `examples/fighters/*.json`, so the
 custom-fighter tests failed when run from the sdist (3 failures in the first cibuildwheel run); the two
@@ -162,8 +166,11 @@ Throughput (Legacy / advanced, state / RGB / multimodal, 1-8 workers, repeated):
 [PARALLEL_SIMULATION.md](PARALLEL_SIMULATION.md#240-release-candidate-legacy-and-advanced-rules-state-and-image-observations).
 Inference latency and memory per zoo family: [MODEL_ZOO.md](MODEL_ZOO.md#release-candidate-rerun-240-verification).
 Unfavourable results are reported there as measured: weak parallel scaling on this laptop (1.6x - 2.5x with
-8 workers), image observations about 3.5x slower per step than state observations, image-input training not
-bit-reproducible between two CPU runs.
+8 workers), image observations about 3.5x slower per step than state observations. The release candidate
+also reported image-input training as not bit-reproducible between two CPU runs; a later investigation
+showed that the two runs drew different art (the renderer found `./assets` in one working directory only)
+with different builds, and both were reproduced exactly
+([MODEL_ZOO.md](MODEL_ZOO.md#training-reproducibility-with-image-inputs)).
 
 ### Not executed
 
